@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.25.4 — 2026-12-02
+
+- test(release): `TestTheCIBuildVersionMatchesTheBinary` pins the `-X main.Version` build flag and the `release_smoke.sh` expected version in `.github/workflows/ci.yml` to `main.Version`, so a release can no longer leave CI exercising a different version than the binary reports (PR #10).
+- Aligns the release tag with `main`; no runtime behaviour change from v0.25.3.
+
 ## v0.25.3 — 2026-11-27
 
 - test(dhcp/ha): stabilise `TestATakeoverIsRefusedWhileThePrimaryStillAnswers` under `-race`. It only waited for the primary to see its mirror; on a loaded runner the standby could still be a heartbeat behind and the takeover ran against the "never heard from the peer" state, which is correctly permitted. The test now waits until the standby has persisted `ha_peer_seq_at` before asserting the refusal. Production logic is unchanged (Issue #8, PR #9).
