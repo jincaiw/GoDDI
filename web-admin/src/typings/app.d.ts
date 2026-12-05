@@ -1696,6 +1696,7 @@ declare namespace App {
         paused: string;
         fenced: string;
         unknown: string;
+        disabled: string;
       };
       roleValues: {
         primary: string;

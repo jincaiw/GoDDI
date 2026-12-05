@@ -113,7 +113,7 @@ function noteLabel(note?: string): string {
   return out === key ? note : out;
 }
 
-const revisionColumns: PrimaryTableCol[] = [
+const revisionColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'revision', title: t('settings.configVersions.revision'), width: 90 },
   {
     colKey: 'status',
@@ -161,7 +161,7 @@ const revisionColumns: PrimaryTableCol[] = [
       return h(TLink, { theme: 'warning', onClick: () => openRollback(r) }, () => t('settings.configVersions.rollback'));
     }
   }
-];
+]);
 
 function revisionRowClass(params: { row: unknown }): string {
   return (params.row as ConfigRevision).status === 'failed' ? 'cv-row-failed' : '';
@@ -188,11 +188,11 @@ function renderValue(value: unknown): string {
   return JSON.stringify(value);
 }
 
-const fieldChangeColumns: PrimaryTableCol[] = [
+const fieldChangeColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'field', title: t('settings.configVersions.field'), width: 200 },
   { colKey: 'old', title: t('settings.configVersions.oldValue'), ellipsis: true, cell: (_h, { row }) => renderValue((row as ConfigFieldChange).old) },
   { colKey: 'new', title: t('settings.configVersions.newValue'), ellipsis: true, cell: (_h, { row }) => renderValue((row as ConfigFieldChange).new) }
-];
+]);
 
 async function computeDiff() {
   if (!filterType.value || !filterId.value.trim() || diffFrom.value === undefined || diffTo.value === undefined) return;
@@ -309,7 +309,7 @@ const recordDiffCounts = computed(() => ({
   changed: recordDiffRows.value.filter(r => r.kind === 'changed').length
 }));
 
-const recordDiffColumns: PrimaryTableCol[] = [
+const recordDiffColumns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'kind',
     title: t('settings.configVersions.status'),
@@ -332,7 +332,7 @@ const recordDiffColumns: PrimaryTableCol[] = [
       return r.changedFields && r.changedFields.length ? r.changedFields.join(', ') : '-';
     }
   }
-];
+]);
 function recordDiffKey(row: RecordDiffRow): string {
   return `${row.kind}:${row.name}:${row.type}:${row.value}`;
 }
@@ -486,7 +486,7 @@ async function retryFailed(scoped?: ConfigRelease) {
   }
 }
 
-const releaseColumns: PrimaryTableCol[] = [
+const releaseColumns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'status',
     title: t('settings.configVersions.status'),
@@ -523,7 +523,7 @@ const releaseColumns: PrimaryTableCol[] = [
       return h(TLink, { theme: 'warning', onClick: () => void retryFailed(r) }, () => t('settings.configVersions.retry'));
     }
   }
-];
+]);
 
 async function refreshAll() {
   await Promise.all([loadTypes(), revisionTable.value?.reload(), queueTable.value?.reload()]);

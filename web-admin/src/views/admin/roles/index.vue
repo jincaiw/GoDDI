@@ -37,9 +37,9 @@ const assigningRoleId = ref('');
 
 const formData = reactive<CreateRoleRequest>({ name: '', description: '' });
 
-const formRules = {
+const formRules = computed(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }]
-};
+}));
 
 const permissionGroups = computed(() => {
   const groups: Record<string, Permission[]> = {};
@@ -66,7 +66,7 @@ function permTag(p: { resource: string; action: string }): string {
   return `${t(`perm.resource.${p.resource}`)} · ${t(`perm.action.${p.action}`)}`;
 }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('common.name'), cell: (_h, { row }) => roleLabel((row as Role).name) },
   {
     colKey: 'description',
@@ -124,7 +124,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

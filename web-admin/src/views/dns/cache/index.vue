@@ -49,7 +49,7 @@ function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
 }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'qname', title: t('dns.cache.colName'), minWidth: 220, ellipsis: true },
   { colKey: 'qtype', title: t('dns.cache.colType'), width: 100 },
   {
@@ -76,7 +76,7 @@ const columns: PrimaryTableCol[] = [
         () => t('dns.cache.flushEntry')
       )
   }
-];
+]);
 
 async function loadStats() {
   try {

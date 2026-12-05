@@ -40,7 +40,7 @@ function historyTitle(entry: AddressHistoryEntry) {
   return entry.new_status ? `${entry.action}: ${ipamStatusLabel(t, entry.new_status)}` : entry.action;
 }
 
-const dnsColumns: PrimaryTableCol[] = [
+const dnsColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('ipam.detail.recordName'), ellipsis: true },
   { colKey: 'type', title: t('ipam.detail.recordType'), width: 80 },
   { colKey: 'value', title: t('ipam.detail.recordValue'), ellipsis: true },
@@ -63,9 +63,9 @@ const dnsColumns: PrimaryTableCol[] = [
         (row as PublishingRecord).authored_locally ? t('ipam.detail.authorLocal') : t('ipam.detail.authorOperator')
       )
   }
-];
+]);
 
-const scopeColumns: PrimaryTableCol[] = [
+const scopeColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('common.name'), ellipsis: true },
   {
     colKey: 'range',
@@ -92,9 +92,9 @@ const scopeColumns: PrimaryTableCol[] = [
       return h('div', { class: 'tag-row' }, tags);
     }
   }
-];
+]);
 
-const leaseColumns: PrimaryTableCol[] = [
+const leaseColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'mac_address', title: t('ipam.addresses.mac'), width: 150 },
   {
     colKey: 'hostname',
@@ -108,9 +108,9 @@ const leaseColumns: PrimaryTableCol[] = [
     cell: (h, { row }) => h(TTag, { size: 'small', variant: 'light' }, () => ipamStatusLabel(t, String((row as LeaseSummary).status)))
   },
   { colKey: 'lease_end', title: t('ipam.detail.leaseEnd'), width: 180 }
-];
+]);
 
-const reservationColumns: PrimaryTableCol[] = [
+const reservationColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'mac_address', title: t('ipam.addresses.mac'), width: 150 },
   {
     colKey: 'hostname',
@@ -126,7 +126,7 @@ const reservationColumns: PrimaryTableCol[] = [
         (row as ReservationSummary).enabled ? t('common.enabled') : t('common.disabled')
       )
   }
-];
+]);
 
 async function load() {
   if (!props.spaceId || !props.ip) return;

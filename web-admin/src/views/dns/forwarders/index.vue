@@ -62,16 +62,16 @@ const forwarderOptions = computed(() =>
   allForwarders.value.map(f => ({ label: `${f.name} (${f.address})`, value: f.id }))
 );
 
-const fwdRules = {
+const fwdRules = computed(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   address: [{ required: true, message: t('dns.forwarders.address') + t('common.required'), type: 'error' }]
-};
-const condRules = {
+}));
+const condRules = computed(() => ({
   domain: [{ required: true, message: t('dns.forwarders.domain') + t('common.required'), type: 'error' }],
   forwarder_ids: [{ required: true, message: t('dns.forwarders.title') + t('common.required'), type: 'error' }]
-};
+}));
 
-const fwdColumns: PrimaryTableCol[] = [
+const fwdColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('common.name') },
   {
     colKey: 'protocol',
@@ -108,9 +108,9 @@ const fwdColumns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
-const condColumns: PrimaryTableCol[] = [
+const condColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'domain', title: t('dns.forwarders.domain'), ellipsis: true },
   {
     colKey: 'enabled',
@@ -129,7 +129,7 @@ const condColumns: PrimaryTableCol[] = [
         () => t('common.delete')
       )
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

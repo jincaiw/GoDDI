@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
@@ -13,7 +14,7 @@ defineOptions({ name: 'AuditLogsPage' });
 const { t } = useI18n();
 function actionLabel(v: string) { const key = `logs.audit.actionValues.${v.toLowerCase()}`; const out = t(key); return out === key ? v : out; }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'username', title: t('logs.audit.user'), width: 140 },
   {
     colKey: 'action',
@@ -26,7 +27,7 @@ const columns: PrimaryTableCol[] = [
   { colKey: 'details', title: t('logs.audit.details'), ellipsis: true },
   { colKey: 'ip', title: t('logs.audit.ip'), width: 140 },
   { colKey: 'created_at', title: t('common.createdAt'), width: 180, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
-];
+]);
 </script>
 
 <template>

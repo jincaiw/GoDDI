@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, MessagePlugin, Switch as TSwitch, Tag as TTag, Link as TLink } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -41,12 +41,12 @@ function actionLabel(value: string): string {
   return out === key ? value : out;
 }
 
-const formRules = {
+const formRules = computed(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   source_cidr: [{ required: true, message: t('dns.security.sourceCidr') + t('common.required'), type: 'error' }]
-};
+}));
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('common.name') },
   { colKey: 'source_cidr', title: t('dns.security.sourceCidr') },
   {
@@ -79,7 +79,7 @@ const columns: PrimaryTableCol[] = [
         () => t('common.delete')
       )
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

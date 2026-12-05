@@ -1255,7 +1255,7 @@ const local: App.I18n.Schema = {
   },
   haStatus: {
     subtitle: 'DHCP HA pair status (read-only, auto-refresh every 5s)',
-    stateValues: { primary: 'Primary', standby: 'Standby', 'primary-degraded': 'Primary degraded', paused: 'Paused', fenced: 'Fenced', unknown: 'Unknown' },
+    stateValues: { primary: 'Primary', standby: 'Standby', 'primary-degraded': 'Primary degraded', paused: 'Paused', fenced: 'Fenced', unknown: 'Unknown', disabled: 'Disabled' },
     roleValues: { primary: 'Primary', standby: 'Standby', monitor: 'Monitor' },
     standalone: 'Standalone mode (DHCP HA disabled)',
     autoOn: 'Auto refresh',

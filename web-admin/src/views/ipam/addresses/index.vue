@@ -47,16 +47,16 @@ const allocateForm = reactive<AllocateIPRequest>({
   description: ''
 });
 
-const formRules = {
+const formRules = computed(() => ({
   subnet_id: [{ required: true, message: t('ipam.subnets.title') + t('common.required'), type: 'error' }]
-};
+}));
 
-const statusOptions = [
+const statusOptions = computed(() => [
   { label: t('ipam.addresses.statusUsed'), value: 'used' },
   { label: t('ipam.addresses.statusFree'), value: 'available' },
   { label: t('ipam.addresses.statusReserved'), value: 'reserved' },
   { label: t('ipam.addresses.statusConflict'), value: 'conflict' }
-];
+]);
 
 
 const params = computed<Record<string, unknown>>(() => {
@@ -70,7 +70,7 @@ function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
 }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'ip_address', title: t('ipam.addresses.ip'), width: 150 },
   {
     colKey: 'status',
@@ -98,7 +98,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 function openDetail(row: IPAMAddress) {
   detailSpaceId.value = row.space_id;

@@ -1250,7 +1250,7 @@ const local: App.I18n.Schema = {
   },
   haStatus: {
     subtitle: 'DHCP HA 双节点状态（只读，5 秒自动刷新）',
-    stateValues: { primary: '主机', standby: '备机', 'primary-degraded': '主机降级', paused: '已暂停', fenced: '已隔离', unknown: '未知' },
+    stateValues: { primary: '主机', standby: '备机', 'primary-degraded': '主机降级', paused: '已暂停', fenced: '已隔离', unknown: '未知', disabled: '未启用' },
     roleValues: { primary: '主机', standby: '备机', monitor: '监控' },
     standalone: '当前为单机模式（未启用 DHCP HA）',
     autoOn: '自动刷新',

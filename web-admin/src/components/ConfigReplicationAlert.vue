@@ -25,6 +25,19 @@ async function refresh() {
   }
 }
 
+/**
+ * The replication watermark is a 63-bit content fingerprint, not a counter:
+ * two nodes are either on the same configuration or they are not, and nobody
+ * can compare two 19-digit decimal numbers by eye. Render the leading 32 bits
+ * as a short fingerprint (the same way a VCS shows a short hash) and keep the
+ * full value in the element title. Equality itself is still decided by the
+ * numeric comparison below, never by the operator reading the text.
+ */
+function shortVersion(v: number | undefined): string {
+  if (typeof v !== 'number' || v <= 0) return '—';
+  return '#' + v.toString(16).toUpperCase().padStart(16, '0').slice(0, 8);
+}
+
 const alertMessage = computed(() => {
   if (loadError.value) {
     return t('haStatus.replLoadError') + '：' + loadError.value;
@@ -52,8 +65,8 @@ const behindMessage = computed(() => {
   if (!s.expected_version || s.expected_version === s.applied_version) return '';
   return (
     t('haStatus.replBehindTitle') + '：' +
-    t('haStatus.replApplied') + ' ' + s.applied_version + ' / ' +
-    t('haStatus.replExpected') + ' ' + s.expected_version + '。' +
+    t('haStatus.replApplied') + ' ' + shortVersion(s.applied_version) + ' / ' +
+    t('haStatus.replExpected') + ' ' + shortVersion(s.expected_version) + '。' +
     t('haStatus.replBehindHint')
   );
 });
@@ -63,13 +76,13 @@ const healthyLine = computed(() => {
   if (!s || !s.healthy) return '';
   if (s.role === 'author') {
     return s.expected_version
-      ? t('haStatus.replExpected') + ' ' + s.expected_version
+      ? t('haStatus.replExpected') + ' ' + shortVersion(s.expected_version)
       : '';
   }
   if (s.role !== 'follower') return '';
   const versions = s.expected_version
-    ? ' · ' + t('haStatus.replApplied') + ' ' + s.applied_version +
-      ' / ' + t('haStatus.replExpected') + ' ' + s.expected_version
+    ? ' · ' + t('haStatus.replApplied') + ' ' + shortVersion(s.applied_version) +
+      ' / ' + t('haStatus.replExpected') + ' ' + shortVersion(s.expected_version)
     : '';
   return t('haStatus.replHealthy') + versions + ' · ' + t('haStatus.replLastSync') + ' ' + (s.synced_at || '—');
 });
@@ -91,7 +104,12 @@ onUnmounted(() => {
   -->
   <TAlert v-if="alertMessage" theme="warning" :message="alertMessage" class="repl-alert" />
   <TAlert v-else-if="behindMessage" theme="warning" :message="behindMessage" class="repl-alert" />
-  <span v-else-if="healthyLine" class="repl-ok" role="status">{{ healthyLine }}</span>
+  <span
+    v-else-if="healthyLine"
+    class="repl-ok"
+    role="status"
+    :title="t('haStatus.replExpected') + ' ' + String(status?.expected_version ?? '')"
+  >{{ healthyLine }}</span>
 </template>
 
 <style scoped>

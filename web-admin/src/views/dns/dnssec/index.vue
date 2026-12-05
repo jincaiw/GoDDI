@@ -64,7 +64,7 @@ const algorithmOptions = ['ECDSAP256SHA256', 'ECDSAP384SHA384', 'ED25519', 'RSAS
   value: a
 }));
 
-const keyColumns: PrimaryTableCol[] = [
+const keyColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'key_tag', title: t('dns.dnssec.keyTag'), width: 100 },
   { colKey: 'id', title: t('dns.dnssec.keyId'), width: 160, ellipsis: true },
   { colKey: 'algorithm', title: t('dns.dnssec.algorithm'), width: 160 },
@@ -110,14 +110,14 @@ const keyColumns: PrimaryTableCol[] = [
         () => t('common.delete')
       )
   }
-];
+]);
 
-const dsColumns: PrimaryTableCol[] = [
+const dsColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'key_tag', title: t('dns.dnssec.keyTag'), width: 100 },
   { colKey: 'algorithm', title: t('dns.dnssec.algorithm'), width: 160 },
   { colKey: 'digest_type', title: t('dns.dnssec.digestType'), width: 120 },
   { colKey: 'digest', title: t('dns.dnssec.digest'), ellipsis: true }
-];
+]);
 
 async function loadZones() {
   try {

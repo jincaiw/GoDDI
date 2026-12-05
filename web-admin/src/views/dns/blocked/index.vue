@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -47,26 +47,19 @@ const disableMinutes = ref<number>(10);
 const disableOptions = [5, 10, 15, 30, 60, 120, 240].map(m => ({ label: `${m} min`, value: m }));
 let statusTimer: ReturnType<typeof setInterval> | null = null;
 
-const matchOptions = [
-  { label: 'Exact', value: 'exact' },
-  { label: 'Suffix', value: 'suffix' },
-  { label: 'Wildcard', value: 'wildcard' },
-  { label: 'Regex', value: 'regex' }
-];
-const responseOptions = [
-  { label: 'NXDOMAIN', value: 'NXDOMAIN' },
-  { label: 'NODATA', value: 'NODATA' },
-  { label: 'REFUSED', value: 'REFUSED' },
-  { label: 'DROP', value: 'DROP' },
-  { label: 'Custom IP', value: 'CUSTOM_IP' }
-];
+const matchOptions = computed(() =>
+  ['exact', 'suffix', 'wildcard', 'regex'].map(value => ({ label: dnsMatchLabel(t, value), value }))
+);
+const responseOptions = computed(() =>
+  ['NXDOMAIN', 'NODATA', 'REFUSED', 'DROP', 'CUSTOM_IP'].map(value => ({ label: dnsResponseLabel(t, value), value }))
+);
 
-const listRules = {
-  name: [{ required: true, message: t('common.name') + ' required', type: 'error' }]
-};
-const ruleRules = {
-  pattern: [{ required: true, message: t('dns.security.pattern') + ' required', type: 'error' }]
-};
+const listRules = computed(() => ({
+  name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }]
+}));
+const ruleRules = computed(() => ({
+  pattern: [{ required: true, message: t('dns.security.pattern') + t('common.required'), type: 'error' }]
+}));
 
 function formatTime(value: string | null): string {
   if (!value) return '-';
@@ -99,7 +92,7 @@ function dnsResponseLabel(i18n: typeof t, value: string) {
   return labels[value] || value;
 }
 
-const listColumns: PrimaryTableCol[] = [
+const listColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('common.name') },
   {
     colKey: 'type',
@@ -162,9 +155,9 @@ const listColumns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
-const ruleColumns: PrimaryTableCol[] = [
+const ruleColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'pattern', title: t('dns.security.pattern'), ellipsis: true },
   {
     colKey: 'match_type',
@@ -202,7 +195,7 @@ const ruleColumns: PrimaryTableCol[] = [
       );
     }
   }
-];
+]);
 
 async function loadBlockingStatus() {
   try {

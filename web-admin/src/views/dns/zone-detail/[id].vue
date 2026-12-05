@@ -156,10 +156,10 @@ const recordForm = reactive<CreateDNSRecordRequest & { enabled: boolean; expiry_
   enabled: true
 });
 
-const recordRules = {
-  name: [{ required: true, message: t('dns.records.recordName') + ' required', type: 'error' }],
-  value: [{ required: true, message: t('dns.records.recordValue') + ' required', type: 'error' }]
-};
+const recordRules = computed(() => ({
+  name: [{ required: true, message: t('dns.records.recordName') + t('common.required'), type: 'error' }],
+  value: [{ required: true, message: t('dns.records.recordValue') + t('common.required'), type: 'error' }]
+}));
 
 const recordParams = computed<Record<string, unknown>>(() => {
   const p: Record<string, unknown> = {};
@@ -172,7 +172,7 @@ async function fetchRecords(params: Record<string, unknown>) {
   return listDNSRecords(zoneId, params);
 }
 
-const recordColumns: PrimaryTableCol[] = [
+const recordColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('dns.records.recordName'), ellipsis: true },
   {
     colKey: 'type',
@@ -209,7 +209,7 @@ const recordColumns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 function resetRecordForm() {
   Object.assign(recordForm, {
@@ -481,7 +481,7 @@ async function toggleZoneEnabled(value: unknown) {
 const permissions = ref<ZonePermission[]>([]);
 const permSaving = ref(false);
 const permLoaded = ref(false);
-const permissionColumns: PrimaryTableCol[] = [
+const permissionColumns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'principal_type',
     title: t('dns.zones.permPrincipalType'),
@@ -521,7 +521,7 @@ const permissionColumns: PrimaryTableCol[] = [
       return h(TLink, { theme: 'danger', disabled: !perm.canWrite('dns'), onClick: () => removePermission(r) }, () => t('common.delete'));
     }
   }
-];
+]);
 
 async function loadPermissions() {
   try {
@@ -568,11 +568,11 @@ async function fetchHistory(params: Record<string, unknown>) {
   historyLoaded.value = true;
   return r;
 }
-const historyColumns: PrimaryTableCol[] = [
-  { colKey: 'serial', title: 'Serial', width: 120 },
+const historyColumns = computed<PrimaryTableCol[]>(() => [
+  { colKey: 'serial', title: t('dns.zones.serial'), width: 120 },
   {
     colKey: 'change_type',
-    title: 'Action',
+    title: t('common.action'),
     width: 100,
     cell: (h, { row }) =>
       h(TTag, { size: 'small', theme: (row as ZoneChangeEntry).change_type === 'add' ? 'success' : 'danger', variant: 'light' }, () =>
@@ -583,8 +583,8 @@ const historyColumns: PrimaryTableCol[] = [
   { colKey: 'type', title: t('dns.records.recordType'), width: 90 },
   { colKey: 'value', title: t('dns.records.recordValue'), ellipsis: true },
   { colKey: 'ttl', title: t('dns.zones.ttl'), width: 80 },
-  { colKey: 'created_at', title: 'Time', width: 180 }
-];
+  { colKey: 'created_at', title: t('common.createdAt'), width: 180 }
+]);
 
 // --- DNSSEC tab (experimental) ---
 const dnssecStatus = ref<DNSSECStatus | null>(null);
@@ -597,40 +597,40 @@ const generateKeyType = ref<'KSK' | 'ZSK'>('KSK');
 const generateKeyAlgorithm = ref('ECDSAP256SHA256');
 const dnssecAlgorithmOptions = ['ECDSAP256SHA256', 'ECDSAP384SHA384', 'ED25519', 'RSASHA256', 'RSASHA512'].map(a => ({ label: a, value: a }));
 
-const dnssecKeyColumns: PrimaryTableCol[] = [
-  { colKey: 'key_tag', title: 'Key Tag', width: 100 },
-  { colKey: 'id', title: 'ID', width: 150, ellipsis: true },
-  { colKey: 'algorithm', title: 'Algorithm', width: 150 },
+const dnssecKeyColumns = computed<PrimaryTableCol[]>(() => [
+  { colKey: 'key_tag', title: t('dns.dnssec.keyTag'), width: 100 },
+  { colKey: 'id', title: t('dns.dnssec.keyId'), width: 150, ellipsis: true },
+  { colKey: 'algorithm', title: t('dns.dnssec.algorithm'), width: 150 },
   {
     colKey: 'key_type',
-    title: 'Type',
+    title: t('dns.dnssec.keyType'),
     width: 90,
     cell: (h, { row }) => h(TTag, { size: 'small', theme: (row as DNSSECKey).key_type === 'KSK' ? 'warning' : 'primary', variant: 'light' }, () => String((row as DNSSECKey).key_type))
   },
   {
     colKey: 'enabled',
-    title: 'Enabled',
+    title: t('common.enabled'),
     width: 90,
     cell: (h, { row }) => {
       const r = row as DNSSECKey;
       return h(TSwitch, { size: 'small', value: r.enabled ?? true, disabled: !perm.canWrite('dns'), onChange: (v: unknown) => void handleToggleKey(r, Boolean(v)) });
     }
   },
-  { colKey: 'created_at', title: 'Created', width: 180 },
+  { colKey: 'created_at', title: t('dns.dnssec.createdAt'), width: 180 },
   {
     colKey: 'op',
-    title: 'Actions',
+    title: t('common.actions'),
     width: 90,
     cell: (h, { row }) => h(TLink, { theme: 'danger', disabled: !perm.canDelete('dns'), onClick: () => void handleDeleteKey(row as DNSSECKey) }, () => t('common.delete'))
   }
-];
+]);
 
-const dsColumns: PrimaryTableCol[] = [
-  { colKey: 'key_tag', title: 'Key Tag', width: 100 },
-  { colKey: 'algorithm', title: 'Algorithm', width: 150 },
-  { colKey: 'digest_type', title: 'Digest Type', width: 110 },
-  { colKey: 'digest', title: 'Digest', ellipsis: true }
-];
+const dsColumns = computed<PrimaryTableCol[]>(() => [
+  { colKey: 'key_tag', title: t('dns.dnssec.keyTag'), width: 100 },
+  { colKey: 'algorithm', title: t('dns.dnssec.algorithm'), width: 150 },
+  { colKey: 'digest_type', title: t('dns.dnssec.digestType'), width: 110 },
+  { colKey: 'digest', title: t('dns.dnssec.digest'), ellipsis: true }
+]);
 
 async function handleDnssecAction(action: 'enable' | 'disable' | 'rotate') {
   if (!perm.canWrite('dns')) return;

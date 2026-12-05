@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -38,12 +38,12 @@ const priorityOptions = [
   { label: 'Reservation', value: 'reservation' }
 ];
 
-const formRules = {
+const formRules = computed(() => ({
   value: [{ required: true, message: t('dhcp.options.optionValue') + t('common.required'), type: 'error' }],
   scope_id: [{ required: true, message: t('dhcp.options.scopeRequired'), type: 'error' }]
-};
+}));
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'code', title: t('dhcp.options.code'), width: 90 },
   { colKey: 'value', title: t('dhcp.options.optionValue'), ellipsis: true },
   { colKey: 'scope_name', title: t('dhcp.options.scope'), ellipsis: true },
@@ -60,7 +60,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
