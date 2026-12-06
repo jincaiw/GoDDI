@@ -109,7 +109,52 @@ for (const f of langs) {
   }
 }
 
+// --- Part 3: user-visible i18n text must stay reactive ---
+//
+// `t()` returns the string for the locale that is active when it is called, so
+// a plain top-level `const columns = [{ title: t('...') }]` freezes the text in
+// whatever language was active when the component was created: switching
+// language then leaves stale column headers, select options and validation
+// messages on the page that is already mounted (a fresh navigation looked
+// correct, which is why this survived review). Only `computed(() => ...)` and
+// friends re-evaluate on a locale change.
+for (const file of collectSources(sourceDir)) {
+  if (!file.endsWith('.vue')) continue;
+  const script = fs.readFileSync(file, 'utf8').match(/<script[^>]*>([\s\S]*?)<\/script>/);
+  if (!script) continue;
+  const sf = ts.createSourceFile(file + '.ts', script[1], ts.ScriptTarget.Latest, true);
+  const callsT = node => {
+    let found = false;
+    const visit = n => {
+      if (found) return;
+      if (ts.isCallExpression(n)) {
+        const fn = n.expression;
+        const name = ts.isIdentifier(fn) ? fn.text : ts.isPropertyAccessExpression(fn) ? fn.name.text : '';
+        if (name === 't' || name === '$t') {
+          found = true;
+          return;
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    return found;
+  };
+  for (const stmt of sf.statements) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      const init = decl.initializer;
+      // Array/object literals only: a function body or a computed() wrapper is
+      // evaluated later, which is exactly what this guard asks for.
+      if (!init || !(ts.isArrayLiteralExpression(init) || ts.isObjectLiteralExpression(init))) continue;
+      if (!callsT(init)) continue;
+      const { line } = sf.getLineAndCharacterOfPosition(decl.getStart(sf));
+      fail(`${path.relative(root, file)}:${line + 1} ${decl.name.getText(sf)} evaluates t() once at setup; wrap it in computed() so a language switch updates it`);
+    }
+  }
+}
+
 if (failures === 0) {
-  console.log(`PASS | ${usedKeys.size} literal i18n keys resolve in both languages; DNSSEC hints are current`);
+  console.log(`PASS | ${usedKeys.size} literal i18n keys resolve in both languages; DNSSEC hints are current; no non-reactive i18n declarations`);
 }
 process.exit(failures ? 1 : 0);

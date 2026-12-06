@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Link as TLink, MessagePlugin } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -32,13 +32,13 @@ const importFormRef = ref<FormInstanceFunctions | null>(null);
 const zoneOptions = ref<Array<{ label: string; value: string }>>([]);
 const importForm = reactive({ zone_id: '', name: '', type: 'A', value: '', ttl: 3600 });
 
-const importRules = {
+const importRules = computed(() => ({
   zone_id: [{ required: true, message: t('dns.zones.title') + t('common.required'), type: 'error' }],
   name: [{ required: true, message: t('dns.records.recordName') + t('common.required'), type: 'error' }],
   value: [{ required: true, message: t('dns.records.recordValue') + t('common.required'), type: 'error' }]
-};
+}));
 
-const answerColumns: PrimaryTableCol[] = [
+const answerColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('dns.records.recordName'), ellipsis: true },
   { colKey: 'type', title: t('dns.records.recordType'), width: 100 },
   { colKey: 'data', title: t('dns.records.recordValue'), ellipsis: true },
@@ -54,7 +54,7 @@ const answerColumns: PrimaryTableCol[] = [
         () => t('dns.client.importToZone')
       )
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
@@ -136,7 +136,12 @@ async function handleImportSubmit() {
     </TCard>
 
     <TCard :bordered="false">
-      <TForm :data="queryForm" layout="inline" @submit="handleQuery">
+      <!--
+        An inline form gives every label the same 100px box, so a longer label
+        ("Upstream Server" in English) overflowed it and the next control painted
+        over the last characters. "auto" lets each label size to its own text.
+      -->
+      <TForm :data="queryForm" layout="inline" label-width="auto" @submit="handleQuery">
         <TFormItem :label="t('dns.client.queryName')">
           <TInput v-model="queryForm.name" :placeholder="t('common.queryExample')" style="width: 240px" @enter="handleQuery" />
         </TFormItem>
@@ -211,4 +216,5 @@ async function handleImportSubmit() {
 .result-meta {
   margin-bottom: 16px;
 }
+
 </style>

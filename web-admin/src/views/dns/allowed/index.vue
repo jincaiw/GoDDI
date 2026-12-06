@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -32,11 +32,11 @@ const form = reactive({ pattern: '', match_type: 'exact', enabled: true });
 const matchValues = ['exact', 'suffix', 'wildcard', 'regex'];
 const matchOptions = matchValues.map(value => ({ label: dnsMatchLabel(t, value), value }));
 
-const formRules = {
+const formRules = computed(() => ({
   pattern: [{ required: true, message: t('dns.security.pattern') + t('common.required'), type: 'error' }]
-};
+}));
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'pattern', title: t('dns.security.pattern'), ellipsis: true },
   {
     colKey: 'match_type',
@@ -61,7 +61,7 @@ const columns: PrimaryTableCol[] = [
         () => t('common.delete')
       )
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

@@ -44,20 +44,17 @@ const cloneName = ref('');
 const convertSource = ref<DNSZone | null>(null);
 const convertTarget = ref('primary');
 
-const typeOptions = [
-  { label: 'Primary', value: 'primary' },
-  { label: 'Secondary', value: 'secondary' },
-  { label: 'Stub', value: 'stub' },
-  { label: 'Forward', value: 'forward' }
-];
+const typeOptions = computed(() =>
+  ['primary', 'secondary', 'stub', 'forward'].map(value => ({ label: typeLabel(value), value }))
+);
 const zoneTypeOptions = computed(() => [
-  ...typeOptions,
-  { label: 'Catalog', value: 'catalog' },
+  ...typeOptions.value,
+  { label: typeLabel('catalog'), value: 'catalog' },
   { label: t('dns.zones.typeAllowed'), value: 'allowed' },
   { label: t('dns.zones.typeBlocked'), value: 'blocked' }
 ]);
 // Special (allowed/blocked) zones cannot be converted; the backend enforces it.
-const convertTargetOptions = computed(() => typeOptions.filter(o => o.value !== convertSource.value?.type));
+const convertTargetOptions = computed(() => typeOptions.value.filter(o => o.value !== convertSource.value?.type));
 
 const formData = reactive<CreateDNSZoneRequest & { enabled: boolean }>({
   name: '',
@@ -78,16 +75,16 @@ const isSpecialType = computed(() => formData.type === 'allowed' || formData.typ
 // reaching the API, where the error surfaces as a generic 400.
 const ZONE_NAME_PATTERN = /^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,63}\.?$/i;
 
-const formRules = {
+const formRules = computed(() => ({
   name: [
-    { required: true, message: t('dns.zones.zoneName') + ' required', type: 'error' },
+    { required: true, message: t('dns.zones.zoneName') + t('common.required'), type: 'error' },
     {
       validator: (value: string) => ZONE_NAME_PATTERN.test(String(value || '').trim()),
       message: t('dns.zones.zoneNameInvalid'),
       type: 'error'
     }
   ]
-};
+}));
 
 const params = computed<Record<string, unknown>>(() => {
   const p: Record<string, unknown> = {};
@@ -115,7 +112,7 @@ function typeLabel(value: string): string {
   return out === key ? value : out;
 }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('dns.zones.zoneName'), minWidth: 180 },
   {
     colKey: 'type',
@@ -174,7 +171,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 function openCreate() {
   if (!perm.canWrite('dns')) return;

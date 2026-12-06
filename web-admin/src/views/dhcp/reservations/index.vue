@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -38,13 +38,13 @@ const formData = reactive<CreateDHCPReservationRequest & { description: string }
   description: ''
 });
 
-const formRules = {
+const formRules = computed(() => ({
   ip_address: [{ required: true, message: t('dhcp.leases.ip') + t('common.required'), type: 'error' }],
   mac_address: [{ required: true, message: t('dhcp.leases.mac') + t('common.required'), type: 'error' }],
   scope_id: [{ required: true, message: t('dhcp.options.scopeRequired'), type: 'error' }]
-};
+}));
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'ip_address', title: t('dhcp.leases.ip'), width: 150 },
   { colKey: 'mac_address', title: t('dhcp.leases.mac'), width: 170 },
   { colKey: 'hostname', title: t('dhcp.leases.hostname'), ellipsis: true },
@@ -67,7 +67,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

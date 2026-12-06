@@ -80,7 +80,7 @@ function shortFingerprint(value: string) {
   return value.length > 12 ? value.slice(0, 12) : value;
 }
 
-const excludedColumns: PrimaryTableCol[] = [
+const excludedColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'ip', title: t('common.name'), width: 150 },
   {
     colKey: 'status',
@@ -98,7 +98,7 @@ const excludedColumns: PrimaryTableCol[] = [
     title: t('ipam.addresses.owner'),
     cell: (_h, { row }) => (row as PlanAddress).owner || '—'
   }
-];
+]);
 
 function close() {
   show.value = false;

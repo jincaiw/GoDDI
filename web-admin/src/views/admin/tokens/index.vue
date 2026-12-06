@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -33,11 +33,11 @@ const createForm = reactive<{ name: string; description: string; expires_at: num
   expires_at: null
 });
 
-const formRules = {
+const formRules = computed(() => ({
   name: [{ required: true, message: t('admin.tokens.tokenName') + t('common.required'), type: 'error' }]
-};
+}));
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('admin.tokens.tokenName') },
   { colKey: 'description', title: t('common.description'), ellipsis: true },
   { colKey: 'username', title: t('admin.users.username'), width: 140 },
@@ -54,7 +54,7 @@ const columns: PrimaryTableCol[] = [
         () => t('common.delete')
       )
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

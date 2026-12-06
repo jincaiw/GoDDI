@@ -145,7 +145,7 @@ function actionTheme(action: string): 'success' | 'primary' | 'default' {
   return map[action] || 'default';
 }
 
-const changeColumns: PrimaryTableCol[] = [
+const changeColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'line', title: t('ipam.import.line'), width: 70 },
   { colKey: 'ip', title: t('ipam.import.ip'), width: 160 },
   {
@@ -176,7 +176,7 @@ const changeColumns: PrimaryTableCol[] = [
       return r.changed_fields?.length ? r.changed_fields.join(', ') : '—';
     }
   }
-];
+]);
 
 watch(show, visible => {
   if (visible) reset();

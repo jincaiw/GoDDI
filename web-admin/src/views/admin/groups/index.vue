@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTag } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -37,11 +37,11 @@ const assigningGroupId = ref('');
 
 const formData = reactive<CreateGroupRequest>({ name: '', description: '' });
 
-const formRules = {
+const formRules = computed(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }]
-};
+}));
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('common.name') },
   { colKey: 'description', title: t('common.description'), ellipsis: true },
   {
@@ -78,7 +78,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

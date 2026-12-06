@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { h, ref } from 'vue';
+import { computed, h, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTag } from 'tdesign-vue-next';
@@ -27,7 +27,7 @@ function kindLabel(kind: string): string {
   return out === key ? kind : out;
 }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'kind',
     title: t('ipam.archive.kind'),
@@ -79,7 +79,7 @@ const columns: PrimaryTableCol[] = [
       );
     }
   }
-];
+]);
 
 function confirmRestore(row: RetirementAuditEntry) {
   if (!perm.canWrite('ipam')) return;

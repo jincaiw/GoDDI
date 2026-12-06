@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import type { FormInstanceFunctions, FormRule } from 'tdesign-vue-next';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
@@ -29,10 +29,10 @@ const formData = reactive({
   totp_code: ''
 });
 
-const rules: Record<string, FormRule[]> = {
+const rules = computed<Record<string, FormRule[]>>(() => ({
   username: [{ required: true, message: $t('auth.usernameRequired'), type: 'error' }],
   password: [{ required: true, message: $t('auth.passwordRequired'), type: 'error' }]
-};
+}));
 
 const year = new Date().getFullYear();
 

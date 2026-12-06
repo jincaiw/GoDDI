@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
@@ -20,7 +20,7 @@ const apps = ref<DNSApp[]>([]);
 const loading = ref(false);
 const error = ref('');
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'id', title: t('dns.apps.colId') },
   { colKey: 'name', title: t('dns.apps.colName') },
   { colKey: 'version', title: t('dns.apps.colVersion'), width: 100 },
@@ -35,7 +35,7 @@ const columns: PrimaryTableCol[] = [
         () => ((row as DNSApp).enabled ? t('dns.apps.statusOn') : t('dns.apps.statusOff'))
       )
   }
-];
+]);
 
 async function loadApps() {
   loading.value = true;

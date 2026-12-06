@@ -9,6 +9,7 @@ import { accessibleNav, NAV, navParent, PATHS } from '@/components/starter/nav';
 import { getConfigReplicationStatus } from '@/service/api/goddi/ha';
 import { getHAStatus } from '@/service/api/goddi/ha';
 import NodeModeBadge from '@/components/NodeModeBadge.vue';
+import { haStateLabel } from '@/composables/useDhcpStatusLabels';
 import StarterLanguageSwitcher from '@/components/starter/LanguageSwitcher.vue';
 
 defineOptions({ name: 'StarterHeader' });
@@ -148,8 +149,8 @@ async function refreshNotices() {
 
   if (ha.status === 'fulfilled') {
     const state = String((ha.value as { state?: string })?.state || '');
-    if (state && !['primary', 'standalone', 'active', 'single'].includes(state)) {
-      found.push({ key: 'ha', label: $t('haStatus.state') + '：' + state, theme: 'warning', to: '/dhcp/ha' });
+    if (state && !['primary', 'standalone', 'active', 'single', 'disabled'].includes(state)) {
+      found.push({ key: 'ha', label: $t('haStatus.state') + '：' + haStateLabel($t, state), theme: 'warning', to: '/dhcp/ha' });
     }
   }
   if (repl.status === 'fulfilled') {

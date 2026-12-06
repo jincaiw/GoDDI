@@ -37,11 +37,11 @@ const editing = ref<IPAMSpace | null>(null);
 const formData = reactive<CreateIPAMSpaceRequest>({ name: '', description: '' });
 const formRef = ref<FormInstanceFunctions | null>(null);
 
-const formRules = {
+const formRules = computed(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }]
-};
+}));
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'name', title: t('common.name'), width: 140, ellipsis: true },
   { colKey: 'description', title: t('common.description'), ellipsis: true },
   {
@@ -87,7 +87,7 @@ const columns: PrimaryTableCol[] = [
         )
       ])
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

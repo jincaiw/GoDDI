@@ -40,7 +40,7 @@ const params = computed<Record<string, unknown>>(() => {
   return p;
 });
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'ip', title: t('dhcp.leases.ip'), width: 150 },
   { colKey: 'mac', title: t('dhcp.leases.mac'), width: 170 },
   { colKey: 'hostname', title: t('dhcp.leases.hostname'), ellipsis: true },
@@ -71,7 +71,7 @@ const columns: PrimaryTableCol[] = [
         () => t('dhcp.leases.release')
       )
   }
-];
+]);
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));

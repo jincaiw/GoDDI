@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
@@ -53,7 +53,7 @@ function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
 }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'description', title: t('settings.backup.backupName'), cell: (_h, { row }) => backupName(row as Backup) },
   { colKey: 'size_bytes', title: t('settings.backup.backupSize'), width: 120, cell: (_h, { row }) => formatSize((row as Backup).size_bytes) },
   {
@@ -102,7 +102,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 async function handleDownload(row: Backup) {
   if (!perm.canRead('backup')) return;

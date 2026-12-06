@@ -1961,3 +1961,31 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **顺带修复**：受权限过滤后仍保留的空 layout 分组导致 `Error transforming route`（`filterRoutesByPermission` 现仅保留有子项的分组）；配置版本列表的创建/应用时间改用 `formatAPITime`（此前渲染 ISO 时间戳）。
 - **证据（隔离实例 + 真实 Chromium）**：`pnpm typecheck/oxlint/eslint/build` 0；`go vet ./...`、`gofmt` 干净；浏览器 **23 套件 `TOTAL_FAILS=0`**（含 `batch16` 的 dns-only/audit-only 双角色搜索、菜单、403 断言，`route-audit` 覆盖全部 `/settings/*` 与 `/tools/client` 并校验详情高亮）；e2e bare 4 + fixture 8 全过。
 - **脚本测量（非真人计时）**：四任务点击次数 DNS 查询 4→3（跨组消失），会话/审计 2、IPAM 4（入口改为连续顺序）。
+
+## 1bp. 控制台 i18n 响应式与残留英文/布局收口（2026-12-06，分支 task/ui-i18n-fixes）
+
+- **问题**（真人浏览器走查 + Computer Use 模拟操作发现，均先复现后修复）：
+  - 语言切换只翻译「已挂载页面」的一部分：32 个视图/组件的 69 处表格列数组、选项数组、校验规则对象是顶层普通常量，`t()` 在 setup 只求值一次，切换后列头/选项/校验文案停留在旧语言（重新导航后看起来正常，故此前未被发现）。
+  - 5 处校验文案把硬编码英文 `" required"` 拼在已翻译标签后（中文界面显示「区域名称 required」）。
+  - 中文界面残留硬编码英文：区域详情「历史」「DNSSEC」列头、区域类型下拉、阻断页匹配/响应类型选项。
+  - 顶栏通知把 `state=disabled`（单机部署 `GET /api/v1/dhcp/ha` 的返回值）当作告警：单机部署常驻红色角标并显示原始枚举 `State: disabled`。
+  - 仪表盘/HA 页把配置复制水位渲染成 19 位十进制整数（内容指纹，无法人工比对）。
+  - IPAM 子网表 5 个操作链接竖排 5 行、名称列 120px 截断。
+  - 残留 4 项：DHCP 选项对话框层级标签为硬编码英文；区域详情历史 `change_type` 渲染原始枚举 `add`/`delete`；DNS 查询工具 inline 表单标签固定 100px（组件内联 `style="width:100px"`），英文长标签被后一个控件遮盖；子网对话框 VLAN 输入框内部文本框仅 54px，英文占位符被截断。
+- **变更**：
+  - 上述数组/对象改为 `computed(() => ...)`（与 `admin/sessions` 既有写法一致）；脚本侧无 `.value` 调整需求（模板自动解包，已用 AST 扫描确认无脚本引用）。
+  - 校验文案改用既有 `common.required`；列头/选项改用既有 `dns.zones.typeValues`、`dns.security.matchValues/responseValues`、`dns.dnssec.*`、`common.*`。
+  - 新增 key：`haStatus.stateValues.disabled`、`dhcp.options.levelValues.*`、`dns.zones.changeTypeValues.*`（中英 + `app.d.ts` 类型）。
+  - 通知白名单加入 `disabled` 并经 `haStateLabel` 本地化；复制水位改短十六进制指纹（完整值放 `title`，等值判定仍由数值比较决定）；子网表操作列 220→400px、名称列改 `minWidth: 180`；DNS 查询工具表单加 `label-width="auto"`；VLAN 输入框 `width: 100%`。
+- **回归门禁（新增）**：
+  - `test/browser/i18n.cjs` 新增 part 3：任何顶层数组/对象字面量在 setup 期求值 `t()` 即 FAIL（已用故意违规文件做反向验证：违规→exit 1，清理后→PASS）。
+  - `h2-report-ref` 在无 `tests/h2/reports/H2-REPORT-*.json` 时输出可执行 SKIP 并 exit 0（与 CI 一致），不再因 `reports[reports.length-1]` 为 undefined 抛 TypeError；缺失验收文档改为干净 FAIL。
+- **证据（隔离实例 18084 + 真实 Chromium，DNS 15357）**：`make verify` = `verify: OK`（Go build/test/vet/gofmt + pnpm lint/typecheck/build + `git diff --check`）；浏览器 **24 套件 `TOTAL_FAILS=0`**；Playwright e2e bare + fixture **exit 0**（fixture 8/8）。四项残留修复逐项浏览器实测：优先级选项「全局/作用域/客户端类/地址保留」、历史列「新增」/「Add」（原 `add`）、标签盒 100→133px 不再溢出、VLAN 内部输入 54→404px。
+- **边界（不宣称）**：未触碰生产、未提升受保护写门禁；**未合并 `main`、未推送远端**（待人工批准）；协议术语（KSK/ZSK、UDP/TCP/DoT/DoH/DoQ、NXDOMAIN 等）仍保留英文，属有意保留。
+
+## 1bq. CI 依赖审计门禁修复（2026-12-06，分支 task/dep-audit-fix，PR #13）
+
+- **问题**：`main`@`f9d1a95` 的 CI `test` 作业在 `Build frontend` 步骤失败（run `46814086051`，2026-12-02），其余作业全绿 —— 即 **`main` 本身为红**，任何 PR 都无法满足「CI 全绿」的合并门禁。根因：`pnpm audit` 报 4 个漏洞（cross-spawn 7.0.6 的三个 Windows 命令/参数注入公告 GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f；minimatch 11.0.9 的缓存键权重绕过 GHSA-3924-r96c-gp9w），均为传递性**开发**依赖（eslint / execa / glob / @typescript-eslint）。
+- **变更**：沿用项目既有的 `pnpm.overrides` 安全钉版机制，新增 `cross-spawn: ^7.1.1`，`minimatch` 由 `^11.0.1` 升至 `^11.0.10`（lockfile 解析为 7.1.2 / 11.0.10）。**未**削弱 `pnpm audit` 门禁（未改 `--audit-level`、未加 ignore），未改受保护写门禁。
+- **证据**：`pnpm audit` → `No known vulnerabilities found`（exit 0）；`pnpm install --frozen-lockfile` exit 0；`make verify` = `verify: OK`；浏览器 23 套件 `TOTAL_FAILS=0`；e2e exit 0；PR #13 的 12 个 check run 全绿（`test` 作业内 Build frontend / Go tests / Go vet / DNS dig / API suite / 两套浏览器回归均 success）。已 squash 合入 `main`（`34047d1`）。
+- **边界**：仅开发期依赖，无应用代码 / Go / API / 数据库改动；生产构建产物不含这两包。

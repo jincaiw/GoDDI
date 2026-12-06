@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTag } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -53,11 +53,11 @@ const formData = reactive<CreateIPAMSubnetRequest>({
   description: ''
 });
 
-const formRules = {
+const formRules = computed(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   space_id: [{ required: true, message: t('ipam.spaces.title') + t('common.required'), type: 'error' }],
   cidr: [{ required: true, message: t('ipam.subnets.cidr') + t('common.required'), type: 'error' }]
-};
+}));
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
@@ -67,8 +67,8 @@ function subnetLabel(row: IPAMSubnet) {
   return `${row.name} (${row.cidr})`;
 }
 
-const columns: PrimaryTableCol[] = [
-  { colKey: 'name', title: t('common.name'), width: 120, ellipsis: true },
+const columns = computed<PrimaryTableCol[]>(() => [
+  { colKey: 'name', title: t('common.name'), minWidth: 180, ellipsis: true },
   { colKey: 'cidr', title: t('ipam.subnets.cidr'), width: 130 },
   { colKey: 'vlan_id', title: t('ipam.subnets.vlanId'), width: 80 },
   { colKey: 'location', title: t('ipam.subnets.location'), ellipsis: true },
@@ -86,7 +86,9 @@ const columns: PrimaryTableCol[] = [
   {
     colKey: 'op',
     title: t('common.actions'),
-    width: 220,
+    // Five long action labels need more than one line of width, otherwise the
+    // row grows to five lines and the name column gets squeezed.
+    width: 400,
     cell: (h, { row }) => {
       const r = row as IPAMSubnet;
       if (r.lifecycle_state === 'retired') {
@@ -101,7 +103,7 @@ const columns: PrimaryTableCol[] = [
       ]);
     }
   }
-];
+]);
 
 /** Wraps getList to also refresh the space picker in the same pass. */
 async function fetchSubnets(params: Record<string, unknown>) {
@@ -255,7 +257,7 @@ function confirmDelete(id: string) {
           <TInput v-model="formData.cidr" placeholder="192.168.1.0/24" />
         </TFormItem>
         <TFormItem :label="t('ipam.subnets.vlanId')">
-          <TInputNumber v-model="formData.vlan_id" :min="1" :max="4094" clearable />
+          <TInputNumber v-model="formData.vlan_id" :min="1" :max="4094" clearable style="width: 100%" />
         </TFormItem>
         <TFormItem :label="t('ipam.subnets.location')">
           <TInput v-model="formData.location" />

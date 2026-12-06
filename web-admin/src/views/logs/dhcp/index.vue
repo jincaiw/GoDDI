@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
@@ -13,7 +14,7 @@ defineOptions({ name: 'DHCPLogsPage' });
 const { t } = useI18n();
 function eventLabel(v: string) { const key = `logs.dhcp.eventValues.${v.toLowerCase()}`; const out = t(key); return out === key ? v : out; }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'event_type',
     title: t('logs.dhcp.eventType'),
@@ -26,7 +27,7 @@ const columns: PrimaryTableCol[] = [
   { colKey: 'scope_name', title: t('logs.dhcp.scope'), width: 160, ellipsis: true },
   { colKey: 'message', title: t('logs.dhcp.message'), minWidth: 240, ellipsis: true },
   { colKey: 'created_at', title: t('common.createdAt'), width: 180, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
-];
+]);
 </script>
 
 <template>

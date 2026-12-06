@@ -47,11 +47,11 @@ function rcodeLabel(key: string) {
 }
 
 const topRange = ref<'hour' | 'day' | 'week'>('hour');
-const topRangeOptions = [
+const topRangeOptions = computed(() => [
   { label: t('dashboard.hour'), value: 'hour' },
   { label: t('dashboard.day'), value: 'day' },
   { label: t('dashboard.week'), value: 'week' }
-];
+]);
 const topStats = ref<TopStats>({
   range: 'hour',
   top_clients: [],
@@ -70,13 +70,13 @@ async function loadTop() {
 }
 
 const statsRange = ref<'hour' | 'day' | 'week' | 'month' | 'year'>('day');
-const statsRangeOptions = [
+const statsRangeOptions = computed(() => [
   { label: t('dashboard.hour'), value: 'hour' },
   { label: t('dashboard.day'), value: 'day' },
   { label: t('dashboard.week'), value: 'week' },
   { label: t('dashboard.month'), value: 'month' },
   { label: t('dashboard.year'), value: 'year' }
-];
+]);
 const ltStats = ref<StatsResponse | null>(null);
 
 async function loadLongTermStats() {
@@ -109,29 +109,29 @@ function rankCell(h2: typeof h, row: Record<string, unknown>) {
   return h2('span', { class: ['dashboard-rank__cell', index <= 3 ? 'dashboard-rank__cell--top' : ''] }, String(index));
 }
 
-const rankColumns: PrimaryTableCol[] = [
+const rankColumns = computed<PrimaryTableCol[]>(() => [
   { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 70, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
   { align: 'left', ellipsis: true, colKey: 'name', title: t('dashboard.topClients'), minWidth: 160 },
   { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 },
   { align: 'center', colKey: 'operation', title: t('dashboard.trend'), width: 90, cell: () => h(TLink, { theme: 'primary' }, () => t('dashboard.rankInfo')) }
-];
+]);
 
 const rankData = computed(() =>
   topStats.value.top_clients.map((item, index) => ({ rankIndex: index + 1, name: item.name, count: item.count }))
 );
 
-const domainColumns: PrimaryTableCol[] = [
+const domainColumns = computed<PrimaryTableCol[]>(() => [
   { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 70, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
   { align: 'left', ellipsis: true, colKey: 'name', title: t('dashboard.topDomains'), minWidth: 160 },
   { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 },
   { align: 'center', colKey: 'operation', title: t('dashboard.trend'), width: 90, cell: () => h(TLink, { theme: 'primary' }, () => t('dashboard.rankInfo')) }
-];
+]);
 
 const domainData = computed(() =>
   topStats.value.top_domains.map((item, index) => ({ rankIndex: index + 1, name: item.name, count: item.count }))
 );
 
-const eventColumns: PrimaryTableCol[] = [
+const eventColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'username', title: t('logs.audit.user'), width: 110 },
   { colKey: 'action', title: t('logs.audit.action'), width: 110 },
   { colKey: 'resource_type', title: t('logs.audit.resource'), width: 130 },
@@ -147,7 +147,7 @@ const eventColumns: PrimaryTableCol[] = [
         : date.toLocaleString(locale.value, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
     }
   }
-];
+]);
 
 const recentEvents = ref<unknown[]>([]);
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { h } from 'vue';
+import { computed, h } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
@@ -21,7 +21,7 @@ function yesNo(value: boolean) {
   );
 }
 
-const columns: PrimaryTableCol[] = [
+const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'query_name', title: t('logs.dns.queryName'), minWidth: 220, ellipsis: true },
   { colKey: 'query_type', title: t('logs.dns.queryType'), width: 100 },
   { colKey: 'client_ip', title: t('logs.dns.clientIp'), width: 140 },
@@ -36,7 +36,7 @@ const columns: PrimaryTableCol[] = [
   { colKey: 'blocked', title: t('logs.dns.blocked'), width: 100, cell: (_h, { row }) => yesNo(Boolean((row as DNSQueryLog).blocked)) },
   { colKey: 'upstream', title: t('logs.dns.upstream'), width: 160, ellipsis: true },
   { colKey: 'created_at', title: t('common.createdAt'), width: 180, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
-];
+]);
 </script>
 
 <template>
