@@ -883,6 +883,10 @@ declare namespace App {
           forward: string;
           catalog: string;
         };
+        changeTypeValues: {
+          add: string;
+          delete: string;
+        };
         specialHint: string;
         specialHintText: string;
         aclTitle: string;
@@ -1169,6 +1173,12 @@ declare namespace App {
         scope: string;
         createOption: string;
         editOption: string;
+        levelValues: {
+          global: string;
+          scope: string;
+          client_class: string;
+          reservation: string;
+        };
       };
     };
     ipam: {

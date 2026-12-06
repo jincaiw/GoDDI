@@ -572,6 +572,7 @@ const local: App.I18n.Schema = {
       typeAllowed: 'Allowed（允许）',
       typeBlocked: 'Blocked（阻断）',
       typeValues: { primary: '主区域', secondary: '辅助区域', stub: '存根区域', forward: '转发区域', catalog: '目录区域' },
+      changeTypeValues: { add: '新增', delete: '删除' },
       specialHint: '特殊区域说明',
       specialHintText: '允许/阻断区域不参与常规解析：匹配允许区域的查询跳过拦截，匹配阻断区域直接返回 NXDOMAIN。',
       aclTitle: '访问控制 (ACL)',
@@ -835,6 +836,7 @@ const local: App.I18n.Schema = {
       scope: '作用域',
       createOption: '新建选项',
       editOption: '编辑选项',
+      levelValues: { global: '全局', scope: '作用域', client_class: '客户端类', reservation: '地址保留' },
     },
   },
   ipam: {

@@ -257,7 +257,7 @@ function confirmDelete(id: string) {
           <TInput v-model="formData.cidr" placeholder="192.168.1.0/24" />
         </TFormItem>
         <TFormItem :label="t('ipam.subnets.vlanId')">
-          <TInputNumber v-model="formData.vlan_id" :min="1" :max="4094" clearable />
+          <TInputNumber v-model="formData.vlan_id" :min="1" :max="4094" clearable style="width: 100%" />
         </TFormItem>
         <TFormItem :label="t('ipam.subnets.location')">
           <TInput v-model="formData.location" />

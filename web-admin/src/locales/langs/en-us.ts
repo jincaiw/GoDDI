@@ -576,6 +576,7 @@ const local: App.I18n.Schema = {
       typeAllowed: 'Allowed',
       typeBlocked: 'Blocked',
       typeValues: { primary: 'Primary', secondary: 'Secondary', stub: 'Stub', forward: 'Forward', catalog: 'Catalog' },
+      changeTypeValues: { add: 'Add', delete: 'Delete' },
       specialHint: 'Special Zone',
       specialHintText: 'Allowed/blocked zones do not serve records: queries matching allowed zones bypass blocking, queries matching blocked zones get NXDOMAIN.',
       aclTitle: 'Access Control (ACL)',
@@ -839,6 +840,7 @@ const local: App.I18n.Schema = {
       scope: 'Scope',
       createOption: 'Create Option',
       editOption: 'Edit Option',
+      levelValues: { global: 'Global', scope: 'Scope', client_class: 'Client Class', reservation: 'Reservation' },
     },
   },
   ipam: {

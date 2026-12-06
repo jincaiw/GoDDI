@@ -136,7 +136,12 @@ async function handleImportSubmit() {
     </TCard>
 
     <TCard :bordered="false">
-      <TForm :data="queryForm" layout="inline" @submit="handleQuery">
+      <!--
+        An inline form gives every label the same 100px box, so a longer label
+        ("Upstream Server" in English) overflowed it and the next control painted
+        over the last characters. "auto" lets each label size to its own text.
+      -->
+      <TForm :data="queryForm" layout="inline" label-width="auto" @submit="handleQuery">
         <TFormItem :label="t('dns.client.queryName')">
           <TInput v-model="queryForm.name" :placeholder="t('common.queryExample')" style="width: 240px" @enter="handleQuery" />
         </TFormItem>
@@ -211,4 +216,5 @@ async function handleImportSubmit() {
 .result-meta {
   margin-bottom: 16px;
 }
+
 </style>

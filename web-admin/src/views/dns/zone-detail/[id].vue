@@ -568,6 +568,13 @@ async function fetchHistory(params: Record<string, unknown>) {
   historyLoaded.value = true;
   return r;
 }
+/** dns_zone_changes.change_type is 'add' or 'delete' (migrations/010). */
+function changeTypeLabel(value: string): string {
+  const key = `dns.zones.changeTypeValues.${String(value || '').toLowerCase()}`;
+  const out = t(key);
+  return out === key ? value : out;
+}
+
 const historyColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'serial', title: t('dns.zones.serial'), width: 120 },
   {
@@ -576,7 +583,7 @@ const historyColumns = computed<PrimaryTableCol[]>(() => [
     width: 100,
     cell: (h, { row }) =>
       h(TTag, { size: 'small', theme: (row as ZoneChangeEntry).change_type === 'add' ? 'success' : 'danger', variant: 'light' }, () =>
-        String((row as ZoneChangeEntry).change_type)
+        changeTypeLabel(String((row as ZoneChangeEntry).change_type || ''))
       )
   },
   { colKey: 'name', title: t('dns.records.recordName'), ellipsis: true },

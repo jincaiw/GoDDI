@@ -31,12 +31,16 @@ const scopeOptions = ref<Array<{ label: string; value: string }>>([]);
 
 const formData = reactive<CreateDHCPOptionRequest>({ code: 1, value: '', priority: 'global', scope_id: '' });
 
-const priorityOptions = [
-  { label: 'Global', value: 'global' },
-  { label: 'Scope', value: 'scope' },
-  { label: 'Client Class', value: 'client_class' },
-  { label: 'Reservation', value: 'reservation' }
-];
+/** The API stores the priority as an enum; the console shows a localized label. */
+function priorityLabel(value: string): string {
+  const key = `dhcp.options.levelValues.${String(value || '').toLowerCase()}`;
+  const out = t(key);
+  return out === key ? value : out;
+}
+
+const priorityOptions = computed(() =>
+  ['global', 'scope', 'client_class', 'reservation'].map(value => ({ label: priorityLabel(value), value }))
+);
 
 const formRules = computed(() => ({
   value: [{ required: true, message: t('dhcp.options.optionValue') + t('common.required'), type: 'error' }],
@@ -47,7 +51,12 @@ const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'code', title: t('dhcp.options.code'), width: 90 },
   { colKey: 'value', title: t('dhcp.options.optionValue'), ellipsis: true },
   { colKey: 'scope_name', title: t('dhcp.options.scope'), ellipsis: true },
-  { colKey: 'priority', title: t('common.priority'), width: 120 },
+  {
+    colKey: 'priority',
+    title: t('common.priority'),
+    width: 120,
+    cell: (_h, { row }) => priorityLabel(String((row as DHCPOption).priority || ''))
+  },
   {
     colKey: 'op',
     title: t('common.actions'),
