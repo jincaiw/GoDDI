@@ -1982,3 +1982,10 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
   - `h2-report-ref` 在无 `tests/h2/reports/H2-REPORT-*.json` 时输出可执行 SKIP 并 exit 0（与 CI 一致），不再因 `reports[reports.length-1]` 为 undefined 抛 TypeError；缺失验收文档改为干净 FAIL。
 - **证据（隔离实例 18084 + 真实 Chromium，DNS 15357）**：`make verify` = `verify: OK`（Go build/test/vet/gofmt + pnpm lint/typecheck/build + `git diff --check`）；浏览器 **24 套件 `TOTAL_FAILS=0`**；Playwright e2e bare + fixture **exit 0**（fixture 8/8）。四项残留修复逐项浏览器实测：优先级选项「全局/作用域/客户端类/地址保留」、历史列「新增」/「Add」（原 `add`）、标签盒 100→133px 不再溢出、VLAN 内部输入 54→404px。
 - **边界（不宣称）**：未触碰生产、未提升受保护写门禁；**未合并 `main`、未推送远端**（待人工批准）；协议术语（KSK/ZSK、UDP/TCP/DoT/DoH/DoQ、NXDOMAIN 等）仍保留英文，属有意保留。
+
+## 1bq. CI 依赖审计门禁修复（2026-12-06，分支 task/dep-audit-fix，PR #13）
+
+- **问题**：`main`@`f9d1a95` 的 CI `test` 作业在 `Build frontend` 步骤失败（run `46814086051`，2026-12-02），其余作业全绿 —— 即 **`main` 本身为红**，任何 PR 都无法满足「CI 全绿」的合并门禁。根因：`pnpm audit` 报 4 个漏洞（cross-spawn 7.0.6 的三个 Windows 命令/参数注入公告 GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f；minimatch 11.0.9 的缓存键权重绕过 GHSA-3924-r96c-gp9w），均为传递性**开发**依赖（eslint / execa / glob / @typescript-eslint）。
+- **变更**：沿用项目既有的 `pnpm.overrides` 安全钉版机制，新增 `cross-spawn: ^7.1.1`，`minimatch` 由 `^11.0.1` 升至 `^11.0.10`（lockfile 解析为 7.1.2 / 11.0.10）。**未**削弱 `pnpm audit` 门禁（未改 `--audit-level`、未加 ignore），未改受保护写门禁。
+- **证据**：`pnpm audit` → `No known vulnerabilities found`（exit 0）；`pnpm install --frozen-lockfile` exit 0；`make verify` = `verify: OK`；浏览器 23 套件 `TOTAL_FAILS=0`；e2e exit 0；PR #13 的 12 个 check run 全绿（`test` 作业内 Build frontend / Go tests / Go vet / DNS dig / API suite / 两套浏览器回归均 success）。已 squash 合入 `main`（`34047d1`）。
+- **边界**：仅开发期依赖，无应用代码 / Go / API / 数据库改动；生产构建产物不含这两包。
