@@ -261,8 +261,6 @@ class M3:
         for subcase_id in self.cases:
             if subcase_id in PROVEN:
                 continue
-            if subcase_id in ("R8-008::main", "R8-009::main"):
-                continue
             self.results.append(self.emit(
                 subcase_id,
                 commands=[(["true"], log)],
