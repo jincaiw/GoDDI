@@ -242,6 +242,18 @@ PROVEN: dict[str, tuple[str, str]] = {
         "bounded by the caller's context so a handler that never releases its permit cannot hold a "
         "publish open forever; without a fence installed the caller pays nothing",
         "./internal/configver ./internal/configdraft"),
+    "R6-010::main": (
+        "a rebuild comes from the newest revision that actually reached the resource, not from the "
+        "newest row: a staged revision that never landed is skipped and its content is not restored, "
+        "and a resource that never reached its target reports that rather than restoring a "
+        "configuration nobody ran",
+        "./internal/configver ./cmd/goddi"),
+    "R6-011::main": (
+        "a frozen resource refuses a publish and the refusal carries the reason; the freeze is per "
+        "resource so another resource can still be fixed, a freeze without a reason is refused, a "
+        "dry run is still allowed while frozen, and unfreezing restores publishing while unfreezing "
+        "an unfrozen resource is refused",
+        "./internal/configver ./cmd/goddi"),
     "R12-003::main": (
         "a query with RD=0 triggers no upstream recursion and is not answered with a fabricated "
         "NXDOMAIN: it is served from the cache when possible and refused otherwise",
@@ -317,6 +329,7 @@ class M3:
         dnssec_log = self.root / "m3-dnssec-tests.json"
         view_log = self.root / "m3-view-tests.json"
         rollback_log = self.root / "m3-rollback-tests.json"
+        freeze_log = self.root / "m3-freeze-tests.json"
         for subcase_id, (observed, packages) in PROVEN.items():
             out = log
             if packages == "./internal/configdraft":
@@ -329,6 +342,8 @@ class M3:
                 out = view_log
             elif packages == "./internal/configver ./internal/configdraft":
                 out = rollback_log
+            elif packages == "./internal/configver ./cmd/goddi":
+                out = freeze_log
             cmd = (["docker", "run", "--rm", "--network", "none",
                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
