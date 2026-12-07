@@ -2985,3 +2985,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `POST /api/v2/ipam/subnets`（累计 64 个操作），走 `CreateInDraft`；在线 subnet 表在 validate/publish 前**不受影响**。
 - 非法 CIDR **写入时拒绝**：前缀无效的子网无法从中分配，否则只会在运营以为已成功起草后、于 publish 时才暴露。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4824 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1en. V3.8 草案内创建 zone（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dns/zones`（累计 65 个操作），走 `CreateInDraft`；在线 zone 表在 validate/publish 前**不受影响**。
+- kind、defaultTtl、UUID 引用、嵌套 primary/notify 端点均在**写入时校验**。**草案不应承载一个 publish 时会因运营当时就能看见的原因而被拒的 zone**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4829 通过 / 0 失败 / 1 个 race-only 跳过**。
