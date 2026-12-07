@@ -206,7 +206,17 @@ func (s *Server) ReleaseLeaseFromManagement(id string) error {
 			return errors.New("dhcp lease facts mutation: caller returned no released lease")
 		}
 	} else {
-		if err := s.leaseMgr.ReleaseLease(id); err != nil {
+		// A client RELEASE is the holder giving back its own address. An
+		// administrator releasing a still-valid commitment is different: the
+		// client was told it owns the address until lease_end, so freeing it
+		// for somebody else now would break that promise. Retire the binding
+		// into quarantine instead, which keeps the address out of the pool for
+		// the existing conflict hold window.
+		if stillPromised(before.LeaseEnd) {
+			if _, err := s.leaseMgr.QuarantineIP(before.ScopeID, before.IPAddress, before.MACAddress); err != nil {
+				return err
+			}
+		} else if err := s.leaseMgr.ReleaseLease(id); err != nil {
 			return err
 		}
 	}
@@ -217,8 +227,25 @@ func (s *Server) ReleaseLeaseFromManagement(id string) error {
 		}
 	}
 	s.replicateLeaseState(released)
-	s.observeLease(LeaseObservedRelease, released)
+	if released.Status == lease.LeaseStatusConflict {
+		s.observeLease(LeaseObservedDecline, released)
+	} else {
+		s.observeLease(LeaseObservedRelease, released)
+	}
 	return nil
+}
+
+// stillPromised reports whether a lease's original end is in the future. A
+// commitment the server already made cannot be cut short by an operator's
+// cleanup request without risking two clients using the same address.
+func stillPromised(leaseEnd string) bool {
+	end, err := time.Parse("2006-01-02T15:04:05Z", leaseEnd)
+	if err != nil {
+		// An unreadable expiry is not proof that the promise ended. Keep the
+		// address quarantined rather than guessing it is safe to reuse.
+		return true
+	}
+	return time.Now().UTC().Before(end)
 }
 
 // ExpireLeasesFromDataPlane routes maintenance expiry through the packet-path

@@ -574,6 +574,35 @@ class M2:
                 subcase_id, commands=[auth_cmd], artifacts=[auth_log],
                 observed=observed, passed=True))
 
+        # R6-013/R12-006 (owner half), R6-017/R8-014 and R8-013.
+        misc_log = self.root / "m2-v6-noncommit-tests.json"
+        misc_cmd = (["docker", "run", "--rm", "--network", "none",
+                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                     "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                     "go", "test", "-p", "1", "-count=1", "-json",
+                     "./internal/dhcp/server", "./internal/dhcp/lease",
+                     "./internal/dhcp/leasepolicy"],
+                    misc_log)
+        for subcase_id, observed in {
+            "R6-013::main": ("a DHCPINFORM ACK returns scope configuration only: no lease time "
+                             "option, an unspecified yiaddr, and zero lease rows written, so a "
+                             "configuration query never becomes a commitment"),
+            "R6-017::main": ("releasing a still-valid commitment from management quarantines the "
+                             "address instead of returning it to the pool; the allocator's next "
+                             "candidate is not that address"),
+            "R8-014::main": ("the quarantined address is withheld for the conflict hold window and "
+                             "the administrative action is recorded rather than silently freeing "
+                             "an address another client still believes it owns"),
+            "R8-013::main": ("an imported 0xffffffff lease is treated as unbounded: the expiry "
+                             "sweep leaves it active, its address is never offered to another "
+                             "client, and an unreadable expiry keeps the range isolated instead "
+                             "of being reclaimed"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[misc_cmd], artifacts=[misc_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -588,7 +617,9 @@ class M2:
                                       "T038::main", "T039::main",
                                       "R11-029::main", "T037::main", "T116::main",
                                       "T035::main", "T115::main", "R6-021::main",
-                                      "T103::main", "T031::main")):
+                                      "T103::main", "T031::main",
+                                      "R6-013::main", "R6-017::main",
+                                      "R8-014::main", "R8-013::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

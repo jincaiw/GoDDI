@@ -718,7 +718,8 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 	selectSQL := `SELECT id, scope_id, ip_address, mac_address, hostname, client_id,
 		lease_start, lease_end, status, last_seen, generation
 		FROM dhcp_leases
-		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')`
+		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')
+		  AND lease_end NOT IN ('0xffffffff','0xFFFFFFFF','4294967295')`
 	rows, err := tx.Query(selectSQL, statusArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("selecting expired leases: %w", err)
@@ -742,8 +743,13 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 		return nil, fmt.Errorf("iterating expired leases: %w", err)
 	}
 
+	// An unbounded historical expiry must never be swept. julianday() already
+	// yields NULL for a non-timestamp, which compares false, but the sentinel is
+	// spelled several ways in old data and a future reader must not have to
+	// rediscover that the exclusion is load-bearing.
 	updateSQL := `UPDATE dhcp_leases SET status=?
-		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')`
+		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')
+		  AND lease_end NOT IN ('0xffffffff','0xFFFFFFFF','4294967295')`
 	args := append([]interface{}{string(LeaseStatusExpired)}, statusArgs...)
 	if _, err := tx.Exec(updateSQL, args...); err != nil {
 		return nil, fmt.Errorf("failed to expire leases: %w", err)

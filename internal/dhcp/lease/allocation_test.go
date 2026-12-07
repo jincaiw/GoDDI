@@ -320,3 +320,43 @@ func TestAConflictProbeFailureIsNeverFree(t *testing.T) {
 		t.Fatalf("raw-socket probe = %s, want failed", got)
 	}
 }
+
+// R8-013: an imported 0xffffffff lease is unbounded, not long ago. The sweeper
+// must leave it active and the allocator must not hand its address to anyone
+// else.
+func TestAnInfiniteLeaseIsNeverSweptOrReallocated(t *testing.T) {
+	db := newAllocDB(t)
+	m := NewManager(db)
+	if _, err := db.Exec(`
+		INSERT INTO dhcp_leases (id, scope_id, ip_address, mac_address, hostname, client_id,
+			lease_start, lease_end, status, last_seen, generation)
+		VALUES ('infinite', 'scope-1', '192.0.2.60', 'aa:bb:cc:dd:ee:60', 'forever', '',
+			'2020-01-01T00:00:00Z', '0xffffffff', 'active', '2020-01-01T00:00:00Z', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	swept, err := m.ExpireLeases()
+	if err != nil {
+		t.Fatalf("ExpireLeases: %v", err)
+	}
+	for _, l := range swept {
+		if l.ID == "infinite" {
+			t.Fatal("the unbounded lease was swept")
+		}
+	}
+	var status string
+	if err := db.QueryRow(`SELECT status FROM dhcp_leases WHERE id = 'infinite'`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(LeaseStatusActive) {
+		t.Fatalf("status = %s, want active", status)
+	}
+	for i := 0; i < 5; i++ {
+		ip, err := m.FindAvailableIP("scope-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ip == "192.0.2.60" {
+			t.Fatal("the unbounded address was offered to another client")
+		}
+	}
+}
