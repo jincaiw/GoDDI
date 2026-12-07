@@ -153,8 +153,29 @@ func TestTheMiddlewareWritesAnRFC9457Problem(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
 		t.Fatalf("problem is not JSON: %v", err)
 	}
-	if p.Status != rec.Code || p.Field != "X-Draft-If-Match" {
-		t.Fatalf("problem = %+v", p)
+	if p.Status != rec.Code {
+		t.Fatalf("problem status = %d, want %d", p.Status, rec.Code)
+	}
+	// The contract requires code and requestId, and forbids extra properties.
+	if p.Code == "" {
+		t.Fatal("the problem carries no machine-readable code")
+	}
+	if p.Params["field_name"] != "X-Draft-If-Match" {
+		t.Fatalf("problem params = %+v, want the failing field named", p.Params)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"field", "instance"} {
+		if _, ok := raw[forbidden]; ok {
+			t.Fatalf("the problem carries %q, which the contract forbids", forbidden)
+		}
+	}
+	for _, required := range []string{"title", "status", "code", "requestId"} {
+		if _, ok := raw[required]; !ok {
+			t.Fatalf("the problem is missing the required %q", required)
+		}
 	}
 }
 

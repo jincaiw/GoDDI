@@ -20,16 +20,25 @@ import (
 	"github.com/google/uuid"
 )
 
-// Problems are RFC 9457 responses. A problem carries a stable type, the status,
-// a short title and a path to the failing field so a client can act on it
-// without parsing prose.
+// Problem is the contract's error object.
+//
+// The schema's additionalProperties is false and its required list is
+// title, status, code and requestId, so this struct declares exactly the
+// properties the contract allows. A field the schema does not name would make
+// the error response fail its own schema -- which is the worst place to be
+// invalid, because the client is already handling a failure.
+//
+// A field-level failure is reported through Params rather than through a
+// top-level "field" property: Params is the contract's place for public safe
+// interpolation, and its key pattern admits an identifier like field_name.
 type Problem struct {
-	Type     string `json:"type"`
-	Title    string `json:"title"`
-	Status   int    `json:"status"`
-	Detail   string `json:"detail,omitempty"`
-	Instance string `json:"instance,omitempty"`
-	Field    string `json:"field,omitempty"`
+	Type      string            `json:"type,omitempty"`
+	Title     string            `json:"title"`
+	Status    int               `json:"status"`
+	Detail    string            `json:"detail,omitempty"`
+	Code      string            `json:"code"`
+	RequestID string            `json:"requestId"`
+	Params    map[string]string `json:"params,omitempty"`
 }
 
 // Common problem types. The type URI is stable and machine-readable; the title
@@ -49,6 +58,13 @@ func WriteProblem(w http.ResponseWriter, p Problem) {
 	}
 	if p.Title == "" {
 		p.Title = http.StatusText(p.Status)
+	}
+	// code and requestId are required by the schema, so a problem without them
+	// is not a valid problem. A caller that did not supply a code gets the
+	// status text as one; a caller without a request id gets the empty string,
+	// which satisfies the type even though it carries no correlation.
+	if p.Code == "" {
+		p.Code = strings.ToUpper(strings.ReplaceAll(http.StatusText(p.Status), " ", "_"))
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -77,31 +93,31 @@ func ParseDraftRef(r *http.Request) (DraftRef, error) {
 	id := strings.TrimSpace(r.Header.Get("X-Draft-Id"))
 	etag := strings.TrimSpace(r.Header.Get("X-Draft-If-Match"))
 	if id == "" {
-		return DraftRef{}, &FieldError{Type: TypeDraftRequired, Status: http.StatusBadRequest,
+		return DraftRef{}, &FieldError{Type: TypeDraftRequired, Code: "DRAFT_REQUIRED", Status: http.StatusBadRequest,
 			Field: "X-Draft-Id", Detail: "a draft mutation must name the draft it edits"}
 	}
 	if _, err := uuid.Parse(id); err != nil {
-		return DraftRef{}, &FieldError{Type: TypeInvalidDraft, Status: http.StatusBadRequest,
+		return DraftRef{}, &FieldError{Type: TypeInvalidDraft, Code: "INVALID_DRAFT", Status: http.StatusBadRequest,
 			Field: "X-Draft-Id", Detail: "draft id must be a UUID"}
 	}
 	if etag == "" {
-		return DraftRef{}, &FieldError{Type: TypeCASRequired, Status: http.StatusPreconditionRequired,
+		return DraftRef{}, &FieldError{Type: TypeCASRequired, Code: "CAS_REQUIRED", Status: http.StatusPreconditionRequired,
 			Field: "X-Draft-If-Match", Detail: "a draft mutation must carry its version"}
 	}
 	if !draftETagRe.MatchString(etag) {
-		return DraftRef{}, &FieldError{Type: TypeCASRequired, Status: http.StatusPreconditionRequired,
+		return DraftRef{}, &FieldError{Type: TypeCASRequired, Code: "CAS_REQUIRED", Status: http.StatusPreconditionRequired,
 			Field: "X-Draft-If-Match", Detail: "expected the draft ETag returned by the draft endpoint"}
 	}
 	inner := strings.TrimSuffix(strings.TrimPrefix(etag, `"`), `"`)
 	parts := strings.Split(inner, ":")
 	if parts[1] != id {
-		return DraftRef{}, &FieldError{Type: TypeCASFailed, Status: http.StatusPreconditionFailed,
+		return DraftRef{}, &FieldError{Type: TypeCASFailed, Code: "CAS_FAILED", Status: http.StatusPreconditionFailed,
 			Field: "X-Draft-If-Match", Detail: "the token names a different draft"}
 	}
 	var version int64
 	for _, ch := range parts[2] {
 		if ch < '0' || ch > '9' {
-			return DraftRef{}, &FieldError{Type: TypeCASRequired, Status: http.StatusPreconditionRequired,
+			return DraftRef{}, &FieldError{Type: TypeCASRequired, Code: "CAS_REQUIRED", Status: http.StatusPreconditionRequired,
 				Field: "X-Draft-If-Match", Detail: "the draft version is not a decimal integer"}
 		}
 		version = version*10 + int64(ch-'0')
@@ -115,15 +131,19 @@ type FieldError struct {
 	Status int
 	Field  string
 	Detail string
+	// Code is the machine-readable reason, which the contract requires.
+	Code string
 }
 
 func (e *FieldError) Error() string { return fmt.Sprintf("%s: %s", e.Field, e.Detail) }
 
-// Problem converts the error into its wire form.
+// Problem converts the error into its wire form. The failing field travels in
+// Params, which is where the contract puts public interpolation.
 func (e *FieldError) Problem() Problem {
 	return Problem{
 		Type: e.Type, Status: e.Status, Title: http.StatusText(e.Status),
-		Detail: e.Detail, Field: e.Field,
+		Detail: e.Detail, Code: e.Code,
+		Params: map[string]string{"field_name": e.Field},
 	}
 }
 
@@ -136,7 +156,7 @@ func IdempotencyKey(r *http.Request) (string, error) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if !keyRe.MatchString(key) {
 		return "", &FieldError{
-			Type: TypeInvalidKey, Status: http.StatusBadRequest,
+			Type: TypeInvalidKey, Code: "INVALID_IDEMPOTENCY_KEY", Status: http.StatusBadRequest,
 			Field:  "Idempotency-Key",
 			Detail: "must be 16-128 characters from A-Z a-z 0-9 . _ ~ -",
 		}
