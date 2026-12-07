@@ -2440,3 +2440,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - referral **不置 AA**：数据属于子区，置 AA 会让解析器把 referral 当作本区数据缓存。
 - **测试**：委派名返回 referral + glue、无 answer、非权威；本区自有名字仍权威应答（防止「全部转 referral」假通过）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4600 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ct. V3.8 DDNS 不得删除运营手工记录（2026-12-08，任务 task/v38-local-complete）
+
+- **R11-016 真实数据安全缺陷**：插入路径已用 `authored_locally` 标记本平面写入的行，但**三条删除路径都不看该列**。获授权更新 zone 的客户端因此可以删除运营手工发布的名字，事后无从分辨是谁删的。
+- **修复**：三条 delete 路径（`opDeleteName`/`opDeleteRRset`/`opDeleteRR`）全部加 `authored_locally = 1` 过滤；描述变更的 journal 读取同样过滤，避免为**未被删除**的行写变更条目。本平面写入的记录仍可正常删除。
+- **测试**：按 rdata 删除与按名删除均无法移除 `authored_locally=0` 的记录；同名的本平面记录仍被删除。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4602 通过 / 0 失败 / 1 个 race-only 跳过**。
