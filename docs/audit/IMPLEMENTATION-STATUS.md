@@ -2455,3 +2455,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **修正一个期望与契约冲突的既有测试**：`TestGenerateReverseZone` 期望 `/12` 回落为 `172.in-addr.arpa`，契约要求「非边界明确拒绝自动生成并支持人工委派」。已改为断言拒绝。
 - **测试**：12 个边界用例（IPv4 八位、IPv6 nibble、非边界、非法 CIDR）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4615 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cv. V3.8 zone 类型必填项与 secondary 只读（2026-12-08，任务 task/v38-local-complete）
+
+- **R11-012 真实缺陷 1**：`CreateZone` 接受**没有 primary 地址**的 secondary/stub——该区永远无法同步、什么都不答，运营只在名字解析失败时才发现。
+- **R11-012 真实缺陷 2**：secondary 的记录来自 primary，下次刷新会**覆盖本地写入**。接受写入会先报成功再被静默撤销，其间该名字在本服务器与 elsewhere 解析不同。
+- **修复**：secondary/stub 必须提供 `transfer_policy`（primary 地址与 TSIG 所在字段）；create / update / delete / batch 四条路径全部拒绝本服务器不拥有内容的 zone；primary 不受影响。
+- **开发中发现的第三个缺口**：`BatchCreateRecords` 内联插入，**绕过了** `CreateRecord` 的守卫——secondary 仅经批量端点仍可写。已补。
+- **测试**：无上游被拒、有上游接受、primary 免上游；secondary 四条写路径全部被拒；primary 仍可写（防假通过）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4618 通过 / 0 失败 / 1 个 race-only 跳过**。
