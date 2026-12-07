@@ -332,6 +332,7 @@ const local: App.I18n.Schema = {
     'settings_system': 'General Settings',
     'settings_backup': 'Backup',
     'settings_config-versions': 'Config Versions',
+    'settings_dataplane': 'Data Plane',
     'tools': 'Tools',
     'tools_client': 'DNS Query Tool',
   },  page: {
@@ -1125,6 +1126,27 @@ const local: App.I18n.Schema = {
   },
   settings: {
     title: 'System Settings',
+    dataPlane: {
+      title: 'Data Plane Status',
+      description: 'How far the facts the control plane committed have reached the planes that actually serve packets. A non-zero pending count means a row is stored but not yet in effect.',
+      noDetails: 'This plane reported no details',
+      totalPending: 'Total pending',
+      overall: 'Overall',
+      levels: { ok: 'Healthy', degraded: 'Lagging', failing: 'Failing' },
+      pending: {
+        lease_changes: 'Lease changes',
+        ipam_facts: 'IPAM facts',
+        dhcp_logs: 'DHCP logs',
+        records: 'DNS records',
+        zone_serials: 'Zone serials',
+        audit_logs: 'Audit logs'
+      },
+      heldLeases: 'Held leases',
+      refusedRows: 'Refused rows',
+      probedAt: 'Probed at',
+      lastSuccess: 'Last success',
+      empty: 'No data plane to show'
+    },
     key: 'Key',
     value: 'Value',
     updateSuccess: 'Setting updated',

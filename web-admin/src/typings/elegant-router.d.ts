@@ -57,6 +57,7 @@ declare module "@elegant-router/types" {
     "settings": "/settings";
     "settings_backup": "/settings/backup";
     "settings_config-versions": "/settings/config-versions";
+    "settings_dataplane": "/settings/dataplane";
     "settings_system": "/settings/system";
     "tools": "/tools";
     "tools_client": "/tools/client";
@@ -154,6 +155,7 @@ declare module "@elegant-router/types" {
     | "logs_dns"
     | "settings_backup"
     | "settings_config-versions"
+    | "settings_dataplane"
     | "settings_system"
     | "tools_client"
   >;

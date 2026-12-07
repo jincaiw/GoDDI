@@ -633,6 +633,7 @@ declare namespace App {
       settings_system: string;
       settings_backup: string;
       "settings_config-versions": string;
+      "settings_dataplane": string;
       tools: string;
       tools_client: string;
     };
@@ -1588,6 +1589,27 @@ declare namespace App {
           label: string;
           desc: string;
         };
+      };
+      dataPlane: {
+        title: string;
+        description: string;
+        noDetails: string;
+        totalPending: string;
+        overall: string;
+        levels: { ok: string; degraded: string; failing: string };
+        pending: {
+          lease_changes: string;
+          ipam_facts: string;
+          dhcp_logs: string;
+          records: string;
+          zone_serials: string;
+          audit_logs: string;
+        };
+        heldLeases: string;
+        refusedRows: string;
+        probedAt: string;
+        lastSuccess: string;
+        empty: string;
       };
       backup: {
         title: string;

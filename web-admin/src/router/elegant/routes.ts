@@ -610,6 +610,22 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'settings_dataplane',
+        path: '/settings/dataplane',
+        component: 'view.settings_dataplane',
+        meta: {
+          title: 'settings_dataplane',
+          i18nKey: 'route.settings_dataplane',
+          icon: 'mdi:database-sync',
+          order: 3,
+          permission: {
+            resource: 'settings',
+            action: 'read'
+          },
+          keepAlive: true
+        }
+      },
+      {
         name: 'settings_system',
         path: '/settings/system',
         component: 'view.settings_system',

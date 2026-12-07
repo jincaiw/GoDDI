@@ -328,6 +328,7 @@ const local: App.I18n.Schema = {
     'settings_system': '常规设置',
     'settings_backup': '备份管理',
     'settings_config-versions': '配置版本',
+    'settings_dataplane': '数据面状态',
     'tools': '工具',
     'tools_client': 'DNS 查询工具',
   },  page: {
@@ -1120,6 +1121,27 @@ const local: App.I18n.Schema = {
   },
   settings: {
     title: '系统设置',
+    dataPlane: {
+      title: '数据面状态',
+      description: '控制面已提交的事实推送到实际服务数据面的进度。待处理计数不为零表示记录已落库但尚未生效。',
+      noDetails: '该平面未上报明细',
+      totalPending: '待处理合计',
+      overall: '总体状态',
+      levels: { ok: '正常', degraded: '滞后', failing: '失败' },
+      pending: {
+        lease_changes: '租约变更',
+        ipam_facts: 'IPAM 事实',
+        dhcp_logs: 'DHCP 日志',
+        records: 'DNS 记录',
+        zone_serials: '区域序列号',
+        audit_logs: '审计日志'
+      },
+      heldLeases: '持有租约',
+      refusedRows: '拒绝行数',
+      probedAt: '探测时间',
+      lastSuccess: '最近成功',
+      empty: '暂无可显示的数据面'
+    },
     key: '配置键',
     value: '配置值',
     updateSuccess: '设置已更新',
