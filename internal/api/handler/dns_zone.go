@@ -543,6 +543,11 @@ func initCachedManagers() {
 	})
 }
 
+// ZoneReader exposes the zone manager to a read-only caller outside this
+// package. It exists so the /api/v2 handlers can read the same store without
+// taking a dependency on this package's caches or its write paths.
+func ZoneReader() *zone.ZoneManager { return getZoneManager() }
+
 // getZoneManager returns the cached ZoneManager instance.
 func getZoneManager() *zone.ZoneManager {
 	initCachedManagers()
