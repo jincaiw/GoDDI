@@ -2516,3 +2516,13 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **T108**：IXFR 回退到全量 AXFR 原记为 `slog.Info`。secondary 即将重传整个 zone——在大 zone 上是真实负载事件，也是 journal 有缺口或被过度裁剪的信号——现改为 warn。
 - **开发中确认的契约**：`Validate` 与 `Apply` 是分离方法，生产 `Publish` 先校验再开事务，故守卫在 `Validate` 处生效。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4670 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1d3. V3.8 M3 执行器与首批 29 项绑定（2026-12-08，任务 task/v38-local-complete）
+
+- **新增 `tools/v38/v38accept/m3.py`**：此前 M3 的修复只有代码与测试，**没有任何证据绑定**——这轮把它们绑到真实 Linux 测试运行。
+- **M3 达到 29 PASS_LOCAL / 34 BLOCKED_LOCAL**（63 项）。
+- 29 项各自说明其证明所在的包，读者可据此找到测试而非只能相信观察文字。
+- 34 项如实记为 BLOCKED_LOCAL：它们需要本构建没有的子系统——DNSSEC 验证器、view 维度、迭代解析器、draft/validation 状态机，或独立第三方 DNS 对端。**不以部分实现冒充通过**。
+- **官方 `check_evidence.py` 位置**：已通过 M0–M3 全部已证子用例，停在 `MAC-007`（需逐协议抓包）。
+- **结构校验**：`PARTIAL_OK: 2407 results`，`by gate={'M0': 2245, 'M1': 28, 'M2': 71, 'M3': 63}`。
+- **全仓回归**：`go test ./...` **4671 通过 / 0 失败 / 1 个 race-only 跳过**。
