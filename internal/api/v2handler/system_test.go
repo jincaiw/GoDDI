@@ -88,3 +88,68 @@ func TestPresentationMapsLocaleAndUsesTheContractZone(t *testing.T) {
 		t.Fatalf("timeZone = %v", raw["timeZone"])
 	}
 }
+
+// The resolver reports the values in effect, and dnssecValidation is false
+// when no zone is signed: claiming true would assert a protection that is not
+// engaged.
+func TestResolverReportsTheValuesInEffect(t *testing.T) {
+	store := newZoneServices(t)
+	db := newControlServices(t)
+	previous := handler.SystemServices
+	handler.SystemServices = &handler.SystemServiceContainer{DB: db, SettingsMgr: system.NewManager(db)}
+	t.Cleanup(func() { handler.SystemServices = previous })
+
+	// One unsigned zone: nothing is validated.
+	seedZone(t, store, "unsigned.test.", "primary", 300, 1)
+
+	rec := httptest.NewRecorder()
+	v2handler.GetResolver(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dns/resolver", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"enabled", "allowedCidrs", "dnssecValidation",
+		"cacheEntries", "serveStale", "revision"} {
+		if _, ok := raw[k]; !ok {
+			t.Fatalf("resolver is missing %q: %v", k, raw)
+		}
+	}
+	if len(raw) != 6 {
+		t.Fatalf("resolver has %d properties, want the 6 declared: %v", len(raw), raw)
+	}
+	if raw["dnssecValidation"] != false {
+		t.Fatalf("dnssecValidation = %v, want false with no signed zone", raw["dnssecValidation"])
+	}
+	if raw["revision"] != "0" {
+		t.Fatalf("revision = %v", raw["revision"])
+	}
+	// An empty ACL is reported as an empty array, never as a fabricated list.
+	cidrs, ok := raw["allowedCidrs"].([]any)
+	if !ok || len(cidrs) != 0 {
+		t.Fatalf("allowedCidrs = %v, want an empty array", raw["allowedCidrs"])
+	}
+}
+
+// The cluster node inventory is not served by this build. An empty list would
+// say the cluster has no nodes, which is a different statement from "this
+// build does not serve an inventory".
+func TestClusterNodesReportsNotImplementedRatherThanAnEmptyList(t *testing.T) {
+	rec := httptest.NewRecorder()
+	v2handler.GetClusterNodes(rec, httptest.NewRequest(http.MethodGet, "/api/v2/cluster/nodes", nil))
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("status = %d, want 501", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("content type = %q", ct)
+	}
+	var p map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatalf("a 501 is not a problem document: %v", err)
+	}
+	if p["status"] != float64(http.StatusNotImplemented) {
+		t.Fatalf("problem status = %v", p["status"])
+	}
+}
