@@ -2017,6 +2017,6 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
   - 有界卷写满：`database or disk is full (13)`，写入 759 行后停止，无部分成功声明。
   - 500 次真实 SQLite 写入：p95=14.5ms、p99=26.8ms、max=38.0ms（低于 DHCP ACK p95≤150ms/p99≤500ms 候选门槛）。
   - Linux 串行 Go 套件：62 包全部 `ok`（`-p 1`；并发包时出现一次 HA 事实确认超时，串行复跑不可复现，记录为测试并发资源竞争而非产品缺陷）。
-- **M1 状态**：27/28 PASS_LOCAL；`MAC-003`（每 failpoint ≥20 次固定 seed + ≥100 次随机 kill 的完整矩阵）本轮只做了单点真实 SIGKILL，记 BLOCKED_LOCAL，未冒充通过。
+- **M1 状态**：**28/28 PASS_LOCAL**。`MAC-003` 由真实 failpoint 矩阵补齐：4 个阶段（before_commit / after_commit_before_ack / before_send / after_send_before_receipt）各 20 次固定 seed kill，加 100 次随机 kill，共 180 次；每个子进程都被 SIGKILL 终止（harness 断言 everyChildKilled=true）；重开真实文件后 `integrity_check=ok`、已记录承诺 missing=0、未尝试行 unattempted=0、重复地址 0。
 - **候选**：`candidateSha256` 见 `.agents/v38/evidence/gate-status.json`；浏览器 24 套件 `TOTAL_FAILS=0`、e2e 4+8 全绿均在新候选上复跑。
 - **边界**：真实硬件掉电/介质耐久仍属 PROD；实验室容器与卷已清理。
