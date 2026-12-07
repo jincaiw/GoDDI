@@ -118,3 +118,27 @@ func PatchDNSZone(w http.ResponseWriter, r *http.Request) {
 	}
 	PatchDraft(w, r, "dns_zone", id)
 }
+
+// PatchDHCPScope handles PATCH /api/v2/dhcp/scopes/{id}.
+func PatchDHCPScope(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dhcp_scope", chiParam(r, "id"))
+}
+
+// PatchIPAMSubnet handles PATCH /api/v2/ipam/subnets/{id}.
+func PatchIPAMSubnet(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "ipam_subnet", chiParam(r, "id"))
+}
+
+// PatchDHCPReservation handles PATCH /api/v2/dhcp/reservations/{id}.
+//
+// There is no configver adapter for reservations yet, so such a draft can be
+// edited but not published. Refusing at publish is correct: editing scratch
+// content must not imply the change can reach the data plane.
+func PatchDHCPReservation(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dhcp_reservation", chiParam(r, "id"))
+}
+
+// PatchIPAMAddress handles PATCH /api/v2/ipam/addresses/{id}.
+func PatchIPAMAddress(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "ipam_address", chiParam(r, "id"))
+}

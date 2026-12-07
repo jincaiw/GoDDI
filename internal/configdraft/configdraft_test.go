@@ -48,7 +48,9 @@ func TestADraftIsNotVisibleAsTheLiveConfiguration(t *testing.T) {
 	}
 	// The ETag names the draft and the version together, so a token cannot be
 	// replayed against a different draft or a later version.
-	if got := d.ETag(); got != "d:"+d.ID+":1" {
+	// The quotes are part of the token per the v2 contract's ETag pattern;
+	// a client that echoes this value into X-Draft-If-Match must be accepted.
+	if got := d.ETag(); got != `"d:`+d.ID+`:1"` {
 		t.Fatalf("etag = %q", got)
 	}
 

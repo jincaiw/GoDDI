@@ -54,7 +54,11 @@ type Draft struct {
 
 // ETag is the CAS token a caller must echo. It names the draft and the version
 // together, so a token cannot be replayed against a different draft.
-func (d *Draft) ETag() string { return fmt.Sprintf("d:%s:%d", d.ID, d.Version) }
+// ETag returns the contract's CAS token: a quoted three-part value. The
+// quotes are part of the token -- the v2 X-Draft-If-Match and X-Draft-ETag
+// patterns both require them. An unquoted value would be rejected by a client
+// that feeds the ETag it just received straight back into the next edit.
+func (d *Draft) ETag() string { return fmt.Sprintf(`"d:%s:%d"`, d.ID, d.Version) }
 
 // Validation is a fact about one cut of a draft.
 type Validation struct {
