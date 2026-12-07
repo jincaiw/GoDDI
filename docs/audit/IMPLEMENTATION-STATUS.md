@@ -2044,3 +2044,11 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **已确认但未修改的差异（需人工决策，不擅自改语义）**：`dhcp_reservations.mac_address` 为**全局 UNIQUE**，与 R11-020「不以 MAC 全局唯一」冲突；`GetReservationByMAC` 无 scope 参数，服务端 DISCOVER/REQUEST 均依赖该全局假设。改动需同时动 schema（重建表）、API 契约与服务端查找，属行为变更，记入待决策，不降低标准也不猜测。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4425 通过 / 0 失败 / 1 个 race-only 跳过**；候选重建双架构 Linux ELF。
 - **M2 状态不变（诚实）**：14/71 PASS_LOCAL、57 BLOCKED_LOCAL。本轮修复的是安全与合同缺陷，不是把 BLOCKED 项改成通过。
+
+## 1bw. V3.8 M2 DHCP 承诺与授权修复（2026-12-07，任务 task/v38-local-complete）
+
+- **修复的真实缺陷 1（承诺被截短）**：任何重新提交已有地址的路径（RENEW/REBIND，以及针对已持有地址的 SELECTING REQUEST）都无条件套用 scope 当前租期。运维把 max lease 从 7200s 降到 600s 后，已有 7200s 承诺被改写成 600s —— 那是客户端已被明确告知的时间，也是别的客户端被挡在池外的理由。现改为「重新提交只能延长、不能缩短」，覆盖全部重新提交路径。真实 wire 验证：DORA 7200s → scope 降为 600s → 同客户端重请求仍得 **7194s**，而新客户端得 **600s**。
+- **修复的真实缺陷 2（越权释放）**：RELEASE 仅按 MAC 解析，忽略报文 `ciaddr` 指定的地址。复用同一 MAC 的客户端（克隆虚拟机、伪造帧）可释放该 MAC 名下**另一个地址**的绑定，把地址还给池子而真正的持有者仍以为归自己。现在 `ciaddr` 存在且与绑定地址不符时拒绝释放。
+- **回归测试**：新增 3 个测试（RENEW 不缩短、SELECTING 不缩短、RELEASE 地址不符拒绝 + 匹配时仍正常），**均已在移除修复后验证为失败**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4429 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **M2 状态不变（诚实）**：14/71 PASS_LOCAL、57 BLOCKED_LOCAL。本轮修的是缺陷，不是把 BLOCKED 改成通过；DHCPv6（T032/R11-022/ORB-008/R9-011）、IPAM 容器模型（R11-026）、MAC 全局唯一（R11-020）仍未解决。
