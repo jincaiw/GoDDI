@@ -1,0 +1,113 @@
+package v2handler_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/jincaiw/GoDDI/internal/api/v2handler"
+	"github.com/jincaiw/GoDDI/internal/configdraft"
+	"github.com/jincaiw/GoDDI/internal/configver"
+)
+
+// A publish that satisfies every check returns 202 with a pending job whose
+// commit state is unknown: the revision was recorded, not applied.
+func TestPublishReturns202PendingJob(t *testing.T) {
+	db := newControlServices(t)
+	ds := configdraft.New(db)
+	vs := configver.NewService(db)
+	if err := vs.Register(configver.NewDHCPScopeAdapter()); err != nil {
+		t.Fatal(err)
+	}
+	v2handler.SetDraftService(ds)
+	v2handler.SetConfigverService(vs)
+	t.Cleanup(func() {
+		v2handler.SetDraftService(nil)
+		v2handler.SetConfigverService(nil)
+	})
+
+	// A scope resource that the adapter can apply to.
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES ('scope-pub', 'scope-pub', '192.0.2.0/24', '192.0.2.10', '192.0.2.20')`); err != nil {
+		t.Fatal(err)
+	}
+	content := json.RawMessage(`{"schema":1,"name":"scope-pub","subnet":"192.0.2.0/24",` +
+		`"start_ip":"192.0.2.10","end_ip":"192.0.2.200"}`)
+	d, err := ds.Create("dhcp_scope", "scope-pub", 0, content, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := ds.ValidateCut(d.ID, d.Version, d.ContentHash, true, "", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, _ := json.Marshal(map[string]string{
+		"draftId": d.ID, "draftVersion": "1", "validationId": v.ID,
+		"contentHash": d.ContentHash, "expectedRevision": "0",
+	})
+	r := httptest.NewRequest(http.MethodPost, "/api/v2/config/publish", bytes.NewReader(body))
+	r.Header.Set("Idempotency-Key", "idem-key-publish-001")
+	rec := httptest.NewRecorder()
+	v2handler.PublishDraft(rec, r)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if loc := rec.Header().Get("Location"); loc == "" || len(loc) < 20 {
+		t.Fatalf("Location = %q, want a job URI", loc)
+	}
+	var job v2handler.Job
+	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "pending" || job.CommitState != "unknown" {
+		t.Fatalf("job = %+v, want pending/unknown", job)
+	}
+	if job.Result != nil || job.Problem != nil {
+		t.Fatalf("a pending job claimed a result or a problem: %+v", job)
+	}
+	if _, err := time.Parse(time.RFC3339, job.CreatedAt); err != nil {
+		t.Fatalf("createdAt = %q: %v", job.CreatedAt, err)
+	}
+}
+
+// Expired validation is refused: a stale verdict must not authorize a publish.
+func TestPublishRefusesAnExpiredValidation(t *testing.T) {
+	db := newControlServices(t)
+	ds := configdraft.New(db)
+	vs := configver.NewService(db)
+	if err := vs.Register(configver.NewDHCPScopeAdapter()); err != nil {
+		t.Fatal(err)
+	}
+	v2handler.SetDraftService(ds)
+	v2handler.SetConfigverService(vs)
+	t.Cleanup(func() {
+		v2handler.SetDraftService(nil)
+		v2handler.SetConfigverService(nil)
+	})
+	ds.ValidationWindow = -time.Hour // already expired
+
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES ('scope-exp', 'scope-exp', '192.0.2.0/24', '192.0.2.10', '192.0.2.20')`); err != nil {
+		t.Fatal(err)
+	}
+	content := json.RawMessage(`{"schema":1,"name":"scope-exp","subnet":"192.0.2.0/24",` +
+		`"start_ip":"192.0.2.10","end_ip":"192.0.2.200"}`)
+	d, _ := ds.Create("dhcp_scope", "scope-exp", 0, content, "alice")
+	v, _ := ds.ValidateCut(d.ID, d.Version, d.ContentHash, true, "", "alice")
+
+	body, _ := json.Marshal(map[string]string{
+		"draftId": d.ID, "draftVersion": "1", "validationId": v.ID,
+		"contentHash": d.ContentHash, "expectedRevision": "0",
+	})
+	r := httptest.NewRequest(http.MethodPost, "/api/v2/config/publish", bytes.NewReader(body))
+	r.Header.Set("Idempotency-Key", "idem-key-publish-expired")
+	rec := httptest.NewRecorder()
+	v2handler.PublishDraft(rec, r)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", rec.Code)
+	}
+}
