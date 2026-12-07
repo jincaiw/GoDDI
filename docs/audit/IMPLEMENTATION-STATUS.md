@@ -2383,3 +2383,13 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   3. **失败可见**：失败事实**保持 pending 于队列**，不被标记完成；`Pending()` 可读出，运营能看到失败而非事后从表里发现。
 - **真实 Linux 测试**：21 个测试 pass、0 失败（`m2-v6-ddnspartial-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4590 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cn. V3.8 T1/T2 续租可达性实测（2026-12-07，任务 task/v38-local-complete）
+
+- **真实 wire 实测**（隔离 bridge 10.93.0.0/24，独立探针非服务端代码）：
+  - DORA 取址成功：ACK `10.93.0.100`，租期 600s。
+  - **T1**：对客户端被告知的 server **单播 RENEW** → ACK。
+  - **T2**：**广播 REBIND**（仅 ciaddr，无 server-id）→ ACK。
+  - **断路负例**：服务器停止后两条路径均 `no reply`；邻居表显示该网段唯一其他地址为 `FAILED`——**无第二节点应答，不冒充自动接管**。
+- **修正测试工具的真实缺陷**：`dhcpwire` 的 renew 模式同时设置 ciaddr 与 option 50，违反 RFC 2131 §4.3.2。正确服务器对矛盾组合**静默**，因此该工具此前测的是它自己的畸形报文而非服务器。现 RENEWING 仅用 ciaddr 命名地址。新增 `rebind` 模式（T2 广播）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4590 通过 / 0 失败 / 1 个 race-only 跳过**。
