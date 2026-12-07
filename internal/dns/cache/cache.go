@@ -105,6 +105,7 @@ type Cache struct {
 	minTTL     int
 	maxTTL     int
 	negTTL     int
+	failureTTL int
 	serveStale bool
 	staleTTL   int
 	prefetch   bool
@@ -121,11 +122,16 @@ type Cache struct {
 
 // Config holds cache configuration.
 type Config struct {
-	Enabled      bool
-	MaxEntries   int
-	MinTTL       int
-	MaxTTL       int
-	NegativeTTL  int
+	Enabled     bool
+	MaxEntries  int
+	MinTTL      int
+	MaxTTL      int
+	NegativeTTL int
+	// FailureTTL bounds how long a SERVFAIL or REFUSED is cached. RFC 9520
+	// asks for a bounded failure cache: long enough that a broken upstream
+	// does not turn into a request storm, short enough that recovery is not
+	// hidden behind a stale failure. Non-positive keeps the default.
+	FailureTTL   int
 	ServeStale   bool
 	StaleTTL     int
 	Prefetch     bool
@@ -150,6 +156,10 @@ func New(cfg Config) *Cache {
 	if negTTL <= 0 {
 		negTTL = 300
 	}
+	failureTTL := cfg.FailureTTL
+	if failureTTL <= 0 {
+		failureTTL = 5
+	}
 	staleTTL := cfg.StaleTTL
 	if staleTTL <= 0 {
 		staleTTL = 3600
@@ -161,6 +171,7 @@ func New(cfg Config) *Cache {
 		minTTL:     minTTL,
 		maxTTL:     maxTTL,
 		negTTL:     negTTL,
+		failureTTL: failureTTL,
 		serveStale: cfg.ServeStale,
 		staleTTL:   staleTTL,
 		prefetch:   cfg.Prefetch,
@@ -196,6 +207,7 @@ type tunables struct {
 	minTTL     int
 	maxTTL     int
 	negTTL     int
+	failureTTL int
 	prefetch   bool
 	onPrefetch func(qname string, qtype uint16) error
 }
@@ -211,6 +223,7 @@ func (c *Cache) currentTunables() tunables {
 		minTTL:     c.minTTL,
 		maxTTL:     c.maxTTL,
 		negTTL:     c.negTTL,
+		failureTTL: c.failureTTL,
 		prefetch:   c.prefetch,
 		onPrefetch: c.onPrefetch,
 	}
@@ -534,8 +547,12 @@ func (c *Cache) effectiveTTL(msg *dns.Msg) int {
 			}
 		default:
 			if len(msg.Ns) == 0 {
-				// SERVFAIL, REFUSED, etc. — do not cache or use very short TTL.
-				return 5
+				// SERVFAIL, REFUSED, etc. A failure is cached for a bounded
+				// time rather than not at all: with no entry at all, every
+				// client of a broken upstream would issue its own query and
+				// the failure would become a request storm. The bound is what
+				// keeps a recovered upstream from staying invisible.
+				return t.failureTTL
 			}
 		}
 	}
