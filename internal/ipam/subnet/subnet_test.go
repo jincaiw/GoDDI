@@ -697,15 +697,12 @@ func TestGenerateReverseZone(t *testing.T) {
 	seedSpace(t, db, "sp1")
 	m := NewManager(db)
 
-	// Reverse delegation happens on octet boundaries, so the zone that owns a
-	// subnet is the longest octet-aligned prefix that fits inside it. A /12 is
-	// not octet aligned and spans 172.16-172.31, so no single /16 zone can own
-	// it and the /8 zone is the answer.
+	// Reverse delegation happens on octet boundaries, so only an octet-aligned
+	// prefix has a zone that owns exactly it.
 	cases := map[string]string{
 		"192.0.2.0/24":  "2.0.192.in-addr.arpa",
 		"198.51.0.0/16": "51.198.in-addr.arpa",
 		"10.0.0.0/8":    "10.in-addr.arpa",
-		"172.16.0.0/12": "172.in-addr.arpa",
 	}
 	i := 0
 	for cidr, want := range cases {
@@ -721,6 +718,19 @@ func TestGenerateReverseZone(t *testing.T) {
 			t.Errorf("GenerateReverseZone(%s) = %q, want %q", cidr, got, want)
 		}
 		i++
+	}
+
+	// A prefix that is not octet aligned has no automatic reverse zone. Naming
+	// the /8 for a /12 would hand the operator a zone covering 172.0-172.255
+	// and call it generated for 172.16-172.31; a PTR written there would
+	// answer for addresses outside the subnet. The operator must delegate by
+	// hand, so the refusal says exactly that.
+	s, err := m.CreateSubnet("sp1", "nonaligned", "172.16.0.0/12", SubnetOptions{})
+	if err != nil {
+		t.Fatalf("create /12: %v", err)
+	}
+	if got, err := m.GenerateReverseZone(s.ID); err == nil {
+		t.Fatalf("GenerateReverseZone(/12) = %q, want a refusal", got)
 	}
 }
 

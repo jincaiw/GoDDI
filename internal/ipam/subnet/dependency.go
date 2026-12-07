@@ -366,12 +366,37 @@ func dependentAddresses(q querier, subnetID string) ([]Dependency, error) {
 
 // ReverseZoneCandidates returns every in-addr.arpa / ip6.arpa zone name that
 // could contain addresses from ipNet, from most specific to least.
+//
+// A prefix that does not fall on a delegation boundary yields no candidates at
+// all. Rounding it up would name a zone covering more addresses than the
+// subnet: an operator asking for the reverse of a /25 would get the /24 zone
+// and be told it was generated for them, and a PTR written there would answer
+// for addresses outside the subnet.
 func ReverseZoneCandidates(cidr string) []string {
 	_, ipNet, err := net.ParseCIDR(strings.TrimSpace(cidr))
 	if err != nil {
 		return nil
 	}
 	return reverseZoneCandidates(ipNet)
+}
+
+// ReverseZoneBoundary reports whether a prefix falls on a reverse delegation
+// boundary: an octet for IPv4, a nibble for IPv6. A prefix that does not is not
+// automatically generatable, and an operator has to delegate it by hand.
+func ReverseZoneBoundary(cidr string) bool {
+	_, ipNet, err := net.ParseCIDR(strings.TrimSpace(cidr))
+	if err != nil || ipNet == nil {
+		return false
+	}
+	ones, bits := ipNet.Mask.Size()
+	switch bits {
+	case 32:
+		return ones%8 == 0
+	case 128:
+		return ones%4 == 0
+	default:
+		return false
+	}
 }
 
 func reverseZoneCandidates(ipNet *net.IPNet) []string {
@@ -387,6 +412,10 @@ func reverseZoneCandidates(ipNet *net.IPNet) []string {
 	}
 	ip := ipNet.IP.To4()
 	if ip == nil {
+		return nil
+	}
+	if ones%8 != 0 {
+		// Not on an octet boundary: no automatic reverse zone exists.
 		return nil
 	}
 	var out []string
@@ -418,7 +447,11 @@ func ipv6ReverseCandidates(ipNet *net.IPNet, ones int) []string {
 	if ones < 0 || ones > 128 {
 		return nil
 	}
-	nibbleCount := (ones + 3) / 4
+	if ones%4 != 0 {
+		// Not on a nibble boundary: no automatic reverse zone exists.
+		return nil
+	}
+	nibbleCount := ones / 4
 	if nibbleCount == 0 {
 		return []string{"ip6.arpa"}
 	}

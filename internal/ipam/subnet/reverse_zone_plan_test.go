@@ -124,3 +124,40 @@ func TestAPlanForASubnetThatIsNotThereIsNotFound(t *testing.T) {
 		t.Fatalf("err = %v, want ErrSubnetNotFound", err)
 	}
 }
+
+// R11-016: a prefix that does not fall on a reverse delegation boundary has no
+// automatic zone. Rounding it up would name a zone covering more addresses than
+// the subnet, and a PTR written there would answer for addresses outside it.
+func TestOnlyBoundaryPrefixesHaveAnAutomaticReverseZone(t *testing.T) {
+	for _, tc := range []struct {
+		cidr      string
+		boundary  bool
+		wantEmpty bool
+	}{
+		{"192.0.2.0/24", true, false},
+		{"198.51.0.0/16", true, false},
+		{"10.0.0.0/8", true, false},
+		{"0.0.0.0/0", true, false},
+		{"192.0.2.0/25", false, true},
+		{"172.16.0.0/12", false, true},
+		{"10.0.0.0/9", false, true},
+		{"2001:db8::/32", true, false},
+		{"2001:db8::/48", true, false},
+		{"2001:db8::/33", false, true},
+		{"2001:db8::/46", false, true},
+		{"not-a-cidr", false, true},
+	} {
+		t.Run(tc.cidr, func(t *testing.T) {
+			if got := ReverseZoneBoundary(tc.cidr); got != tc.boundary {
+				t.Fatalf("ReverseZoneBoundary(%s) = %v, want %v", tc.cidr, got, tc.boundary)
+			}
+			candidates := ReverseZoneCandidates(tc.cidr)
+			if tc.wantEmpty && len(candidates) != 0 {
+				t.Fatalf("candidates = %v, want none for a non-boundary prefix", candidates)
+			}
+			if !tc.wantEmpty && len(candidates) == 0 {
+				t.Fatalf("a boundary prefix produced no candidates")
+			}
+		})
+	}
+}
