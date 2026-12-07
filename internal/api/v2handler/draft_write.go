@@ -184,3 +184,64 @@ func DeleteDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+type rollbackRequest struct {
+	RevisionID       string `json:"revisionId"`
+	ExpectedRevision string `json:"expectedRevision"`
+	Reason           string `json:"reason"`
+}
+
+// RollbackConfig handles POST /api/v2/config/rollback.
+//
+// A rollback only creates a draft from historical content; it never activates
+// anything. The restored content must go through validate and publish like any
+// other change, so an operator who rolls back in a hurry cannot skip the gates
+// the publish path exists to provide.
+func RollbackConfig(w http.ResponseWriter, r *http.Request) {
+	if _, err := v2contract.IdempotencyKey(r); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	vs := revisionService()
+	ds := draftService()
+	if vs == nil || ds == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration services are not available")
+		return
+	}
+	var body rollbackRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	rid, err := uuid.Parse(body.RevisionID)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "revisionId must be a UUID")
+		return
+	}
+	expected, err := strconv.ParseInt(body.ExpectedRevision, 10, 64)
+	if err != nil || expected < 0 {
+		writeV2Error(w, http.StatusBadRequest, "expectedRevision must be a non-negative decimal")
+		return
+	}
+	if strings.TrimSpace(body.Reason) == "" || len(body.Reason) > 1024 {
+		writeV2Error(w, http.StatusBadRequest, "reason must be 1-1024 characters")
+		return
+	}
+	target, err := vs.Get(rid.String())
+	if err != nil {
+		writeV2Error(w, http.StatusNotFound, "revision not found")
+		return
+	}
+	draftID, err := vs.RollbackToDraft(configverRollbackReq(target, expected, body.Reason))
+	if err != nil {
+		writeV2Error(w, http.StatusConflict, err.Error())
+		return
+	}
+	d, err := ds.Get(draftID)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "the rollback draft was not readable")
+		return
+	}
+	w.Header().Set("X-Draft-ETag", d.ETag())
+	writeV2JSON(w, http.StatusCreated, v2Draft(ds, d))
+}

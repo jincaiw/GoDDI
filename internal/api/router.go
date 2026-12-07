@@ -645,7 +645,9 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// config routes. It is built here from the control-plane database so the
 	// handler never opens its own connection or keeps a second store.
 	v2handler.SetDraftService(configdraft.New(db.DB))
-	v2handler.SetConfigverService(configver.NewService(db.DB))
+	v2RevisionService := configver.NewService(db.DB)
+	v2RevisionService.SetDraftCreator(configdraft.New(db.DB))
+	v2handler.SetConfigverService(v2RevisionService)
 	v2handler.SetSessionDeps(jwtMgr.CSRFKey(), sessMgr)
 	// The status endpoint reports the same enforcement decision the router
 	// uses to gate writes. A node with no verifiable licence has no bound
@@ -723,6 +725,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			})
 			r.Route("/config", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/validate", v2handler.ValidateDraft)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/rollback", v2handler.RollbackConfig)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/publish", v2handler.PublishDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/drafts", v2handler.CreateDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts", v2handler.ListDrafts)

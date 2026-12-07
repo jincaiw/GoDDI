@@ -194,3 +194,11 @@ func responsePage(r *http.Request) (page, pageSize int) {
 	}
 	return page, pageSize
 }
+
+func configverRollbackReq(target *configver.Revision, expected int64, reason string) configver.RollbackRequest {
+	return configver.RollbackRequest{
+		ResourceType: target.ResourceType, ResourceID: target.ResourceID,
+		ToRevision: target.Revision, ExpectedRevision: expected,
+		Actor: "v2-client", Note: reason,
+	}
+}
