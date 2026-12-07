@@ -2694,3 +2694,13 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **列表按资源限定**：无过滤会让任何资源的草案可见，那是跨资源读取。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4750 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **边界**：169 个操作中已完成 12 个。
+
+## 1dm. V3.8 版本与查询日志接入 v2 + 查询日志 NULL 缺陷（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/config/revisions`、`{id}`、`GET /api/v2/dns/query-logs`（累计 15 个操作）。
+- **两处诚实推导**：
+  - revision `state` 仅在**到达数据面**时为 `published`；`staged`/`persisted` 已记录但未确认，故为 `partial`——称其 published 会**掩盖未完成的发布**。
+  - `nodeReceipts` 输出**空数组而非编造 receipt**：没有逐节点确认记录，宣称有等于说某节点见过它从未见过的版本。
+- **测试中发现查询日志读取器的真实缺陷**：`upstream` 可为 NULL，而 `Scan` 到 string 会让**整页失败**。从 zone/缓存/拦截列表本地应答的查询没有 upstream，**一条这样的记录就让所有列表与导出失败**。已改为可空持有者（upstream、response code、protocol、client port、response time）。
+- 查询日志路由同时**脱敏客户端地址**，与 v1 导出一致。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4752 通过 / 0 失败 / 1 个 race-only 跳过**。
