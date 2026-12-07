@@ -32,10 +32,16 @@ const (
 	ReleaseInterval = 500 * time.Millisecond
 )
 
-// Outbox statuses. pending -> applied | failed.
+// Outbox statuses. pending -> applied | partial | failed.
+//
+// partial is the state R8-009 exists for: the resource was written but the data
+// plane was never told, so what is serving traffic may not be what the control
+// plane holds. It is neither success nor failure -- it is a fact that has to
+// stay visible until somebody proves which side is right.
 const (
 	ReleasePending = "pending"
 	ReleaseApplied = "applied"
+	ReleasePartial = "partial"
 	ReleaseFailed  = "failed"
 )
 
@@ -140,24 +146,32 @@ func (s *Service) releaseOne(id int64) (bool, error) {
 		return false, s.recordFailure(rel, false, fmt.Errorf("%w: %s", ErrNoAdapter, rel.ResourceType))
 	}
 
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, fmt.Errorf("configver: begin release: %w", err)
-	}
-	if err := adapter.Apply(tx, rel.ResourceID, rev.Content); err != nil {
-		_ = tx.Rollback()
-		return false, s.recordFailure(rel, false, fmt.Errorf("apply: %w", err))
-	}
-	// The "the resource was written" flag is committed together with the write
-	// it describes. Separate statements would allow a crash between them to
-	// leave a written resource whose release still claims nothing happened.
-	if _, err := tx.Exec(
-		`UPDATE config_release_outbox SET resource_applied = 1 WHERE id = ?`, rel.ID); err != nil {
-		_ = tx.Rollback()
-		return false, s.recordFailure(rel, false, fmt.Errorf("record resource write: %w", err))
-	}
-	if err := tx.Commit(); err != nil {
-		return false, s.recordFailure(rel, false, fmt.Errorf("commit release: %w", err))
+	// R8-008: a release whose resource was already written must only be
+	// announced. Re-applying would activate the change a second time, and for a
+	// resource with side effects -- a DHCP scope handing out addresses -- that
+	// is not idempotent. The flag is the record of what already happened, so it
+	// decides what this attempt is allowed to do.
+	if !rel.ResourceApplied {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return false, fmt.Errorf("configver: begin release: %w", err)
+		}
+		if err := adapter.Apply(tx, rel.ResourceID, rev.Content); err != nil {
+			_ = tx.Rollback()
+			return false, s.recordFailure(rel, false, fmt.Errorf("apply: %w", err))
+		}
+		// The "the resource was written" flag is committed together with the
+		// write it describes. Separate statements would allow a crash between
+		// them to leave a written resource whose release still claims nothing
+		// happened.
+		if _, err := tx.Exec(
+			`UPDATE config_release_outbox SET resource_applied = 1 WHERE id = ?`, rel.ID); err != nil {
+			_ = tx.Rollback()
+			return false, s.recordFailure(rel, false, fmt.Errorf("record resource write: %w", err))
+		}
+		if err := tx.Commit(); err != nil {
+			return false, s.recordFailure(rel, false, fmt.Errorf("commit release: %w", err))
+		}
 	}
 
 	// Only now does the data plane find out. This is the step that cannot be
@@ -224,9 +238,16 @@ func (s *Service) recordFailure(rel *Release, resourceApplied bool, cause error)
 	defer func() { _ = tx.Rollback() }()
 
 	if attempts >= ReleaseMaxAttempts {
+		// A release that wrote the resource but could not tell the data plane
+		// is partial, not failed. Calling it failed would invite an operator to
+		// retry the apply, which would activate a second time.
+		terminal := ReleaseFailed
+		if written {
+			terminal = ReleasePartial
+		}
 		if _, err := tx.Exec(`UPDATE config_release_outbox
 			SET status = ?, attempts = ?, last_error = ?
-			WHERE id = ?`, ReleaseFailed, attempts, msg, rel.ID); err != nil {
+			WHERE id = ?`, terminal, attempts, msg, rel.ID); err != nil {
 			return fmt.Errorf("configver: mark release failed: %w", err)
 		}
 		if !written {
@@ -337,6 +358,62 @@ func (s *Service) OutboxStats() (pending, failed int64, err error) {
 	return pending, failed, nil
 }
 
+// PartialCount reports how many releases wrote a resource the data plane was
+// never told about.
+//
+// It is deliberately separate from the failed count: a partial release is not a
+// failure to retry, it is a disagreement to reconcile. Folding it into failed
+// would make an operator retry the apply and activate a second time.
+func (s *Service) PartialCount() (int64, error) {
+	var n int64
+	if err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM config_release_outbox WHERE status = ?`, ReleasePartial).Scan(&n); err != nil {
+		return 0, fmt.Errorf("configver: partial count: %w", err)
+	}
+	return n, nil
+}
+
+// RetryPartial moves a partial release back to pending so the announcement is
+// attempted again.
+//
+// R8-008: this is deliberately not a re-apply. The resource was already
+// written; what failed was telling the data plane. Retrying through the normal
+// path would activate a second time, so a partial release is only ever
+// re-announced, never re-applied.
+func (s *Service) RetryPartial(rt ResourceType, id string) (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("configver: begin partial retry: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var query strings.Builder
+	query.WriteString(`UPDATE config_release_outbox
+		SET status = ?, attempts = 0, next_attempt_at = datetime('now'), last_error = ''
+		WHERE status = ?`)
+	args := []any{ReleasePending, ReleasePartial}
+	if rt != "" {
+		query.WriteString(" AND resource_type = ?")
+		args = append(args, rt)
+	}
+	if id != "" {
+		query.WriteString(" AND resource_id = ?")
+		args = append(args, id)
+	}
+	res, err := tx.Exec(query.String(), args...)
+	if err != nil {
+		return 0, fmt.Errorf("configver: retry partial: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
 // RetryFailed moves failed releases for a resource back to pending.
 //
 // Without this, a release that gave up after a transient outage would need a
@@ -408,4 +485,71 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 			}
 		}
 	}
+}
+
+// Reconcile compares what the control plane holds for a resource against what
+// the data plane reports, and returns whether they agree.
+//
+// R8-009: a partial release means the two sides may disagree, and neither side
+// can be trusted to be the truth without being asked. The reconciliation is the
+// asking. It never writes: an operator decides what to do about a disagreement,
+// because the alternatives -- re-apply, or roll back -- are both destructive if
+// chosen blindly.
+func (s *Service) Reconcile(resourceType ResourceType, resourceID string, observedContentHash string) (agree bool, detail string, err error) {
+	rev, err := s.latestRevision(resourceType, resourceID)
+	if err != nil {
+		return false, "", err
+	}
+	if rev == nil {
+		return false, "the control plane holds no revision for this resource", nil
+	}
+	_, controlHash, err := normaliseContent(rev.Content)
+	if err != nil {
+		return false, "", err
+	}
+	if observedContentHash == "" {
+		return false, fmt.Sprintf("the data plane reported no content; control holds revision %d (%s)",
+			rev.Revision, controlHash), nil
+	}
+	if observedContentHash != controlHash {
+		return false, fmt.Sprintf("control holds revision %d (%s), the data plane reports %s",
+			rev.Revision, controlHash, observedContentHash), nil
+	}
+	return true, fmt.Sprintf("both sides hold revision %d (%s)", rev.Revision, controlHash), nil
+}
+
+// latestRevision returns the newest revision for a resource, or nil.
+func (s *Service) latestRevision(resourceType ResourceType, resourceID string) (*Revision, error) {
+	rev, err := scanRevision(s.db.QueryRow(revisionSelect+`
+		WHERE resource_type = ? AND resource_id = ?
+		ORDER BY revision DESC LIMIT 1`, string(resourceType), resourceID))
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rev, nil
+}
+
+// PartialReleases lists the releases that wrote a resource the data plane was
+// never told about. They stay listed until reconciled, because a partial state
+// that quietly disappears is a state nobody acted on.
+func (s *Service) PartialReleases() ([]Release, error) {
+	rows, err := s.db.Query(releaseSelect+` WHERE status = ? ORDER BY id ASC`, ReleasePartial)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Release
+	for rows.Next() {
+		var rel Release
+		if err := rows.Scan(&rel.ID, &rel.RevisionID, &rel.ResourceType, &rel.ResourceID,
+			&rel.Revision, &rel.Status, &rel.Attempts, &rel.ResourceApplied,
+			&rel.AppliedGeneration, &rel.LastError, &rel.CreatedAt, &rel.AppliedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, rel)
+	}
+	return out, rows.Err()
 }

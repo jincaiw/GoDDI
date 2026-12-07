@@ -60,6 +60,7 @@ type faultyAdapter struct {
 	notifyErr   error
 	applyErr    error
 	notifyCalls int
+	applyCalls  int
 }
 
 func (a *faultyAdapter) Type() ResourceType               { return a.inner.Type() }
@@ -71,11 +72,26 @@ func (a *faultyAdapter) Exists(q Queryer, id string) (bool, error) {
 func (a *faultyAdapter) Apply(tx *sql.Tx, id string, c json.RawMessage) error {
 	a.mu.Lock()
 	err := a.applyErr
+	a.applyCalls++
 	a.mu.Unlock()
 	if err != nil {
 		return err
 	}
 	return a.inner.Apply(tx, id, c)
+}
+
+// resetApplyCount zeroes the counter so a test can assert that a retry did not
+// apply the resource a second time.
+func (a *faultyAdapter) resetApplyCount() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.applyCalls = 0
+}
+
+func (a *faultyAdapter) applyCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.applyCalls
 }
 
 func (a *faultyAdapter) failApply(err error) {
@@ -681,12 +697,15 @@ func TestDrainOutbox_NotifyFailureKeepsRevisionStaged(t *testing.T) {
 		}
 	}
 
-	releases, err := svc.ListReleases(ReleaseFailed, 10)
+	// The write committed and only the announcement failed, so the terminal
+	// state is partial rather than failed: calling it failed would invite an
+	// operator to retry the apply, which would activate a second time.
+	releases, err := svc.ListReleases(ReleasePartial, 10)
 	if err != nil {
 		t.Fatalf("list releases: %v", err)
 	}
 	if len(releases) != 1 {
-		t.Fatalf("failed releases = %d, want 1 (the row must stay visible)", len(releases))
+		t.Fatalf("partial releases = %d, want 1 (the row must stay visible)", len(releases))
 	}
 	if releases[0].Attempts < ReleaseMaxAttempts {
 		t.Fatalf("attempts = %d, want >= %d", releases[0].Attempts, ReleaseMaxAttempts)
@@ -720,13 +739,24 @@ func TestDrainOutbox_NotifyFailureKeepsRevisionStaged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
-	if pending != 0 || failed != 1 {
-		t.Fatalf("stats = (%d pending, %d failed), want (0, 1)", pending, failed)
+	// A release that wrote the resource and only failed to announce it is
+	// partial, not failed: folding it into failed would invite a retry of the
+	// apply, which would activate a second time.
+	if pending != 0 || failed != 0 {
+		t.Fatalf("stats = (%d pending, %d failed), want (0, 0)", pending, failed)
+	}
+	partial, err := svc.PartialCount()
+	if err != nil {
+		t.Fatalf("partial count: %v", err)
+	}
+	if partial != 1 {
+		t.Fatalf("partial = %d, want 1", partial)
 	}
 
-	// Recovery must not require a database edit.
+	// Recovery must not require a database edit. A partial release is retried
+	// through its own path, never as a second apply.
 	adapter.allowNotify()
-	n, err := svc.RetryFailed(ResourceDHCPScope, "scope-1")
+	n, err := svc.RetryPartial(ResourceDHCPScope, "scope-1")
 	if err != nil {
 		t.Fatalf("retry failed: %v", err)
 	}
@@ -1157,5 +1187,105 @@ func TestRegister_RefusesDuplicateAndUnknownTypes(t *testing.T) {
 	types := svc.RegisteredTypes()
 	if len(types) != 1 || types[0] != ResourceDHCPScope {
 		t.Fatalf("registered types = %v, want [%s]", types, ResourceDHCPScope)
+	}
+}
+
+// R8-008: a release that wrote the resource and failed only to announce it must
+// not be re-applied. A retry that went through the apply path would activate a
+// second time, which for a DHCP scope means the change lands twice.
+func TestAPartialReleaseIsReAnnouncedRatherThanReApplied(t *testing.T) {
+	db := newTestDB(t)
+	svc, adapter := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	adapter.failNotify(errors.New("data plane unavailable"))
+
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	for i := 0; i < ReleaseMaxAttempts; i++ {
+		forceDue(t, db)
+		if _, err := svc.DrainOutbox(10); err != nil {
+			t.Fatalf("drain %d: %v", i, err)
+		}
+	}
+
+	partials, err := svc.PartialReleases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(partials) != 1 {
+		t.Fatalf("partial releases = %d, want 1", len(partials))
+	}
+	if !partials[0].ResourceApplied {
+		t.Fatal("the partial release does not record that the resource was written")
+	}
+
+	// The retry must announce, not apply.
+	adapter.allowNotify()
+	adapter.resetApplyCount()
+	n, err := svc.RetryPartial(ResourceDHCPScope, "scope-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("reset = %d, want 1", n)
+	}
+	forceDue(t, db)
+	if _, err := svc.DrainOutbox(10); err != nil {
+		t.Fatal(err)
+	}
+	if got := adapter.applyCount(); got != 0 {
+		t.Fatalf("the retry applied the resource %d more times; it must only announce", got)
+	}
+}
+
+// R8-009: a partial release means the two sides may disagree, and neither can
+// be trusted without being asked. The reconciliation reports what it finds and
+// writes nothing.
+func TestReconcileReportsADisagreementWithoutWriting(t *testing.T) {
+	db := newTestDB(t)
+	svc, adapter := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	forceDue(t, db)
+	if _, err := svc.DrainOutbox(10); err != nil {
+		t.Fatal(err)
+	}
+	_ = adapter
+
+	// The data plane reports something else entirely.
+	agree, detail, err := svc.Reconcile(ResourceDHCPScope, "scope-1", "deadbeef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agree {
+		t.Fatal("a disagreement was reported as agreement")
+	}
+	if detail == "" {
+		t.Fatal("a disagreement must say what each side holds")
+	}
+
+	// Reporting nothing is also a disagreement: an absent answer is not proof
+	// that the sides agree.
+	agree2, detail2, err := svc.Reconcile(ResourceDHCPScope, "scope-1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agree2 || detail2 == "" {
+		t.Fatalf("an absent observation was treated as agreement: %v %q", agree2, detail2)
+	}
+}
+
+// A resource the control plane never published has nothing to reconcile against.
+func TestReconcileOnAnUnknownResourceSaysSo(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	agree, detail, err := svc.Reconcile(ResourceDHCPScope, "never-published", "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agree || detail == "" {
+		t.Fatalf("unknown resource = (%v, %q), want a refusal with a reason", agree, detail)
 	}
 }
