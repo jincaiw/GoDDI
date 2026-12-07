@@ -487,6 +487,26 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 	if leaseDuration == 0 {
 		leaseDuration = 86400 * time.Second
 	}
+
+	// A renewal confirms a promise that was already made. If an operator has
+	// since shortened the scope's lease time, applying the new, shorter value
+	// here would take time away from a binding the client was told it had and
+	// that another client may already be holding a reservation against. Keep
+	// the longer of the configured duration and the commitment already on
+	// disk; a renewal may extend a promise but must never shorten one.
+	if state == requestRenewing && held != nil && held.Status == lease.LeaseStatusActive {
+		if end, err := time.Parse("2006-01-02T15:04:05Z", held.LeaseEnd); err == nil {
+			if remaining := time.Until(end); remaining > leaseDuration {
+				leaseDuration = remaining
+			}
+		} else {
+			// A stored expiry this process cannot parse is not a reason to
+			// guess: keep the configured duration and make the failure visible.
+			slog.Warn("DHCP: cannot read the existing lease expiry; renewal will use the configured duration",
+				"lease", held.ID, "lease_end", held.LeaseEnd, "error", err)
+		}
+	}
+
 	hostname := extractHostname(msg)
 
 	// There is no second copy, and no operator has said this node may run
@@ -716,6 +736,18 @@ func (s *Server) HandleRelease(msg *dhcpv4.DHCPv4) error {
 	l, err := s.leaseMgr.GetLeaseByMAC(mac)
 	if err != nil || l == nil {
 		return fmt.Errorf("no active lease for MAC %s", mac)
+	}
+
+	// A RELEASE names the address it is giving back in ciaddr. Releasing a
+	// binding the message did not name would let a client that reuses a MAC --
+	// a virtual machine cloned from another, a spoofed frame -- free an address
+	// that a different identity is still using. The lookup above is by MAC
+	// because that is the only identity the shipped lease row carries, so this
+	// is the check that keeps the operation scoped to what the client actually
+	// claimed: when ciaddr is present and does not match, refuse rather than
+	// release someone else's binding.
+	if !msg.ClientIPAddr.IsUnspecified() && clientIP != "" && l.IPAddress != clientIP {
+		return fmt.Errorf("release names %s but the binding for MAC %s holds %s", clientIP, mac, l.IPAddress)
 	}
 
 	// The facts caller is an explicit opt-in branch. Once configured, every
