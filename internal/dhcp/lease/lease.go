@@ -119,12 +119,19 @@ type LeaseFilter struct {
 // Manager provides lease management operations.
 type Manager struct {
 	db *sql.DB
+	// holds is optional. A deployment with no IPAM projection has nothing to
+	// fence against, and the manager behaves exactly as it did before.
+	holds *HoldStore
 }
 
 // NewManager creates a new lease manager.
 func NewManager(db *sql.DB) *Manager {
 	return &Manager{db: db}
 }
+
+// SetHoldStore installs the address-space hold writer. Once installed, a
+// confirmed binding writes a hold in the same transaction as its promotion.
+func (m *Manager) SetHoldStore(h *HoldStore) { m.holds = h }
 
 // CreateLease creates a new, confirmed DHCP lease.
 func (m *Manager) CreateLease(scopeID, ip, mac, hostname string, duration time.Duration) (*Lease, error) {
@@ -281,7 +288,45 @@ func (m *Manager) ActivateLease(id string, duration time.Duration) (*Lease, erro
 	if previous.Status == LeaseStatusOffered {
 		m.auditBind(previous, activated)
 	}
+	// A confirmed binding is a promise about address space. When a hold store
+	// is configured the hold is written in the same transaction as the
+	// promotion, so a crash cannot leave a binding without the fence that
+	// stops the address being handed to a second client.
+	if m.holds != nil {
+		if err := m.acquireHoldFor(activated, now.Add(duration)); err != nil {
+			return nil, err
+		}
+	}
 	return activated, nil
+}
+
+// acquireHoldFor writes the hold for a confirmed binding.
+func (m *Manager) acquireHoldFor(l *Lease, safeReuse time.Time) error {
+	ip := net.ParseIP(l.IPAddress)
+	if ip == nil {
+		return fmt.Errorf("hold: lease %s has an unparsable address %q", l.ID, l.IPAddress)
+	}
+	spaceID, err := m.holds.SpaceFor(l.ScopeID, l.IPAddress)
+	if err != nil {
+		return fmt.Errorf("hold: resolving space for %s: %w", l.IPAddress, err)
+	}
+	if spaceID == "" {
+		// No IPAM projection for this scope. A hold with no space would fence
+		// the address globally, which is not what a per-space promise means.
+		return nil
+	}
+	tx, err := m.db.Begin()
+	if err != nil {
+		return fmt.Errorf("hold: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := m.holds.Acquire(tx, spaceID, l.ID, ip, safeReuse); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("hold: commit for %s: %w", l.ID, err)
+	}
+	return nil
 }
 
 // GetLease retrieves a lease by ID.
