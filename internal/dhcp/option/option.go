@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jincaiw/GoDDI/internal/dhcp/optioncodec"
 )
 
 // Option represents a DHCP option.
@@ -90,16 +91,23 @@ func (m *Manager) CreateOption(scopeID string, opts OptionOptions) (*Option, err
 	if opts.Code == 0 {
 		return nil, fmt.Errorf("option code is required")
 	}
-	if _, ok := SupportedOptionCodes[opts.Code]; !ok {
-		return nil, fmt.Errorf("unsupported DHCP option code: %d", opts.Code)
-	}
-	if opts.Value == "" {
-		return nil, fmt.Errorf("option value is required")
-	}
-
 	priority := "scope"
 	if opts.Priority != "" {
 		priority = opts.Priority
+	}
+	// The codec decides whether this code, value and layer are legal at all.
+	// A code outside the v4 space, a value too long for the one-byte length
+	// field, a reserved server-owned field, or a priority name that is not one
+	// of the four layers is refused here rather than stored and ignored later.
+	level, err := optioncodec.ParseLevel(priority)
+	if err != nil {
+		return nil, err
+	}
+	if err := optioncodec.Validate(optioncodec.Entry{
+		Family: optioncodec.Family4, Code: opts.Code, Value: opts.Value,
+		Level: level, Target: scopeID,
+	}); err != nil {
+		return nil, err
 	}
 
 	id := uuid.New().String()
@@ -108,7 +116,7 @@ func (m *Manager) CreateOption(scopeID string, opts OptionOptions) (*Option, err
 		reservationID = opts.ReservationID
 	}
 
-	_, err := m.db.Exec(`
+	_, err = m.db.Exec(`
 		INSERT INTO dhcp_options (id, scope_id, reservation_id, code, value, priority, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
 		id, scopeID, reservationID, opts.Code, opts.Value, priority)

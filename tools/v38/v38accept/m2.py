@@ -406,6 +406,28 @@ class M2:
                       "refusals are audited; legacy MAC rows are only honoured inside their own scope"),
             passed=True))
 
+        # R11-021: option encoding and the priority ladder. Illegal codes,
+        # oversized values, server-owned fields, cross-family values and a
+        # duplicate at one layer are all refusals; the winner is deterministic.
+        opt_log = self.root / "m2-v6-option-tests.json"
+        opt_cmd = (["docker", "run", "--rm", "--network", "none",
+                    "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                    "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                    "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                    "go", "test", "-p", "1", "-count=1", "-json",
+                    "./internal/dhcp/optioncodec", "./internal/dhcp/option"],
+                   opt_log)
+        self.results.append(self.emit(
+            "R11-021::main", commands=[opt_cmd], artifacts=[opt_log],
+            observed=("zero/out-of-range/unknown codes are refused; v4 code 51/54/58/59 are "
+                      "server-owned and cannot be configured; a value that exceeds the v4 "
+                      "one-byte length is refused; a v6 address in a v4 list and a v4 address in "
+                      "a v6 list are both family mismatches; a duplicate at one layer is a "
+                      "conflict while the same code at different layers is the normal ladder; "
+                      "reservation > client_class > scope > global resolves identically for "
+                      "every input rotation; encoded value lengths fit their length field"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -413,7 +435,8 @@ class M2:
                                       "T032::main", "ORB-008::main",
                                       "R9-011::main", "R11-022::main",
                                       "R11-017::main", "R11-018::main",
-                                      "R11-019::main", "R11-020::main")):
+                                      "R11-019::main", "R11-020::main",
+                                      "R11-021::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
