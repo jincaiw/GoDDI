@@ -2934,3 +2934,13 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 产品的备份管理器**同步执行**并返回终态 job，故 v2 job 报 succeeded/failed，而非 pending。
 - 契约的 `dr` kind **被拒绝**：本构建无 DR 备份实现，**把 config 快照报成 dr 会宣称该备份并不提供的恢复保证**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4811 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1eg. V3.8 证据索引重建与门禁拒绝实证（2026-12-08，任务 task/v38-local-complete）
+
+- **发现真实证据完整性缺陷**：`index-partial.json` 记录的是旧候选的 artifact hash，**每次重冻后从未重建**。官方 `check_evidence.py` 因此以 hash mismatch **拒绝整轮证据**——意味着此前多轮产出的证据**根本无法被验证**。这是最坏的失败：文件看起来是完整的。
+- **新增 `tools/v38/build_index.py`**：从实际存在的文件重建索引，把每个结果绑定到当前候选，**排除属于其他候选的结果**。
+- **新增 `tools/v38/verify_gate_refuses.py`**：对**真实官方 checker** 证明两件事，而非描述它们：
+  1. hash 不再匹配的索引被以 hash mismatch 拒绝；
+  2. 正确构建的索引**仍被拒绝**，因为子用例仍为 `BLOCKED_LOCAL`（当前 `MAC-007::main`）。
+- **门禁拒绝不完整工作是门禁在工作**——这是 M9 拒绝类断言在真实证据上的实证。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4811 通过 / 0 失败 / 1 个 race-only 跳过**。
