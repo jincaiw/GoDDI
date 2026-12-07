@@ -94,12 +94,17 @@ func (sm *SessionManager) ValidateSession(token string) (*Session, error) {
 
 	var s Session
 	var expiresAt, createdAt string
+	// ip_address and user_agent are nullable: a command-line client sends no
+	// user agent, and some transports present no address. Scanning NULL into
+	// a string fails the whole lookup, which would make a legitimate session
+	// unauthenticatable.
+	var ipAddress, userAgent sql.NullString
 
 	err := sm.db.QueryRow(`
 		SELECT id, user_id, token_hash, ip_address, user_agent, expires_at, created_at
 		FROM sessions WHERE token_hash = ?`,
 		tokenHash,
-	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IPAddress, &s.UserAgent, &expiresAt, &createdAt)
+	).Scan(&s.ID, &s.UserID, &s.TokenHash, &ipAddress, &userAgent, &expiresAt, &createdAt)
 
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("session not found")
@@ -107,6 +112,8 @@ func (sm *SessionManager) ValidateSession(token string) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("querying session: %w", err)
 	}
+	s.IPAddress = ipAddress.String
+	s.UserAgent = userAgent.String
 
 	s.ExpiresAt, err = time.Parse(time.RFC3339, expiresAt)
 	if err != nil {
@@ -146,6 +153,7 @@ func (sm *SessionManager) DeleteSession(sessionID string) error {
 func (sm *SessionManager) GetSessionByID(sessionID string) (*Session, error) {
 	var s Session
 	var expiresAt, createdAt string
+	var ipAddress, userAgent sql.NullString
 
 	err := sm.db.QueryRow(`
 		SELECT s.id, s.user_id, s.token_hash, s.ip_address, s.user_agent, s.expires_at, s.created_at,
@@ -154,7 +162,7 @@ func (sm *SessionManager) GetSessionByID(sessionID string) (*Session, error) {
 		JOIN users u ON u.id = s.user_id
 		WHERE s.id = ?`,
 		sessionID,
-	).Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IPAddress, &s.UserAgent, &expiresAt, &createdAt,
+	).Scan(&s.ID, &s.UserID, &s.TokenHash, &ipAddress, &userAgent, &expiresAt, &createdAt,
 		&s.MustChangePassword, &s.UserEnabled)
 
 	if err == sql.ErrNoRows {
@@ -163,6 +171,8 @@ func (sm *SessionManager) GetSessionByID(sessionID string) (*Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("querying session: %w", err)
 	}
+	s.IPAddress = ipAddress.String
+	s.UserAgent = userAgent.String
 
 	s.ExpiresAt, err = time.Parse(time.RFC3339, expiresAt)
 	if err != nil {
@@ -260,10 +270,13 @@ func scanSessions(rows *sql.Rows) ([]Session, error) {
 	for rows.Next() {
 		var s Session
 		var expiresAt, createdAt string
+		var ipAddress, userAgent sql.NullString
 		var parseErr error
-		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IPAddress, &s.UserAgent, &expiresAt, &createdAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &ipAddress, &userAgent, &expiresAt, &createdAt); err != nil {
 			return nil, fmt.Errorf("scanning session: %w", err)
 		}
+		s.IPAddress = ipAddress.String
+		s.UserAgent = userAgent.String
 		s.ExpiresAt, parseErr = time.Parse(time.RFC3339, expiresAt)
 		if parseErr != nil {
 			slog.Warn("parsing expires_at for session", "error", parseErr)

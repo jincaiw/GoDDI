@@ -249,14 +249,26 @@ func (rm *RBACManager) GetUserPermissions(userID string) ([]Permission, error) {
 	permMap := make(map[string]Permission)
 	for rows.Next() {
 		var p Permission
-		if err := rows.Scan(&p.ID, &p.Resource, &p.Action, &p.Description); err != nil {
+		// permissions.description is nullable, and scanning NULL into a string
+		// fails the whole query -- which would deny every request this user
+		// makes rather than reporting a missing description.
+		var description sql.NullString
+		if err := rows.Scan(&p.ID, &p.Resource, &p.Action, &description); err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("scanning permission: %w", err)
 		}
+		p.Description = description.String
 		permMap[p.Resource+":"+p.Action] = p
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, fmt.Errorf("iterating user permissions: %w", err)
 	}
+	// The store has a single connection: the second query cannot start while
+	// this cursor still holds it, and would wait forever with no error and no
+	// timeout. This is the authorisation path, so that hang would look like
+	// the whole API wedging.
+	rows.Close()
 
 	// Get permissions from group roles
 	rows2, err := rm.db.Query(`
@@ -275,9 +287,12 @@ func (rm *RBACManager) GetUserPermissions(userID string) ([]Permission, error) {
 
 	for rows2.Next() {
 		var p Permission
-		if err := rows2.Scan(&p.ID, &p.Resource, &p.Action, &p.Description); err != nil {
+		var description sql.NullString
+		if err := rows2.Scan(&p.ID, &p.Resource, &p.Action, &description); err != nil {
+			rows2.Close()
 			return nil, fmt.Errorf("scanning group permission: %w", err)
 		}
+		p.Description = description.String
 		permMap[p.Resource+":"+p.Action] = p
 	}
 	if err := rows2.Err(); err != nil {
