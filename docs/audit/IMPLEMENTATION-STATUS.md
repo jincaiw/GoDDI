@@ -2997,3 +2997,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `POST /api/v2/dhcp/scopes`、`POST /api/v2/dhcp/pools`（累计 67 个操作），均走 `CreateInDraft`；在线表在 validate/publish 前**不受影响**。
 - scope 的租期按契约 300–86400 校验，relay CIDR 解析，ddnsMode 枚举校验；pool 的 start/end 必须是同族真实 IP 且 start ≤ end。`prefix_delegation` 必须带 `delegatedPrefixLength`——契约 allOf 要求，**否则发布出不可用 pool**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4833 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ep. V3.8 创建安全角色接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/security/roles`（累计 68 个操作）。**安全对象直接写入，不走配置草案**。
+- **每个具名权限在写入前解析**。未知权限**拒绝而非静默丢弃**——否则运营以为角色授予了它实际没有的访问权限。角色与授权在**同一事务**写入，写操作以会话中的真实 actor 记入审计。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4835 通过 / 0 失败 / 1 个 race-only 跳过**。
