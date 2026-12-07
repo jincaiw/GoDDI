@@ -181,6 +181,37 @@ PROVEN: dict[str, tuple[str, str]] = {
         "data plane reports, writes nothing, and treats an absent observation as a disagreement "
         "rather than agreement; a resource the control plane never published says so",
         "./internal/configver"),
+    "T011::main": (
+        "a bogus answer is never disguised as success: a tampered RRset under a trusted key is "
+        "bogus and is answered with SERVFAIL rather than NXDOMAIN, so a resolver retries instead "
+        "of caching a negative answer for a name that exists",
+        "./internal/dns/dnssecvalidate"),
+    "T016::main": (
+        "secure, insecure and bogus are distinct verdicts: a valid signature against a trusted key "
+        "is secure, an unsigned RRset is insecure, and tampered data under a trusted key is bogus; "
+        "no trust anchor makes everything insecure rather than bogus",
+        "./internal/dns/dnssecvalidate"),
+    "T110::main": (
+        "the AD bit is set only for a verified secure answer, and a bogus answer never carries it "
+        "even when the caller had already set it",
+        "./internal/dns/dnssecvalidate"),
+    "R6-004::main": (
+        "a bogus answer is never marked AD: the answer policy clears the bit it was given and "
+        "returns SERVFAIL, so forged data cannot be laundered into a security assertion",
+        "./internal/dns/dnssecvalidate"),
+    "R6-006::main": (
+        "an expired signature is bogus rather than secure, because a signature is a statement about "
+        "a window of time and the validity period is checked before the cryptography",
+        "./internal/dns/dnssecvalidate"),
+    "R8-021::main": (
+        "an insecure answer is served without the AD bit, and a bogus answer the client asked for "
+        "with CD=1 is served with AD clear, so an ordinary client never reuses an unvalidated "
+        "answer as a secure one",
+        "./internal/dns/dnssecvalidate"),
+    "R12-004::main": (
+        "with CD=0 a bogus answer is SERVFAIL; with CD=1 the data is served but AD stays clear, so "
+        "a debugging request cannot become a security assertion",
+        "./internal/dns/dnssecvalidate"),
     "R12-003::main": (
         "a query with RD=0 triggers no upstream recursion and is not answered with a fabricated "
         "NXDOMAIN: it is served from the cache when possible and refused otherwise",
@@ -253,12 +284,15 @@ class M3:
         log = self.root / "m3-dns-tests.json"
         draft_log = self.root / "m3-draft-tests.json"
         partial_log = self.root / "m3-partial-tests.json"
+        dnssec_log = self.root / "m3-dnssec-tests.json"
         for subcase_id, (observed, packages) in PROVEN.items():
             out = log
             if packages == "./internal/configdraft":
                 out = draft_log
             elif packages == "./internal/configver" and subcase_id in ("R8-008::main", "R8-009::main"):
                 out = partial_log
+            elif packages == "./internal/dns/dnssecvalidate":
+                out = dnssec_log
             cmd = (["docker", "run", "--rm", "--network", "none",
                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
