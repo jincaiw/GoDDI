@@ -2036,3 +2036,11 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **MAC-005（native）**：在 macOS 原生 `:67` 上真实启动并服务 lo0，但 macOS `lo0` 无广播地址且本账号无免密 sudo 可添加接口，回复 `network is unreachable`。字段值由容器 wire 证明，**原生投递未证明**，记 BLOCKED_LOCAL，不冒充。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4420 通过 / 0 失败 / 1 个 race-only 跳过**；候选已重建双架构 Linux ELF。
 - **边界**：实验室容器/网络/卷已清理；未 push、未合并 main。
+
+## 1bv. V3.8 M2 安全与合同差异修复（2026-12-07，任务 task/v38-local-complete）
+
+- **修复的真实安全缺陷（CSV 公式注入）**：4 个导出器（IPAM 地址、IPAM 子网、DNS 区记录、DNS 查询日志）把操作员/客户端可控文本原样写入 CSV。以 `=`、`+`、`-`、`@`、TAB、CR 开头的单元格在电子表格中是**公式**，`=HYPERLINK("http://attacker","click")` 打开即执行。新增 `pkg/csvsafe`（转义 + 可逆反转义），4 个导出器全部接入，2 个导入器对称反转义以保持往返不变；新增 3 个包测试 + 2 个 IPAM 回归测试（**已验证：移除修复后测试失败**）。
+- **修复的真实合同差异（/31 /32 动态池）**：`UsableHostRange` 原先把 `/31` 变成单地址动态池、把 `/32` 当作可分配。SPEC 要求 `/31 /32` 只可规划、不得建动态池。现返回 `ErrNoDynamicPoolForPrefix`，子网仍可在 IPAM 规划；测试同步更新。
+- **已确认但未修改的差异（需人工决策，不擅自改语义）**：`dhcp_reservations.mac_address` 为**全局 UNIQUE**，与 R11-020「不以 MAC 全局唯一」冲突；`GetReservationByMAC` 无 scope 参数，服务端 DISCOVER/REQUEST 均依赖该全局假设。改动需同时动 schema（重建表）、API 契约与服务端查找，属行为变更，记入待决策，不降低标准也不猜测。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4425 通过 / 0 失败 / 1 个 race-only 跳过**；候选重建双架构 Linux ELF。
+- **M2 状态不变（诚实）**：14/71 PASS_LOCAL、57 BLOCKED_LOCAL。本轮修复的是安全与合同缺陷，不是把 BLOCKED 项改成通过。
