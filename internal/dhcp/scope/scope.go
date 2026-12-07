@@ -98,6 +98,20 @@ func (m *Manager) CreateScope(opts ScopeOptions) (*Scope, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 
+	// A scope is created from a CIDR, and the mask the client is told must come
+	// from that same CIDR when the operator did not override it. Without this
+	// the reply carries no option 1, and a client configures the address it was
+	// given with a /0 prefix -- it believes the whole IPv4 space is on-link.
+	subnetMask := ""
+	if opts.SubnetMask != nil {
+		subnetMask = *opts.SubnetMask
+	}
+	if subnetMask == "" {
+		if _, ipNet, err := net.ParseCIDR(opts.Subnet); err == nil {
+			subnetMask = net.IP(ipNet.Mask).String()
+		}
+	}
+
 	// A comment of "" and no comment at all are stored the same way, which is
 	// what UpdateScope already does. The two used to differ ('' here, NULL
 	// there) because this call passed the pointer straight through: an omitted
@@ -114,7 +128,7 @@ func (m *Manager) CreateScope(opts ScopeOptions) (*Scope, error) {
 			enabled, ping_check_enabled, dns_updates, comment, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, opts.Name, opts.Interface, opts.Subnet, opts.StartIP, opts.EndIP,
-		opts.SubnetMask, opts.Router, opts.DNSServers, opts.NTPServers,
+		subnetMask, opts.Router, opts.DNSServers, opts.NTPServers,
 		opts.DomainName, leaseTime, opts.MaxLeaseTime, enabled, pingCheck,
 		dnsUpdates, nullIfEmpty(comment), now, now)
 	if err != nil {
