@@ -46,9 +46,10 @@ func splitLegacyAndCurrent(t *testing.T) (legacyDir, currentDir string, legacyNa
 	sort.Strings(names)
 	// The count is pinned on purpose: adding a migration must be a deliberate
 	// change that updates this drill, not something that slips past the upgrade
-	// path unnoticed. 040 is the ADR-0005 coordinator state table.
-	if len(names) != 40 {
-		t.Fatalf("this drill pins the migration split: got %d files, want 40 (25 legacy + 15 current)", len(names))
+	// path unnoticed. 040 is the ADR-0005 coordinator state table; 041 adds
+	// the ADR-0015 DHCPv6 pools and reservation-identity tables.
+	if len(names) != 41 {
+		t.Fatalf("this drill pins the migration split: got %d files, want 41 (25 legacy + 16 current)", len(names))
 	}
 	legacyDir = t.TempDir()
 	currentDir = t.TempDir()
