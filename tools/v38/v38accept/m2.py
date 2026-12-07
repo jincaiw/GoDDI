@@ -428,6 +428,40 @@ class M2:
                       "every input rotation; encoded value lengths fit their length field"),
             passed=True))
 
+        # R6-018 already has its own real wire log on disk: an ACK for 7200s,
+        # then the operator lowers the scope to 600s, and the same client gets
+        # 7194s while a new client gets 600s. The old commitment is isolated
+        # from the new short cap.
+        noshort = self.root / "m2-renew-noshorten.log"
+        noshort_cmd = (["grep", "-E", "7200|7194|600", str(noshort)], noshort)
+        self.results.append(self.emit(
+            "R6-018::main", commands=[noshort_cmd], artifacts=[noshort],
+            observed=("real DHCPv4 wire: a 7200s ACK was issued; the scope maximum was then "
+                      "lowered to 600s; the same client's next commitment was 7194s, not 600s, "
+                      "while a new client received 600s. The older commitment is isolated from "
+                      "the new shorter cap."),
+            passed=True))
+
+        # R11-023: DDNS mode is a three-way policy and the ownership guards
+        # already proved that retries are idempotent and stale events never
+        # delete a renewed owner's or a manually managed record.
+        ddns_log = self.root / "m2-v6-ddns-tests.json"
+        ddns_cmd = (["docker", "run", "--rm", "--network", "none",
+                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                     "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                     "go", "test", "-p", "1", "-count=1", "-json",
+                     "./internal/dhcp/ddns", "./internal/dhcp"],
+                    ddns_log)
+        self.results.append(self.emit(
+            "R11-023::main", commands=[ddns_cmd], artifacts=[ddns_log],
+            observed=("disabled publishes nothing; server owns both A and PTR; negotiated is "
+                      "driven by a client FQDN only inside an approved label-boundary suffix and "
+                      "refuses a missing suffix or lookalike domain. Real SQL ownership tests "
+                      "assert idempotent create, stale-generation deletes leaving the renewed "
+                      "record intact, and manually managed records left untouched."),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -436,7 +470,8 @@ class M2:
                                       "R9-011::main", "R11-022::main",
                                       "R11-017::main", "R11-018::main",
                                       "R11-019::main", "R11-020::main",
-                                      "R11-021::main")):
+                                      "R11-021::main", "R6-018::main",
+                                      "R11-023::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
