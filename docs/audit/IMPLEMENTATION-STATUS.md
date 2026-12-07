@@ -2333,3 +2333,16 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **接入**：ACK 提交时记录 attempt 并把期限传给 socket；超期则**扣留回复**，已承诺记录保持承诺。期限是 **take 而非 read**——同一 transaction 的重传不能继承首次 attempt 的窗口。
 - **真实 Linux 测试**：401 个测试 pass、0 失败（`m2-v6-ackbound-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4573 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cj. V3.8 按事务撤销 OFFER hold（2026-12-07，任务 task/v38-local-complete）
+
+- **缺口**：REQUEST 指向其他 server 时只做到静默，本服务器为**该事务**发出的 OFFER hold 仍保留到过期——客户端选了别人，却继续占着这里的地址；且同身份的两个并发 OFFER 无法区分。
+- **迁移 `048_dhcp_lease_xid.sql`**（数据面副本 `025`）：offer hold 记录事务号。
+- **撤销范围**：仅 `(mac, xid)` 且仅 `offered` 行。因此另一事务的 OFFER 保持 offered，客户端已有的有效 lease 保持 active；选中本服务器时不撤销任何东西。
+- **HA 协议同步**：`xid` 随行复制——副本若丢弃它就无法撤销正确的 hold。该列**可空**（仅 offer 携带），快照读取使用 NULL 容错扫描。
+- **开发中修正的 3 个真实缺陷**：
+  1. `RowOf` 未传 xid，增量复制路径丢失该字段。
+  2. 快照 Scan 到 11 列而 SELECT 返回 12 列，复制直接失败。
+  3. `xid` 为 NULL 时扫描到 `string` 失败——**整个快照对普通已承诺租约失败**（错误日志 `converting NULL to string is unsupported`）。
+- **真实 Linux 测试**：456 个测试 pass、0 失败（`m2-v6-selection-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4575 通过 / 0 失败 / 1 个 race-only 跳过**。
