@@ -486,7 +486,7 @@ class M0:
         images.write_bytes(canonical(self._lab_images()))
         receipt = self.run_dir / "isolation-receipt-issued.json"
         env = dict(os.environ)
-        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
         py = sys.executable
         base = [
             py, "-m", "v38accept.isolation",
