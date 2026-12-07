@@ -2919,3 +2919,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 现在键存于与创建草案相同的 `v2_idempotency` 表；重放返回原凭证并带 `Idempotency-Replayed`。
 - **本轮无新操作，修正一个已有操作**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4807 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ee. V3.8 DNS 缓存清理接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dns/cache/flush`（累计 56 个操作）。
+- 清理是同步的，故 job 报 `succeeded` 并带**真实结果**，而非 pending。
+- 结果用契约的 `JobResult` 形状：`kind="other"`（枚举无 cache_flush 值），条目数写入 `summary`——**JobResult 禁止额外属性，自定义字段会让 job 违反自身 schema**。
+- `commitState=committed`：内存缓存无数据面 receipt，这是本操作触及的唯一 plane。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4809 通过 / 0 失败 / 1 个 race-only 跳过**。
