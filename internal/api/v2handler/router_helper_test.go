@@ -27,3 +27,11 @@ func setDNSServicesDB(t *testing.T, db *sql.DB) {
 	handler.DNSServices = &handler.DNSServiceContainer{DB: db, Config: &config.Config{}}
 	t.Cleanup(func() { handler.DNSServices = previous })
 }
+
+// setIPAMServicesDB points the shared IPAM container at a control-plane DB.
+func setIPAMServicesDB(t *testing.T, db *sql.DB) {
+	t.Helper()
+	previous := handler.IPAMServices
+	handler.IPAMServices = &handler.IPAMServiceContainer{DB: db}
+	t.Cleanup(func() { handler.IPAMServices = previous })
+}

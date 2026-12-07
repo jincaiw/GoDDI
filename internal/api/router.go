@@ -679,6 +679,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/reservations/{id}", v2handler.GetReservation)
 			})
 			r.Route("/ipam", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/addresses", v2handler.ListIPAMAddresses)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/addresses/{id}", v2handler.GetIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets", v2handler.ListSubnets)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets/{id}", v2handler.GetSubnet)
 			})
