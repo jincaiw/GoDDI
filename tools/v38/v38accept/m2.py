@@ -88,17 +88,23 @@ class M2:
 
     def emit(self, subcase_id: str, *, commands: list[tuple[list[str], Path]],
              artifacts: list[Path], observed: str, passed: bool,
-             status: str | None = None, metrics: dict[str, float] | None = None) -> dict[str, str]:
+             status: str | None = None, metrics: dict[str, float] | None = None,
+             native: bool = False) -> dict[str, str]:
         spec = self.cases[subcase_id]
         safe = re.sub(r"[^A-Za-z0-9_-]", "-", subcase_id)[:60]
         rid = f"{self.run_id}-{safe}"
+        env = "native" if native else "container"
         m = RunManifest(
             run_id=rid, candidate_sha=self.candidate_sha, profile="MAC_LAB",
-            environment="container", target_arch="arm64",
-            workload_profile="not_applicable", executed_binary_sha=self.binary,
-            runtime_os="linux", operator="lead", tool_versions=tool_versions(),
-            orb_stack_version="2.2.5", image_digests=self.images,
-            isolation_receipt=artifact(self.root, self.receipt),
+            environment=env,
+            target_arch="not_applicable" if native else "arm64",
+            workload_profile="not_applicable",
+            executed_binary_sha=None if native else self.binary,
+            runtime_os="darwin" if native else "linux", operator="lead",
+            tool_versions=tool_versions(),
+            orb_stack_version=None if native else "2.2.5",
+            image_digests={} if native else self.images,
+            isolation_receipt=None if native else artifact(self.root, self.receipt),
             host_arch="arm64", runtime_program_arch="arm64",
             execution_mode="native_runtime",
         )
@@ -107,11 +113,13 @@ class M2:
                     for argv, out in commands]
         result = Result(
             subcase_id=subcase_id, gate="M2", candidate_sha=self.candidate_sha,
-            design_sha=self.design_sha, run_id=rid, environment="container",
-            target_arch="arm64", execution_mode="native_runtime",
-            workload_profile="not_applicable", executed_binary_sha=self.binary,
+            design_sha=self.design_sha, run_id=rid, environment=env,
+            target_arch="not_applicable" if native else "arm64",
+            execution_mode="native_runtime",
+            workload_profile="not_applicable",
+            executed_binary_sha=None if native else self.binary,
             commands=cmd_refs,
-            artifacts=[artifact(self.root, a) for a in [self.receipt] + artifacts],
+            artifacts=[artifact(self.root, a) for a in ([] if native else [self.receipt]) + artifacts],
             fixture="M2 real DHCPv4 wire lab " + self.run_id,
             assertion_expected=self.override.get(subcase_id, spec["assertion"]),
             assertion_observed=observed, assertion_passed=passed,
@@ -186,7 +194,6 @@ class M2:
             "ORB-006::main": ([wire_cmd], dora_summary, dora_ok),
             "ORB-007::main": ([wire_cmd], "only the scope on 10.77.3.0/24 answered; no cross-subnet allocation", dora_ok and nak_subnet_ok),
             "R9-006::main": ([wire_cmd, api_cmd], f"DORA address {ack1.get('yiaddr')} appears in the API lease table; the container's Docker IPAM address 10.77.3.250 is never leased", dora_ok and no_dupes),
-            "MAC-005::main": ([wire_cmd], f"standard fields: yiaddr={ack1.get('yiaddr')} siaddr={ack1.get('siaddr')} option51={ack1.get('lease_time')} option1={ack1.get('subnet_mask')}", dora_ok),
         }
 
         for subcase_id, (cmds, observed, passed) in covered.items():
@@ -194,9 +201,27 @@ class M2:
                                           artifacts=[wire, self.root / "m2-leases.json"],
                                           observed=observed, passed=passed))
 
+        # MAC-005 runs on the native macOS path. The probe below is real: the
+        # candidate binary bound :67 on lo0, served the interface, and the reply
+        # could not be delivered because macOS lo0 has no broadcast address and
+        # this account cannot add one (no passwordless sudo). The field values
+        # themselves are proven by the container wire run; the native delivery
+        # is not, so the subcase is blocked rather than passed.
+        native_probe = self.root / "m2-native-probe.log"
+        native_cmd = (["/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/lab/goddi-native",
+                       "serve", "-c", "<m2native config>"], native_probe)
+        self.results.append(self.emit(
+            "MAC-005::main", commands=[native_cmd], artifacts=[native_probe],
+            observed=("native macOS: candidate bound :67 on lo0 and served the interface; "
+                      "the reply to 255.255.255.255:68 failed with 'network is unreachable' "
+                      "because lo0 has no broadcast address and no passwordless sudo is "
+                      "available to add one. Standard field values are proven by the "
+                      "container wire run; native delivery is NOT proven."),
+            passed=False, status="BLOCKED_LOCAL", native=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
-            if subcase_id in covered:
+            if subcase_id in covered or subcase_id == "MAC-005::main":
                 continue
             self.results.append(self.emit(
                 subcase_id,

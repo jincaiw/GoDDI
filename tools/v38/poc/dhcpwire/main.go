@@ -81,6 +81,8 @@ func main() {
 	giaddr := flag.String("giaddr", "", "relay agent address to set")
 	secs := flag.Duration("wait", 5*time.Second, "how long to wait for a reply")
 	listen := flag.String("listen", "0.0.0.0:68", "local port to bind (a relay listens on 67)")
+	dest := flag.String("dest", "255.255.255.255:67", "where to send; a loopback lab uses 127.0.0.1:67 because lo0 has no broadcast")
+	bcastFlag := flag.Bool("bcast-flag", true, "set the DHCP broadcast flag; on lo0 the whole 127/8 is local, so clearing it makes the server unicast the reply")
 	flag.Parse()
 
 	iface, err := net.InterfaceByName(*ifaceName)
@@ -144,10 +146,15 @@ func main() {
 		}
 	}
 
-	bcast := &net.UDPAddr{IP: net.IPv4bcast, Port: 67}
+	udpDest, err := net.ResolveUDPAddr("udp4", *dest)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dest:", err)
+		os.Exit(2)
+	}
+	bcast := udpDest
 	switch *mode {
 	case "discover":
-		d, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(true),
+		d, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(*bcastFlag),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeDiscover)),
 			dhcpv4.WithOption(dhcpv4.OptHostName("m2wire")),
 			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)))
@@ -157,7 +164,7 @@ func main() {
 			out["reply"] = summarize(p)
 		}
 	case "dora":
-		d, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(true),
+		d, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(*bcastFlag),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeDiscover)),
 			dhcpv4.WithOption(dhcpv4.OptHostName("m2wire")),
 			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)))
@@ -169,7 +176,7 @@ func main() {
 			break
 		}
 		out["offer"] = summarize(offer)
-		req, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(true),
+		req, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(*bcastFlag),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeRequest)),
 			dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(offer.YourIPAddr)),
 			dhcpv4.WithOption(dhcpv4.OptServerIdentifier(offer.ServerIdentifier())),
@@ -190,7 +197,7 @@ func main() {
 			os.Exit(2)
 		}
 		opts := []dhcpv4.Modifier{
-			dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(true),
+			dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(*bcastFlag),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeRequest)),
 			dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(ip)),
 			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)),
