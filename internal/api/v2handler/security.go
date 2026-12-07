@@ -10,6 +10,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/api/v2contract"
+	"github.com/jincaiw/GoDDI/internal/audit"
+	"github.com/jincaiw/GoDDI/internal/rbac"
 )
 
 // SecurityUser is the v2 SecurityUsers object.
@@ -344,4 +347,112 @@ func GetSecurityRole(w http.ResponseWriter, r *http.Request) {
 	}
 	role.Revision = "0"
 	writeV2JSON(w, http.StatusOK, role)
+}
+
+// CreateSecurityRole handles POST /api/v2/security/roles.
+//
+// Security objects are written directly; they are not configuration drafts.
+// An unknown permission is refused rather than ignored -- silently dropping
+// it would leave the operator believing a role grants access it does not.
+// The write is audited with the real actor from the session context.
+func CreateSecurityRole(w http.ResponseWriter, r *http.Request) {
+	if _, err := v2contract.IdempotencyKey(r); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	db, ok := controlDB()
+	if !ok {
+		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	var body struct {
+		Name           string   `json:"name"`
+		Permissions    []string `json:"permissions"`
+		ResourceScopes []string `json:"resourceScopes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "name must be 1-4096 characters")
+		return
+	}
+	if len(body.Permissions) > 1000 || len(body.ResourceScopes) > 1000 {
+		writeV2Error(w, http.StatusBadRequest, "a list exceeds the contract max items")
+		return
+	}
+
+	// Verify every named permission before writing anything.
+	type perm struct {
+		id             string
+		resourceAction string
+	}
+	resolved := make([]perm, 0, len(body.Permissions))
+	for _, pa := range body.Permissions {
+		parts := strings.SplitN(pa, ":", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			writeV2Error(w, http.StatusBadRequest,
+				"each permission must be 'resource:action'")
+			return
+		}
+		var id string
+		if err := db.QueryRow(
+			`SELECT id FROM permissions WHERE resource = ? AND action = ?`,
+			parts[0], parts[1]).Scan(&id); err != nil {
+			writeV2Error(w, http.StatusBadRequest,
+				"unknown permission: "+pa)
+			return
+		}
+		resolved = append(resolved, perm{id, pa})
+	}
+
+	id := uuid.New().String()
+	tx, err := db.Begin()
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "starting the role write failed")
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	var exists int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM roles WHERE name = ?`, body.Name).Scan(&exists); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "checking the role name failed")
+		return
+	}
+	if exists > 0 {
+		writeV2Error(w, http.StatusConflict, "a role with this name already exists")
+		return
+	}
+	if _, err := tx.Exec(`INSERT INTO roles (id, name) VALUES (?, ?)`, id, body.Name); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "creating the role failed")
+		return
+	}
+	for _, p := range resolved {
+		if _, err := tx.Exec(
+			`INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)`,
+			id, p.id); err != nil {
+			writeV2Error(w, http.StatusInternalServerError, "granting a permission failed")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "committing the role failed")
+		return
+	}
+	granted := make([]string, 0, len(resolved))
+	for _, p := range resolved {
+		granted = append(granted, p.resourceAction)
+	}
+	am := audit.NewAuditManager(db)
+	_ = am.Log(audit.LogEntry{
+		UserID: rbac.GetUserID(r.Context()), Username: rbac.GetUsername(r.Context()),
+		Action: "create", ResourceType: "role", ResourceID: id,
+		Detail: "name=" + body.Name, SourceIP: r.RemoteAddr,
+		UserAgent: r.UserAgent(), Success: true,
+	})
+	role := SecurityRole{
+		Name: body.Name, Permissions: granted, ResourceScopes: []string{},
+		ID: id, Revision: "0",
+	}
+	writeV2JSON(w, http.StatusCreated, role)
 }

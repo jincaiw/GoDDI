@@ -726,6 +726,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/security", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/users", v2handler.ListSecurityUsers)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/users/{id}", v2handler.GetSecurityUser)
+				r.With(rbac.RequirePermission(rbacMgr, "role", "write")).Post("/roles", v2handler.CreateSecurityRole)
 				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles", v2handler.ListSecurityRoles)
 				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles/{id}", v2handler.GetSecurityRole)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/tokens", v2handler.ListTokens)
