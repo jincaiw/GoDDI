@@ -1041,6 +1041,9 @@ type ipamImportRequest struct {
 	Format   string `json:"format"`    // "csv" or "json"
 	ParentID string `json:"parent_id"` // subnet_id or space_id
 	Data     string `json:"data"`
+	// Fingerprint is the approval token returned by the preview. Empty keeps
+	// the older direct-import behaviour; a supplied token is always checked.
+	Fingerprint string `json:"fingerprint"`
 }
 
 // decodeImportRequest reads and bounds-checks an import body.
@@ -1163,14 +1166,14 @@ func ImportIPAMData(w http.ResponseWriter, r *http.Request) {
 			response.BadRequest(w, "地址的JSON导入暂不支持，请使用CSV")
 			return
 		}
-		report, err := ie.ImportAddressesCSV(req.ParentID, []byte(req.Data))
+		report, err := ie.ImportAddressesCSVWithFingerprint(req.ParentID, []byte(req.Data), req.Fingerprint)
 		respondImportResult(w, r, report, err, "导入地址失败")
 	case "subnets":
 		if req.Format != "csv" {
 			response.BadRequest(w, "子网的JSON导入暂不支持，请使用CSV")
 			return
 		}
-		report, err := ie.ImportSubnetsCSVReport(req.ParentID, []byte(req.Data))
+		report, err := ie.ImportSubnetsCSVReportWithFingerprint(req.ParentID, []byte(req.Data), req.Fingerprint)
 		respondSubnetImportResult(w, r, report, err)
 	default:
 		response.BadRequest(w, "无效的类型，必须为'addresses'或'subnets'")
@@ -1186,6 +1189,8 @@ func respondImportResult(w http.ResponseWriter, r *http.Request, report *ipam.Im
 	switch {
 	case err == nil:
 		response.OK(w, report)
+	case errors.Is(err, ipam.ErrImportPlanStale):
+		response.BadRequest(w, "导入预检已过期，请重新预览后提交")
 	case errors.Is(err, ipam.ErrImportRejected):
 		response.BadRequestWithData(w, "导入被拒绝，未写入任何行", report)
 	default:

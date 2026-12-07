@@ -54,11 +54,27 @@ var validIPAMStatuses = map[string]bool{
 // Applied set. When rows are rejected the report is returned alongside the
 // error, because the refusal is explained per row and not in a sentence.
 func (ie *ImportExport) ImportAddressesCSV(subnetID string, data []byte) (*ImportReport, error) {
+	return ie.ImportAddressesCSVWithFingerprint(subnetID, data, "")
+}
+
+// ImportAddressesCSVWithFingerprint applies an import only when the caller's
+// approval token still matches the state it previewed.
+func (ie *ImportExport) ImportAddressesCSVWithFingerprint(subnetID string, data []byte, fingerprint string) (*ImportReport, error) {
 	tx, err := ie.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	current, err := addressImportFingerprint(tx, subnetID, data)
+	if err != nil {
+		return nil, err
+	}
+	if fingerprint != "" {
+		if err := checkImportFingerprint(fingerprint, current); err != nil {
+			return nil, err
+		}
+	}
 
 	// The plan is decided on the transaction handle, never on the pool:
 	// reading through the pool while this transaction is open would wait for
@@ -144,7 +160,7 @@ func (ie *ImportExport) ExportAddressesCSV(subnetID string) ([]byte, error) {
 // ImportSubnetsCSV imports subnets from CSV data into a space.
 // CSV format: name,cidr,vlan_id,location,description
 func (ie *ImportExport) ImportSubnetsCSV(spaceID string, data []byte) error {
-	_, err := ie.applySubnets(spaceID, data)
+	_, err := ie.applySubnets(spaceID, data, "")
 	return err
 }
 

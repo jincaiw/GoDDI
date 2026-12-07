@@ -35,6 +35,9 @@ type SubnetImportReport struct {
 	Changes   []SubnetImportPlan `json:"changes"`
 	Truncated bool               `json:"truncated"`
 	Applied   bool               `json:"applied"`
+
+	// Fingerprint binds this preview to the state it read.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 type subnetImportRow struct {
@@ -235,7 +238,13 @@ func appendSubnetPlan(report *SubnetImportReport, plan SubnetImportPlan) {
 }
 
 func (ie *ImportExport) ImportSubnetsCSVReport(spaceID string, data []byte) (*SubnetImportReport, error) {
-	return ie.applySubnets(spaceID, data)
+	return ie.ImportSubnetsCSVReportWithFingerprint(spaceID, data, "")
+}
+
+// ImportSubnetsCSVReportWithFingerprint applies a subnet import only when the
+// approval token still matches the state that was previewed.
+func (ie *ImportExport) ImportSubnetsCSVReportWithFingerprint(spaceID string, data []byte, fingerprint string) (*SubnetImportReport, error) {
+	return ie.applySubnets(spaceID, data, fingerprint)
 }
 
 func (ie *ImportExport) PreviewSubnetsCSV(spaceID string, data []byte) (*SubnetImportReport, error) {
@@ -243,15 +252,29 @@ func (ie *ImportExport) PreviewSubnetsCSV(spaceID string, data []byte) (*SubnetI
 	if err != nil {
 		return nil, err
 	}
+	fp, err := subnetImportFingerprint(ie.db, spaceID, data)
+	if err != nil {
+		return nil, err
+	}
+	planned.report.Fingerprint = fp
 	return planned.report, nil
 }
 
-func (ie *ImportExport) applySubnets(spaceID string, data []byte) (*SubnetImportReport, error) {
+func (ie *ImportExport) applySubnets(spaceID string, data []byte, fingerprint string) (*SubnetImportReport, error) {
 	tx, err := ie.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+	current, err := subnetImportFingerprint(tx, spaceID, data)
+	if err != nil {
+		return nil, err
+	}
+	if fingerprint != "" {
+		if err := checkImportFingerprint(fingerprint, current); err != nil {
+			return nil, err
+		}
+	}
 	planned, err := ie.planSubnets(tx, spaceID, data)
 	if err != nil {
 		return nil, err

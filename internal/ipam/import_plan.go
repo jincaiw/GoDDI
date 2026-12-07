@@ -87,6 +87,11 @@ type ImportReport struct {
 	// Applied is false for a preview. A caller cannot mistake one for the
 	// other by looking at the body.
 	Applied bool `json:"applied"`
+
+	// Fingerprint binds this preview to the state it read. An import that
+	// supplies it must be running against the same state, or the preview is
+	// stale and the import is refused.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // maxImportPlanRows bounds the per-row detail in a report.
@@ -358,6 +363,11 @@ func (ie *ImportExport) PreviewAddressesCSV(subnetID string, data []byte) (*Impo
 	if err != nil {
 		return nil, err
 	}
+	fp, err := addressImportFingerprint(ie.db, subnetID, data)
+	if err != nil {
+		return nil, err
+	}
+	plan.report.Fingerprint = fp
 	return plan.report, nil
 }
 

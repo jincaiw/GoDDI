@@ -401,3 +401,58 @@ func TestAnEmptyPlanIsStillAList(t *testing.T) {
 		t.Errorf("an empty file produced work: %+v", report)
 	}
 }
+
+// A preview is a snapshot, not a permanent approval. Once a row in the parent
+// changes, replaying the old preview would apply a decision the operator never
+// saw. The fingerprint must refuse that replay and preserve the original data.
+func TestAStalePreviewCannotBeReplayed(t *testing.T) {
+	db := newTestDB(t)
+	seedSpaceAndSubnet(t, db, "sp1", "sn1", "10.0.0.0/24")
+	ie := NewImportExport(db)
+	csv := "ip_address,status,mac_address,hostname,owner,device,location,description\n" +
+		"10.0.0.20,available,,new-host,,,,"
+	preview, err := ie.PreviewAddressesCSV("sn1", []byte(csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Fingerprint == "" {
+		t.Fatal("a preview must carry a fingerprint")
+	}
+	// Change state after the preview: another row appears in the same parent.
+	if _, err := db.Exec(`
+		INSERT INTO ipam_addresses (id, subnet_id, space_id, ip_address, status, created_at, updated_at)
+		VALUES ('late', 'sn1', 'sp1', '10.0.0.99', 'reserved', datetime('now'), datetime('now'))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ie.ImportAddressesCSVWithFingerprint("sn1", []byte(csv), preview.Fingerprint); !errors.Is(err, ErrImportPlanStale) {
+		t.Fatalf("stale replay err = %v, want ErrImportPlanStale", err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM ipam_addresses WHERE ip_address = '10.0.0.20'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("a stale replay wrote %d rows", count)
+	}
+}
+
+// The same fingerprint must work while the state is unchanged, or the guard
+// would make every legitimate preview-to-import flow fail.
+func TestAnUnchangedPreviewCanBeApplied(t *testing.T) {
+	db := newTestDB(t)
+	seedSpaceAndSubnet(t, db, "sp1", "sn1", "10.0.0.0/24")
+	ie := NewImportExport(db)
+	csv := "ip_address,status,mac_address,hostname,owner,device,location,description\n" +
+		"10.0.0.21,available,,fresh-host,,,,"
+	preview, err := ie.PreviewAddressesCSV("sn1", []byte(csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := ie.ImportAddressesCSVWithFingerprint("sn1", []byte(csv), preview.Fingerprint)
+	if err != nil {
+		t.Fatalf("unchanged preview rejected: %v", err)
+	}
+	if !report.Applied || report.Creates != 1 {
+		t.Fatalf("report = %+v, want one applied create", report)
+	}
+}

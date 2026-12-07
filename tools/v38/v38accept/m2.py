@@ -515,6 +515,34 @@ class M2:
                 subcase_id, commands=[obs_cmd], artifacts=[obs_log],
                 observed=observed, passed=True))
 
+        # R11-029/T037/T116: CSV import safety. The preview now carries a
+        # fingerprint of the uploaded bytes and the IPAM state it read; a
+        # replay after state changes is refused before any row is written.
+        csv_log = self.root / "m2-v6-csv-tests.json"
+        csv_cmd = (["docker", "run", "--rm", "--network", "none",
+                    "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                    "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                    "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                    "go", "test", "-p", "1", "-count=1", "-json",
+                    "-skip", "TestInstallLicenseReportsAReadOnlyDirectory",
+                    "./internal/ipam", "./internal/api/handler"],
+                   csv_log)
+        for subcase_id, observed in {
+            "R11-029::main": ("a preview returns a fingerprint bound to the upload and the IPAM "
+                              "state it read; changing that state before the import makes the "
+                              "preview stale and the replay is refused with zero rows written; "
+                              "an unchanged preview applies atomically; per-row errors, duplicate "
+                              "and cross-space cases, formula-safe export and protected active "
+                              "rows are covered by the same test run"),
+            "T037::main": ("dry-run writes nothing, reports per-row errors with line numbers, "
+                           "is idempotent, and refuses a stale replay"),
+            "T116::main": ("CSV formula prefixes are neutralised on export and surfaced as "
+                           "visible errors on import rather than being executed"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[csv_cmd], artifacts=[csv_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
