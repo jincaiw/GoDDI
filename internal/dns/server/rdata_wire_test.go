@@ -45,6 +45,21 @@ func seedWireRecords(t *testing.T) *Server {
 		VALUES ('rec-ns', 'z1', 'sub.example.test.', 'NS', 'ns1.sub.example.test.', 300, 1, 'api', 0)`); err != nil {
 		t.Fatal(err)
 	}
+	// A reverse zone of its own: a PTR lives in in-addr.arpa, not in the
+	// forward zone, so querying it through example.test. would correctly find
+	// nothing.
+	if _, err := db.Exec(`
+		INSERT INTO dns_zones (id, name, type, enabled, default_ttl, soa_mname, soa_rname,
+			serial, refresh, retry, expire, minimum)
+		VALUES ('z2', '2.0.192.in-addr.arpa.', 'primary', 1, 300, 'ns1.example.test.',
+			'admin.example.test.', 1, 3600, 600, 86400, 300)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, owner, authored_locally)
+		VALUES ('rec-ptr', 'z2', '10.2.0.192.in-addr.arpa.', 'PTR', 'www.example.test.', 300, 1, 'api', 0)`); err != nil {
+		t.Fatal(err)
+	}
 	zs.Load()
 	return New(&config.Config{}, nil, nil, nil, nil, nil, zs)
 }
@@ -96,6 +111,12 @@ func TestTheWireCarriesTheStoredRdataForEveryType(t *testing.T) {
 			x, ok := rr.(*dns.TXT)
 			if !ok || len(x.Txt) != 1 || x.Txt[0] != "v=spf1 -all" {
 				t.Fatalf("TXT rdata = %v", rr)
+			}
+		}},
+		{"10.2.0.192.in-addr.arpa.", dns.TypePTR, func(t *testing.T, rr dns.RR) {
+			x, ok := rr.(*dns.PTR)
+			if !ok || x.Ptr != "www.example.test." {
+				t.Fatalf("PTR rdata = %v", rr)
 			}
 		}},
 	} {
