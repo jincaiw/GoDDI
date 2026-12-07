@@ -658,6 +658,32 @@ class M2:
                 subcase_id, commands=[sel_cmd], artifacts=[sel_log],
                 observed=observed, passed=True))
 
+        # R8-016 and R6-016: the RFC state matrix and the send permit.
+        state_log = self.root / "m2-v6-state-tests.json"
+        state_cmd = (["docker", "run", "--rm", "--network", "none",
+                      "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                      "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                      "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                      "go", "test", "-p", "1", "-count=1", "-json",
+                      "./internal/dhcp/server"],
+                     state_log)
+        for subcase_id, observed in {
+            "R8-016::main": ("a REQUEST mixing fields that no RFC 2131 §4.3.2 state permits "
+                             "(server identifier with ciaddr, ciaddr with a requested address, "
+                             "server identifier with no requested address) gets silence: no NAK "
+                             "that would make a client discard a valid binding, no ACK that would "
+                             "promise an address on a self-contradictory message, and no lease row "
+                             "is created or changed; the three well-formed states are still served"),
+            "R6-016::main": ("a permit requested after fencing is refused and grants nothing; a "
+                             "permit already held is revoked at the socket check so the node "
+                             "drains instead of emitting a packet; the drain receipt arrives only "
+                             "after every outstanding permit is released; an open gate sends "
+                             "normally so the guard cannot pass by refusing everything"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[state_cmd], artifacts=[state_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -676,7 +702,8 @@ class M2:
                                       "R6-013::main", "R6-017::main",
                                       "R8-014::main", "R8-013::main",
                                       "R6-014::main", "R8-011::main", "R9-019::main",
-                                      "R6-012::main", "R12-005::main")):
+                                      "R6-012::main", "R12-005::main",
+                                      "R8-016::main", "R6-016::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

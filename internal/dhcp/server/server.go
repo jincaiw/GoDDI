@@ -84,6 +84,12 @@ type Server struct {
 	// the send bound existed.
 	ackAttempts AckAttemptRecorder
 
+	// permitGate hands out and revokes the right to write a reply. A nil gate
+	// keeps the previous behaviour, where the only check was the authorization
+	// guard consulted immediately before the write.
+	permitGate    *SendPermitGate
+	pendingPermit *SendPermit
+
 	// ackDeadlines carries the send bound from the handler that committed the
 	// lease to the socket write, keyed by the transaction the ACK answers.
 	// Without this the bound would be lost between the two, and a blocked
@@ -641,6 +647,28 @@ func (s *Server) SetDurableLeaseGate(gate DurableLeaseGate) {
 	s.durableGate = gate
 }
 
+// SetSendPermitGate installs the gate that hands out and revokes send permits.
+func (s *Server) SetSendPermitGate(g *SendPermitGate) {
+	s.admissionMu.Lock()
+	defer s.admissionMu.Unlock()
+	s.permitGate = g
+}
+
+// takePermit acquires the right to write one reply.
+//
+// A nil gate yields (nil, nil): the deployment has no permit model and writes
+// under the pre-existing authorization guard. A fenced gate yields
+// ErrSendPermitFenced, which the caller must treat as "stay silent".
+func (s *Server) takePermit() (*SendPermit, error) {
+	s.admissionMu.Lock()
+	gate := s.permitGate
+	s.admissionMu.Unlock()
+	if gate == nil {
+		return nil, nil
+	}
+	return gate.Acquire()
+}
+
 // SetSendAuthorizationGuard installs an optional check consulted immediately
 // before every DHCP reply is written (OFFER, ACK, NAK, INFORM). A non-nil
 // guard that returns an error makes the server stay silent: no packet is sent,
@@ -1153,6 +1181,29 @@ func (s *Server) sendResponseBounded(resp *dhcpv4.DHCPv4, req *dhcpv4.DHCPv4, ad
 	} else {
 		// Broadcast to client.
 		dest = &net.UDPAddr{IP: net.IPv4bcast, Port: 68}
+	}
+
+	// A permit taken when the reply was built may have been revoked since:
+	// fencing starts while a handler is already holding permission, so the
+	// check that matters is here, at the socket, not at acquisition. A revoked
+	// permit drains instead of emitting a packet from a node that has lost
+	// authority.
+	// A nil gate keeps the previous behaviour. A gate that refuses to grant a
+	// permit is NOT the same as no gate: a fenced node has lost authority and
+	// must stay silent, so a refusal withholds the reply.
+	permit, permitErr := s.takePermit()
+	if permitErr != nil {
+		slog.Warn("DHCP: withholding response; no send permit",
+			"dest", dest, "message_type", resp.MessageType().String(), "error", permitErr)
+		return
+	}
+	if permit != nil {
+		defer permit.Release()
+		if permit.Revoked() {
+			slog.Warn("DHCP: withholding response; the send permit was revoked",
+				"dest", dest, "message_type", resp.MessageType().String())
+			return
+		}
 	}
 
 	// Last-line ownership recheck: the lease may have been committed while

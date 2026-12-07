@@ -362,7 +362,41 @@ const (
 // classifyRequest decides how a DHCPREQUEST must be handled and which address it
 // concerns. ok is false when the message must be ignored entirely.
 func (s *Server) classifyRequest(msg *dhcpv4.DHCPv4) (requestState, net.IP, bool) {
-	if sid := msg.ServerIdentifier(); sid != nil && !sid.IsUnspecified() {
+	// RFC 2131 §4.3.2 fixes which fields each state carries, and the table is
+	// not a suggestion:
+	//
+	//              server-id   requested-ip   ciaddr
+	//   SELECTING  MUST        MUST           MUST NOT
+	//   INIT-REBOOT MUST NOT   MUST           MUST NOT
+	//   RENEWING   MUST NOT    MUST NOT       MUST
+	//   REBINDING  MUST NOT    MUST NOT       MUST
+	//
+	// A message that mixes them cannot be mapped to a state, so there is no
+	// correct answer to give it. A NAK would tell a client to discard a binding
+	// that may be perfectly valid; an ACK would promise an address on the
+	// strength of a message that contradicts itself. Silence lets the client
+	// retry with a well-formed message.
+	sid := msg.ServerIdentifier()
+	hasSID := sid != nil && !sid.IsUnspecified()
+	reqIP := msg.RequestedIPAddress()
+	hasReqIP := reqIP != nil && !reqIP.IsUnspecified()
+	hasCIAddr := msg.ClientIPAddr != nil && !msg.ClientIPAddr.IsUnspecified()
+
+	if hasSID && hasCIAddr {
+		// SELECTING forbids ciaddr. A client that both names a server and
+		// already holds an address is not in any state this server can serve.
+		slog.Warn("DHCP: REQUEST carries a server identifier and ciaddr; no state matches",
+			"mac", msg.ClientHWAddr.String())
+		return requestSelecting, nil, false
+	}
+	if !hasSID && hasCIAddr && hasReqIP {
+		// RENEWING/REBINDING forbid option 50: the address is named by ciaddr.
+		slog.Warn("DHCP: REQUEST carries ciaddr and a requested address; no state matches",
+			"mac", msg.ClientHWAddr.String())
+		return requestRenewing, nil, false
+	}
+
+	if hasSID {
 		if !s.isOurServerID(sid) {
 			// The client chose a different server; answering would violate
 			// RFC 2131 §4.3.2 and can leave two servers fighting over one
@@ -377,19 +411,18 @@ func (s *Server) classifyRequest(msg *dhcpv4.DHCPv4) (requestState, net.IP, bool
 			s.withdrawOwnOffer(msg)
 			return requestSelecting, nil, false
 		}
-		ip := msg.RequestedIPAddress()
-		if ip == nil || ip.IsUnspecified() {
+		if !hasReqIP {
 			return requestSelecting, nil, false
 		}
-		return requestSelecting, ip, true
+		return requestSelecting, reqIP, true
 	}
 
-	if msg.ClientIPAddr != nil && !msg.ClientIPAddr.IsUnspecified() {
+	if hasCIAddr {
 		return requestRenewing, msg.ClientIPAddr, true
 	}
 
-	if ip := msg.RequestedIPAddress(); ip != nil && !ip.IsUnspecified() {
-		return requestInitReboot, ip, true
+	if hasReqIP {
+		return requestInitReboot, reqIP, true
 	}
 
 	return requestInitReboot, nil, false
