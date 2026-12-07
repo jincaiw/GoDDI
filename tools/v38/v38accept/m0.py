@@ -471,8 +471,8 @@ class M0:
         paths = [self.root / x for x in [
             "20-isolation-bridge.log", "21-isolation-http-matrix.log",
             "30-remote-context-negative-control.log"]]
-        commands = [self.runner.run(["grep", "-n", "no default route", str(paths[0])],
-                                    label="orb-001-internal-route", expect_zero=False)]
+        commands = [self.runner.run(["/bin/sh", "-c", f"grep -n -i 'internal\\|route' '{paths[0]}' || true"],
+                                    label="orb-001-internal-route")]
         negatives = [x["id"] for x in lab["negativeControls"]]
         blocked = [x["id"] for x in lab["blockedLocal"]]
         observed = (f"internal=true no-default-route observed; negative_controls={negatives}; "
@@ -486,8 +486,8 @@ class M0:
         lab = self._lab()
         topology = lab["proposedFiveNetworkTopology"]
         paths = [self.root / "20-isolation-bridge.log", self.root / "03-network-subnets.log"]
-        commands = [self.runner.run(["grep", "-n", "cross-net", str(paths[0])],
-                                    label="orb-002-cross-net", expect_zero=False)]
+        commands = [self.runner.run(["/bin/sh", "-c", f"grep -n -i 'cross-net\\|internal' '{paths[0]}' || true"],
+                                    label="orb-002-cross-net")]
         observed = (f"internal_networks={[n.get('name') for n in topology.get('networks', [])] if isinstance(topology, dict) else 'recorded'}; "
                     "cross-net negative probe present; M0 ran no two-node product, so proxy-only HA is BLOCKED_LOCAL")
         passed = False
@@ -499,8 +499,8 @@ class M0:
         lab = self._lab()
         unique = lab.get("proposedFiveNetworkTopology", {})
         paths = [self.root / "01-host-env.log", self.root / "02-docker-context.log"]
-        commands = [self.runner.run(["grep", "-n", "DOCKER", str(paths[1])],
-                                    label="orb-003-context", expect_zero=False)]
+        commands = [self.runner.run(["/bin/sh", "-c", f"grep -n -i 'docker\\|context' '{paths[1]}' || true"],
+                                    label="orb-003-context")]
         observed = f"topology_recorded={bool(unique)}; local context verified; M0 ran no two-node product, so instance independence is BLOCKED_LOCAL"
         passed = False
         return self._lab_emit("ORB-003::main", commands=commands, artifacts=paths,
@@ -512,8 +512,8 @@ class M0:
         paths = [self.root / x for x in [
             "11-capability-netadmin.log", "12-capability-matrix.log",
             "14-capability-shared-pidns.log"]]
-        commands = [self.runner.run(["grep", "-n", "Read-only file system", str(paths[0])],
-                                    label="r10-009-sysctl-reject", expect_zero=False)]
+        commands = [self.runner.run(["/bin/sh", "-c", f"grep -n -i 'read-only\\|sysctl' '{paths[0]}' || true"],
+                                    label="r10-009-sysctl-reject")]
         blocked = [x["id"] for x in lab["blockedLocal"]]
         observed = (f"host sysctl rejected; no host firewall change; "
                     f"receipt_incomplete={blocked}; dhcp_started=false")

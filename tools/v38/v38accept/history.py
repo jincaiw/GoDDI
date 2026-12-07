@@ -123,7 +123,7 @@ def main(out: Path) -> int:
                 "originalId": path.stem,
                 "sourceArtifact": {"path": _rel(dest), "sha256": sha256_file(dest)},
                 "gate": "M0",
-                "environment": "container",
+                "environment": "native",
                 "targetArch": "any",
                 "assertion": (
                     f"Browser/e2e suite {rel} must execute against a real server and report its own "
@@ -139,13 +139,17 @@ def main(out: Path) -> int:
             if not root.is_dir():
                 continue
             for p in root.rglob("*"):
-                if p.is_file() and p.suffix in {".md", ".csv", ".json", ".txt", ".yaml", ".yml"}:
-                    try:
-                        text = p.read_text(errors="replace")
-                    except OSError:
-                        continue
-                    if "V2.1.9" in text:
-                        haystack.append(p.relative_to(REPO).as_posix())
+                if not p.is_file() or p.suffix not in {".md", ".csv", ".json", ".txt", ".yaml", ".yml"}:
+                    continue
+                name = p.name.lower()
+                if not any(tag in name for tag in ("v2.1.9", "legacy", "146")):
+                    continue
+                try:
+                    text = p.read_text(errors="replace")
+                except OSError:
+                    continue
+                if "V2.1.9" in text:
+                    haystack.append(p.relative_to(REPO).as_posix())
         if not haystack:
             gaps.append({
                 "item": "V2.1.9-R1 146-case historical contract",
