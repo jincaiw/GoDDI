@@ -2432,3 +2432,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **修正真实缺陷 2 — 空非终端误答 NXDOMAIN**（R6-002）：`NameExists` 只查精确名与通配符，zone 发布 `x.a.b.example.` 时 `a.b.example.` 被判不存在，解析器会缓存「该分支不存在」并拒绝其下所有名字。现按「该名字之下是否有记录」判定，答案为 NODATA。
 - **修正一个期望错误的既有测试**：`TestSignedNXDOMAINCarriesVerifiableDenialProof` 对 apex 下一标签断言 NXDOMAIN，但按 RFC 1034 那是 ENT。改为查询真正无后代的名字。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4598 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cs. V3.8 M3 委派 referral 与 glue（2026-12-08，任务 task/v38-local-complete）
+
+- **R6-001 真实缺陷**：子区 NS 之下的名字被答以**本区 NXDOMAIN**——解析器会认为子区不存在并停止迭代，经本服务器整个子区不可达。
+- **实现 `Store.Delegation`**：找**最近外包委派点**（拥有 NS RRset 且非 apex 的最长祖先；apex NS 描述本区而非子区），返回该 RRset 与本区持有的 glue。
+- referral **不置 AA**：数据属于子区，置 AA 会让解析器把 referral 当作本区数据缓存。
+- **测试**：委派名返回 referral + glue、无 answer、非权威；本区自有名字仍权威应答（防止「全部转 referral」假通过）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4600 通过 / 0 失败 / 1 个 race-only 跳过**。
