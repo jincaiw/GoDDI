@@ -55,6 +55,9 @@ def go_test_suites(repo: Path) -> list[dict]:
             continue
         text = path.read_text(errors="replace")
         for name in GO_TEST_RE.findall(text):
+            # TestMain is a harness entry point, not an independent assertion.
+            if name == "TestMain":
+                continue
             rows.append({"file": rel, "name": name})
     return rows
 
@@ -112,7 +115,7 @@ def main(out: Path) -> int:
 
         for path in sorted((REPO / "test" / "browser").glob("*.cjs")) + sorted(
                 (REPO / "e2e" / "tests").glob("*.ts")):
-            if not path.is_file():
+            if not path.is_file() or path.name == "common.cjs":
                 continue
             rel = path.relative_to(REPO).as_posix()
             dest = snap_dir / rel.replace("/", "__")
