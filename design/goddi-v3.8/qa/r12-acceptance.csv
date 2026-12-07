@@ -1,0 +1,17 @@
+﻿testId,localGate,scenario,action,expected,environment
+R12-001,M0,规范索引单入口,只读取当前 SPEC/权威索引并盘点实际仓库,不得把 archive 指令或历史版本并行执行；缺口有 ADR 及阻塞恢复命令,native
+R12-002,M0,候选源路径规范,提交绝对、上级、反斜杠、重复及大小写碰撞路径清单,拒绝非规范或不可在当前 Mac 唯一映射的路径；实际源码内容摘要独立核对,native
+R12-003,M3,DNS RD与ACL,RD=0 冷缓存命中/未命中、ACL 拒绝；抓包观察上游,不触发上游递归/转发；拒绝或未命中不伪造 NXDOMAIN,container
+R12-004,M3,DNSSEC CD/DO 隔离,独立 DNS 客户端切换 CD/DO 查询 bogus/secure 区及共享缓存,CD=0 bogus SERVFAIL；CD=1 未验证响应 AD=0；不得污染可信缓存,container
+R12-005,M2,DHCP 其他服务器选择,同身份不同 xid 的两个 OFFER，选择其他 server-id,静默且仅解除确未承诺的匹配 OFFER hold；既有有效 lease 不解除,container
+R12-006,M2,无承诺信息回复,真实 DHCPv4 INFORM 与 DHCPv6 Information-request，分别 owner/mirror,owner 回复不创建租约承诺、不返回 v4 租期；mirror 静默；正常分配ACK仍需durable attempt,container
+R12-007,M2,IPAM 容器删除安全,有后代 scope 与有效 hold 的容器执行删除/迁移,拒绝破坏后代与占用域；原租约和数据保持,container
+R12-008,M4,HA 在途权限撤销,发送 permit 后注入隔离撤销/旧主回归/配置版本变化,阻止新许可；排空与实际网络围栏可证；无法持续互斥不得接管,container
+R12-009,M6,PATCH 清除可选字段,OTHER→A 或 PD→address 同请求 null 清除可选字段、遗漏字段、必填 null,只有完整合并后合法才 CAS 提交；非法请求原草案及版本不变,container
+R12-010,M6,DNS OTHER 完整校验,创建 OTHER 缺 code、元类型或已命名 code；普通类型带 code,所有非法组合拒绝；合法未知真实 RR 能 roundtrip wire,container
+R12-011,M6,PD 完整校验,PD 缺 prefixLength 或 address 含 delegatedPrefixLength；测试历史默认 kind,非法组合拒绝，合法历史缺 kind 按 address 读取；范围另校验,container
+R12-012,M6,时区资产版本不一致,模拟前端 tzdb 版本与服务器不同，切换中英文及区域,使用服务器统一转换或明确 UTC 警告；协议期限不改变，语言完整,container
+R12-013,M6,本地化错误参数,构造恶意参数、未知错误 code 及双语切换,code/requestId 稳定，安全插值转义，未知错误有通用译文，无内部异常或秘密,container
+R12-014,M8,负例 runner 退出语义,运行预计被拒绝的子命令与意外通过/意外失败的负例,正确预期拒绝使断言runner exit 0；意外通过/失败不得被掩盖,native
+R12-015,M9,商业最终判定顺序,先生成预检及 M9 ready，再独立复核；故意省略复核,不循环依赖；省略复核或产物不足拒绝 LOCAL_COMPLETE,container
+R12-016,M9,复核绑定全部报告,封存后修改迁移、安全、SBOM、签名或残余报告并更新索引,原复核失效，重新独立复核前拒绝最终验收,native

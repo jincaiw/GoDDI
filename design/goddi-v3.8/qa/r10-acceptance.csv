@@ -1,0 +1,21 @@
+﻿testId,localGate,scenario,action,expected,environment
+R10-001,M0,规范单源,验证 AI 入口及规范索引；历史归档不自动加载,唯一有效 SPEC；所有规则 ID/机器合同可追踪；不存在并行历史指令,native
+R10-002,M0,历史用例扩展,加入两个来源同 ID 及一个无等价用例,独立 legacy ID 和精确断言；候选扩展不修改设计包,native
+R10-003,M1,hold ID REPLACE,尝试同 hold ID 不同地址 INSERT OR REPLACE,拒绝；原地址、revision、期限保持,container
+R10-004,M1,release audit REPLACE,尝试改写已释放 hold 的审计（含 OR REPLACE）,拒绝；原审计 hash 不变,container
+R10-005,M1,原子解除占用,审计插入后故障/事务回滚；正常释放；重复释放,审计与占用解除同生效边界；失败两者都不变,container
+R10-006,M1,连接 PRAGMA,重开/连接池换连接并验证有效值；错误配置,WAL/FULL/foreign_keys/recursive_triggers 不满足时拒权威写,container
+R10-007,M4,状态合同唯一,逐状态比较真实发送门和统一 permissionPolicy,非法 profile/role/health 或 proof 缺失全部拒发,container
+R10-008,M5,配置断链观察边界,远端 stage 后断链，分别在本地观察前后发生,已观察失联且未提交拒绝；已提交对账、不回退；不得宣称跨节点原子,container
+R10-009,M0,网络角色限制,检查 controller/router 能力、T1 路由、HA 绕行、宿主路径,无未授权转发或宿主修改；隔离收据有效才启动 DHCP,container
+R10-010,M8,长稳画像隔离,同一 S1 捕获试图满足 H2 或相反,不同 profile 证据拒绝；独立时长和节点身份,native
+R10-011,M9,设计清单内容,改动 SPEC 或任意受清单保护文件但不改 manifest,收敛器拒绝设计包内容不一致,native
+R10-012,M9,候选构件类型,把 amd64 ELF 标为 arm64；以日志代替构件,拒绝错误 ELF 架构、缺候选双构件,native
+R10-013,M9,实际运行构件绑定,运行旧镜像内的不同 binary，提交新候选摘要,构件 hash 与候选不一致拒绝,native
+R10-014,M9,JSON 重复字段,构造重复 JSON key、NaN 或 Infinity,严格解析拒绝，不能覆盖结果,native
+R10-015,M9,运行标识冲突,同 runId 对应不同 manifest 内容,拒绝；跨用例可共用同一真实 run,native
+R10-016,M9,复核报告完整性,缺独立复核人、缺用例或原始报告、同一证据冒充各类报告,拒绝结构缺失、未覆盖或复核人等于执行人,native
+R10-017,M9,历史扩展绑定,替换 candidate 绑定的历史 inventory 或省略一条历史 case,拒绝不一致 hash 或缺独立历史断言,native
+R10-018,M6,真实 OpenAPI 校验,独立 validator 缺失或 spec 不合法,严格检查非零；禁止以 YAML 解析通过替代,native
+R10-019,M8,统计分母与最小负载,注入超时、未匹配 ACK 与统计窗口异常,offered/completed/error 可核对；低于门槛失败,container
+R10-020,M9,生产审批不混入本地,提供已延期真实硬件项目及本地 FAIL,延期不阻塞无关本地任务；本地 FAIL 不能计为通过,native

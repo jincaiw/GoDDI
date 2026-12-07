@@ -1,0 +1,66 @@
+# Override for the ADR-0005 coordinator partition drill.
+#
+# Three members: node-a and node-b are data nodes, node-c is a witness. A witness
+# is what makes a two-data-node deployment able to elect: two nodes cannot form a
+# majority when one is gone, which the ADR states explicitly.
+#
+# The witness runs the same binary with the data planes disabled. It votes and
+# holds no configuration, which is exactly what the witness role means; giving it
+# a data plane would make it a third data node and change the deployment shape
+# the drill is meant to exercise.
+#
+# The drill proves the properties that matter:
+#   1. A leader is elected and can publish configuration.
+#   2. A partition that leaves the leader with a minority stops it publishing.
+#   3. The majority side keeps a working leader, so the cluster is not lost.
+services:
+  node-a:
+    environment:
+      GODDI_CLUSTER_COORD_ENABLED: "true"
+      GODDI_CLUSTER_COORD_NODE_ID: "node-a"
+      GODDI_CLUSTER_COORD_MEMBERS: "node-a,node-b,node-c:witness"
+      GODDI_CLUSTER_COORD_PEERS: "node-b=http://node-b:6080,node-c=http://node-c:6080"
+      GODDI_CLUSTER_COORD_PEER_TOKEN: "h2-coord-peer-token-0123456789"
+      GODDI_CLUSTER_COORD_ELECTION_TIMEOUT_SECONDS: "3"
+      GODDI_CLUSTER_COORD_HEARTBEAT_INTERVAL_SECONDS: "1"
+  node-b:
+    environment:
+      GODDI_CLUSTER_COORD_ENABLED: "true"
+      GODDI_CLUSTER_COORD_NODE_ID: "node-b"
+      GODDI_CLUSTER_COORD_MEMBERS: "node-a,node-b,node-c:witness"
+      GODDI_CLUSTER_COORD_PEERS: "node-a=http://node-a:6080,node-c=http://node-c:6080"
+      GODDI_CLUSTER_COORD_PEER_TOKEN: "h2-coord-peer-token-0123456789"
+      GODDI_CLUSTER_COORD_ELECTION_TIMEOUT_SECONDS: "3"
+      GODDI_CLUSTER_COORD_HEARTBEAT_INTERVAL_SECONDS: "1"
+  # The witness is a voting member with no data plane and no client network.
+  node-c:
+    image: goddi:h2
+    container_name: node-c
+    hostname: h2-node-c
+    networks:
+      mgmt-net: {}
+    volumes:
+      - node-c-data:/var/lib/goddi
+      - ./config/node-c.yaml:/etc/goddi/config.yaml:ro
+      - ./scripts/entrypoint.sh:/h2-entry.sh:ro
+    environment:
+      GODDI_SECURITY_JWT_SECRET: "h2-exercise-jwt-secret-not-for-production"
+      GODDI_ADMIN_USERNAME: "admin"
+      GODDI_ADMIN_PASSWORD: "AdminPass-0123456789"
+      GODDI_LOG_LEVEL: info
+      GODDI_CLUSTER_COORD_ENABLED: "true"
+      GODDI_CLUSTER_COORD_NODE_ID: "node-c"
+      GODDI_CLUSTER_COORD_MEMBERS: "node-a,node-b,node-c:witness"
+      GODDI_CLUSTER_COORD_PEERS: "node-a=http://node-a:6080,node-b=http://node-b:6080"
+      GODDI_CLUSTER_COORD_PEER_TOKEN: "h2-coord-peer-token-0123456789"
+      GODDI_CLUSTER_COORD_ELECTION_TIMEOUT_SECONDS: "3"
+      GODDI_CLUSTER_COORD_HEARTBEAT_INTERVAL_SECONDS: "1"
+    entrypoint: ["/bin/sh", "/h2-entry.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:6080/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  node-c-data:

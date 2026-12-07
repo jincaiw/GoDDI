@@ -66,6 +66,13 @@ type Manager struct {
 	mu       sync.RWMutex
 	watchers []func(key, value string)
 	updates  chan settingUpdate
+
+	// done is closed by Close to stop the dispatcher. Without it the
+	// dispatcher outlives every Manager ever created: NewManager starts it and
+	// nothing else could end it, so each construction (including every test)
+	// left a goroutine parked on the channel forever.
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 type settingUpdate struct {
@@ -92,20 +99,38 @@ func (m *Manager) notify(key, value string) {
 }
 
 func (m *Manager) dispatchUpdates() {
-	for update := range m.updates {
-		m.mu.RLock()
-		watchers := make([]func(key, value string), len(m.watchers))
-		copy(watchers, m.watchers)
-		m.mu.RUnlock()
-		for _, fn := range watchers {
-			fn(update.key, update.value)
+	for {
+		select {
+		case update := <-m.updates:
+			m.mu.RLock()
+			watchers := make([]func(key, value string), len(m.watchers))
+			copy(watchers, m.watchers)
+			m.mu.RUnlock()
+			for _, fn := range watchers {
+				fn(update.key, update.value)
+			}
+		case <-m.done:
+			return
 		}
 	}
 }
 
+// Close stops the notification dispatcher. It is safe to call more than once
+// and safe to call while notifications are in flight.
+//
+// It does not close the database: the Manager does not own that connection, and
+// closing it here would break every other user of the same *sql.DB.
+func (m *Manager) Close() {
+	m.closeOnce.Do(func() { close(m.done) })
+}
+
 // NewManager creates a new system settings manager.
 func NewManager(db *sql.DB) *Manager {
-	m := &Manager{db: db, updates: make(chan settingUpdate, 64)}
+	m := &Manager{
+		db:      db,
+		updates: make(chan settingUpdate, 64),
+		done:    make(chan struct{}),
+	}
 	go m.dispatchUpdates()
 	return m
 }

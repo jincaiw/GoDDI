@@ -1,0 +1,257 @@
+﻿testId,featureId,gate,priority,scenario,setup_and_action,expected,status
+T001,PL01,G0,P0,平台,隔离实验按对应功能合同准备真实数据并执行,HEAD、路径、旧数据与回归证据完整,NOT_RUN
+T002,PL02,G7,P0,平台,隔离实验按对应功能合同准备真实数据并执行,无外网初始化且仅授权启用服务,NOT_RUN
+T003,PL03,G6,P0,平台,隔离实验按对应功能合同准备真实数据并执行,切换语言无需重新挂载且无截断,NOT_RUN
+T004,PL04,G6,P1,平台,隔离实验按对应功能合同准备真实数据并执行,按 IP/MAC/FQDN/lease 命中且权限隔离,NOT_RUN
+T005,PL05,G6,P1,平台,隔离实验按对应功能合同准备真实数据并执行,存储 UTC，夏令时显示正确,NOT_RUN
+T006,DNS01,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,A/AAAA/PTR/SOA/NS 等真实查询正确,NOT_RUN
+T007,DNS02,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,CNAME冲突和非法区域被拒绝,NOT_RUN
+T008,DNS03,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,冷缓存从根迭代，非单纯转发,NOT_RUN
+T009,DNS04,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,匹配范围正确，无开放递归,NOT_RUN
+T010,DNS05,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,TTL、NXDOMAIN/NODATA、隔离正确,NOT_RUN
+T011,DNS06,G3,P1,DNS,隔离实验按对应功能合同准备真实数据并执行,按策略与 RFC，不将 bogus 伪装成功,NOT_RUN
+T012,DNS07,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,真实报文、截断和 TCP fallback,NOT_RUN
+T013,DNS08,G3,P1,DNS,隔离实验按对应功能合同准备真实数据并执行,真实客户端 TLS 握手与错误证书拒绝,NOT_RUN
+T014,DNS09,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,真实 secondary 互通，缺 journal 回退,NOT_RUN
+T015,DNS10,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,失败保留旧版本，回滚 revision 增长,NOT_RUN
+T016,DNS11,G3,P0,DNS,隔离实验按对应功能合同准备真实数据并执行,secure/insecure/bogus 区分,NOT_RUN
+T017,DNS12,G3,P1,DNS,隔离实验按对应功能合同准备真实数据并执行,有界、脱敏、查询结果可证,NOT_RUN
+T018,DNS13,G3,P1,DNS,隔离实验按对应功能合同准备真实数据并执行,不同 ACL 不串缓存,NOT_RUN
+T019,DNS14,G3,P1,DNS,隔离实验按对应功能合同准备真实数据并执行,明确优先级、误阻断可回滚,NOT_RUN
+T020,DNS15,G3,P2,DNS,隔离实验按对应功能合同准备真实数据并执行,独立 R3 gate：DS、轮换、NSEC3,NOT_RUN
+T021,DNS16,G3,P2,DNS,隔离实验按对应功能合同准备真实数据并执行,独立 R3 gate：真实 QUIC 客户端,NOT_RUN
+T022,DNS17,G3,P2,DNS,隔离实验按对应功能合同准备真实数据并执行,独立 R3 gate：失效与恢复滞回,NOT_RUN
+T023,DH01,G2,P0,DHCP,隔离实验按对应功能合同准备真实数据并执行,真实客户端/relay，正确 ACK/NAK,NOT_RUN
+T024,DH02,G2,P0,DHCP,隔离实验按对应功能合同准备真实数据并执行,冲突、边界、活跃 lease 保护,NOT_RUN
+T025,DH03,G2,P0,DHCP,隔离实验按对应功能合同准备真实数据并执行,优先级可测、编码合法,NOT_RUN
+T026,DH04,G2,P0,DHCP,隔离实验按对应功能合同准备真实数据并执行,本地事务失败零 ACK,NOT_RUN
+T027,DH05,G2,P0,DHCP,隔离实验按对应功能合同准备真实数据并执行,无重复租约与双分配,NOT_RUN
+T028,DH06,G2,P0,DHCP,隔离实验按对应功能合同准备真实数据并执行,身份及状态正确，隔离持久,NOT_RUN
+T029,DH07,G2,P0,DHCP,隔离实验按对应功能合同准备真实数据并执行,可信 relay 来源及 VRF 正确,NOT_RUN
+T030,DH08,G2,P1,DHCP,隔离实验按对应功能合同准备真实数据并执行,幂等、所有权保护与最终一致,NOT_RUN
+T031,DH09,G2,P1,DHCP,隔离实验按对应功能合同准备真实数据并执行,来源、状态、时序清晰,NOT_RUN
+T032,DH10,G2,P2,DHCP,隔离实验按对应功能合同准备真实数据并执行,R3 RFC9915 互通及前缀冲突测试,NOT_RUN
+T033,IP01,G2,P0,IPAM,隔离实验按对应功能合同准备真实数据并执行,跨 VRF 重叠可用、同层冲突拒绝,NOT_RUN
+T034,IP02,G2,P0,IPAM,隔离实验按对应功能合同准备真实数据并执行,范围和依赖一致，不破坏活跃租约,NOT_RUN
+T035,IP03,G2,P0,IPAM,隔离实验按对应功能合同准备真实数据并执行,租约权威，不可手工释放活跃地址,NOT_RUN
+T036,IP04,G2,P0,IPAM,隔离实验按对应功能合同准备真实数据并执行,分页、无全量枚举、关联正确,NOT_RUN
+T037,IP05,G2,P1,IPAM,隔离实验按对应功能合同准备真实数据并执行,dry-run、错误定位、幂等和注入防护,NOT_RUN
+T038,IP06,G2,P1,IPAM,隔离实验按对应功能合同准备真实数据并执行,源、可信级和时间可溯源,NOT_RUN
+T039,IP07,G2,P1,IPAM,隔离实验按对应功能合同准备真实数据并执行,不将探测失败等同空闲,NOT_RUN
+T040,IP08,G2,P1,IPAM,隔离实验按对应功能合同准备真实数据并执行,校验、预览后发布,NOT_RUN
+T041,IP09,G6,P1,IPAM,隔离实验按对应功能合同准备真实数据并执行,ICMP/ARP/SNMPv3 受控，证据归属,NOT_RUN
+T042,IP10,G6,P2,IPAM,隔离实验按对应功能合同准备真实数据并执行,独立 R3 gate：只读 connector,NOT_RUN
+T043,HA01,G4,P0,HA,隔离实验按对应功能合同准备真实数据并执行,身份/证书/epoch 验证,NOT_RUN
+T044,HA02,G4,P0,HA,隔离实验按对应功能合同准备真实数据并执行,分区和故障不出现备机 ACK,NOT_RUN
+T045,HA03,G5,P0,HA,隔离实验按对应功能合同准备真实数据并执行,合法主持续，未复制事件保留,NOT_RUN
+T046,HA04,G5,P0,HA,隔离实验按对应功能合同准备真实数据并执行,持久后确认，hash/seq 一致,NOT_RUN
+T047,HA05,G5,P0,HA,隔离实验按对应功能合同准备真实数据并执行,同身份/epoch 双水位对账,NOT_RUN
+T048,HA06,G5,P0,HA,隔离实验按对应功能合同准备真实数据并执行,拒绝健康恢复，告警隔离,NOT_RUN
+T049,HA07,G4,P0,HA,隔离实验按对应功能合同准备真实数据并执行,单管理员 MFA、证据完整、无绕过,NOT_RUN
+T050,HA08,G4,P0,HA,隔离实验按对应功能合同准备真实数据并执行,角色不明 fenced，旧主不得写,NOT_RUN
+T051,HA09,G5,P0,HA,隔离实验按对应功能合同准备真实数据并执行,风险地址不重用,NOT_RUN
+T052,HA10,G5,P0,HA,隔离实验按对应功能合同准备真实数据并执行,完整校验、原子 staging,NOT_RUN
+T053,HA11,G5,P0,HA,隔离实验按对应功能合同准备真实数据并执行,控制面故障 LKG 保持,NOT_RUN
+T054,HA12,G5,P1,HA,隔离实验按对应功能合同准备真实数据并执行,健康、降级、未知分别展示,NOT_RUN
+T055,DB01,G1,P0,存储,隔离实验按对应功能合同准备真实数据并执行,driver/DDL/测试真值,NOT_RUN
+T056,DB02,G1,P0,存储,隔离实验按对应功能合同准备真实数据并执行,每 writer 验证，实际掉电不丢本地承诺,NOT_RUN
+T057,DB03,G1,P0,存储,隔离实验按对应功能合同准备真实数据并执行,提交、重放、投影一致,NOT_RUN
+T058,DB04,G1,P0,存储,隔离实验按对应功能合同准备真实数据并执行,旧 fixture 核对，禁止破坏数据,NOT_RUN
+T059,DB05,G1,P1,存储,隔离实验按对应功能合同准备真实数据并执行,查询日志不阻塞权威写入,NOT_RUN
+T060,SEC01,G6,P0,安全,隔离实验按对应功能合同准备真实数据并执行,默认安全且无弱凭据,NOT_RUN
+T061,SEC02,G6,P0,安全,隔离实验按对应功能合同准备真实数据并执行,权限矩阵，无 IDOR,NOT_RUN
+T062,SEC03,G6,P0,安全,隔离实验按对应功能合同准备真实数据并执行,管理员 MFA/一次性恢复码,NOT_RUN
+T063,SEC04,G6,P0,安全,隔离实验按对应功能合同准备真实数据并执行,24h 边界、近时 MFA、防重放,NOT_RUN
+T064,SEC05,G6,P0,安全,隔离实验按对应功能合同准备真实数据并执行,高危无审计拒绝，篡改检测,NOT_RUN
+T065,SEC06,G6,P1,安全,隔离实验按对应功能合同准备真实数据并执行,压力/恶意输入、有界资源,NOT_RUN
+T066,SEC07,G6,P2,安全,隔离实验按对应功能合同准备真实数据并执行,独立 R3 gate：安全认证与失联,NOT_RUN
+T067,LIC01,G9,P0,许可,隔离实验按对应功能合同准备真实数据并执行,签名篡改/第三台拒绝,NOT_RUN
+T068,LIC02,G6,P0,许可,隔离实验按对应功能合同准备真实数据并执行,30 日边界，既有服务不停止,NOT_RUN
+T069,LIC03,G9,P0,许可,隔离实验按对应功能合同准备真实数据并执行,历史 MIT 保留，法务批准,NOT_RUN
+T070,OP01,G7,P0,运维,隔离实验按对应功能合同准备真实数据并执行,真实隔离恢复、角色安全,NOT_RUN
+T071,OP02,G7,P0,运维,隔离实验按对应功能合同准备真实数据并执行,先备后主、兼容及失效回滚,NOT_RUN
+T072,OP03,G7,P1,运维,隔离实验按对应功能合同准备真实数据并执行,真实链路、恢复通知,NOT_RUN
+T073,OP04,G7,P1,运维,隔离实验按对应功能合同准备真实数据并执行,密钥/token 脱敏,NOT_RUN
+T074,API01,G6,P0,API,隔离实验按对应功能合同准备真实数据并执行,旧 v1 及新接口契约测试,NOT_RUN
+T075,API02,G6,P0,API,隔离实验按对应功能合同准备真实数据并执行,CAS、冲突、权限、错误码,NOT_RUN
+T076,QA01,G8,P0,质量,隔离实验按对应功能合同准备真实数据并执行,72/168h、原始证据,NOT_RUN
+T077,QA02,G8,P0,质量,隔离实验按对应功能合同准备真实数据并执行,缺陷关闭，无假 PASS,NOT_RUN
+T078,QA03,G9,P0,质量,隔离实验按对应功能合同准备真实数据并执行,S1/H2 各 gate 清单,NOT_RUN
+T079,HA02,G4,P0,对称分区,断开 A/B 同步线并向两节点发送 DHCP 请求,仅合法 A ACK，B 零应答且不升主,NOT_RUN
+T080,HA02,G4,P0,非对称分区,只阻断单向复制/心跳,无自动 promote，无双 owner,NOT_RUN
+T081,HA03,G5,P0,备盘满,B 盘满但 A 正常,A 本地 durable 后 ACK，未复制日志增长告警,NOT_RUN
+T082,HA03,G5,P0,主盘满,A 事务返回磁盘满,A 无新 ACK，B 无 ACK,NOT_RUN
+T083,HA04,G5,P0,receipt 丢失,B commit 后丢弃 receipt，重试 batch,幂等返回 receipt，不重复事件,NOT_RUN
+T084,HA06,G5,P0,hash fork,注入同 seq 不同 hash,拒绝应用并隔离,NOT_RUN
+T085,HA06,G5,P0,旧 epoch 重放,重发旧 owner 事件,拒绝，不改变当前 lease,NOT_RUN
+T086,HA05,G5,P0,facts 落后,lease 已追平但 facts 未追平,不得宣称健康，追平后对账,NOT_RUN
+T087,HA05,G5,P0,投影落后,控制面暂停消费24h后恢复,lease可用；投影延迟独立显示，最终一致,NOT_RUN
+T088,HA10,G5,P0,快照截断,传输中断/损坏分块,旧 mirror 状态保留，拒绝健康,NOT_RUN
+T089,HA08,G4,P0,旧主重启,新 owner 接管后旧主开机,旧主 fenced 无 DHCP,NOT_RUN
+T090,HA08,G4,P0,owner 断链重启,合法 owner 运行中断链后断电再启动，身份无法证明,默认 fenced，不能凭旧 token 自动运行,NOT_RUN
+T091,HA07,G4,P0,无围栏证据,仅心跳超时后请求接管,拒绝,NOT_RUN
+T092,HA07,G4,P0,MFA 过期,用旧 MFA 会话执行有效 challenge,拒绝且审计,NOT_RUN
+T093,HA07,G4,P0,并发接管,重复 execute 或两个管理员同时提交,仅一个有效 epoch 变更,NOT_RUN
+T094,HA07,G4,P0,challenge 重放,重复或替换 diagnosisHash,拒绝重放或返回原幂等结果，无新 epoch,NOT_RUN
+T095,HA09,G5,P0,主永久丢失,A 断链持续发放后磁盘不可恢复,B 隔离不确定池；不能无损声明,NOT_RUN
+T096,HA09,G5,P0,时钟回拨,隔离等待期间回拨时间,不得缩短安全隔离期限,NOT_RUN
+T097,HA11,G5,P0,控制面宕机,停止 controller，查询两 DNS,LKG 正常，管理写受阻,NOT_RUN
+T098,HA11,G5,P0,配置部分失败,仅 A 应用新 bundle，B 拒绝签名,明确 partial，B LKG，不假称全局原子,NOT_RUN
+T099,DH04,G2,P0,commit 前断电,事务写入前/中 kill 或实际断电,无未持久 ACK,NOT_RUN
+T100,DH04,G2,P0,commit 后 ACK 前断电,捕获 durable 与发送边界后断电,租约仍在，重传幂等,NOT_RUN
+T101,DH04,G2,P0,ACK 后立即断电,实际电源切断,所有已 ACK 的本地承诺恢复,NOT_RUN
+T102,DH05,G2,P0,竞争绑定,两 client 同时 REQUEST 同地址,最多一有效绑定,NOT_RUN
+T103,DH06,G2,P0,伪造 release,不同 client-id 释放活动地址,不释放他人租约,NOT_RUN
+T104,DH07,G2,P0,不可信 option82,客户端直连注入 relay 信息,不错误选 scope,NOT_RUN
+T105,DH08,G2,P1,DDNS 重放,重复同 lease event,不重复记录或删除人工记录,NOT_RUN
+T106,DNS05,G3,P0,缓存串 view,两个视图查同名不同答案,不串用缓存,NOT_RUN
+T107,DNS05,G3,P0,负缓存,分别查 NXDOMAIN 和 NODATA,返回正确 Rcode/TTL,NOT_RUN
+T108,DNS09,G3,P0,IXFR 缺口,删除增量 journal 再请求 IXFR,合法 AXFR 回退且告警,NOT_RUN
+T109,DNS09,G3,P0,TSIG 失败,错误密钥/超时签名请求,拒绝 XFR,NOT_RUN
+T110,DNS11,G3,P0,bogus DNSSEC,构造验证失败上游,不标 AD、不伪装安全,NOT_RUN
+T111,DNS04,G3,P0,开放递归,未授权来源请求递归,拒绝，不发递归上游请求,NOT_RUN
+T112,DNS10,G3,P0,回滚版本,回滚到旧配置内容,创建更高 revision，签名可验证,NOT_RUN
+T113,IP01,G2,P0,VRF 重叠,不同 space 同网段、同 space 同层重叠,跨 VRF 允许，同域冲突拒绝,NOT_RUN
+T114,IP04,G2,P0,IPv6 /64,检索巨大前缀,不枚举所有地址，响应有界,NOT_RUN
+T115,IP03,G2,P0,手工释放活跃 lease,尝试 IPAM 改 free,拒绝或执行授权租约流程,NOT_RUN
+T116,IP05,G2,P1,CSV 恶意公式,导入/导出含公式前缀,无公式执行风险，错误可见,NOT_RUN
+T117,IP09,G6,P1,探测无应答,发现静默资产,状态未知，不标空闲,NOT_RUN
+T118,DB02,G1,P0,FULL 连接重开,关闭连接后重新连接,每 writer FULL 等策略仍有效,NOT_RUN
+T119,DB02,G1,P0,fsync 失败,注入 I/O 错误,无 ACK，无错误成功结果,NOT_RUN
+T120,DB04,G1,P0,旧 schema 升级,使用旧版真实 fixture,对象/关联/历史校验一致,NOT_RUN
+T121,DB05,G1,P1,日志高峰,打开日志并产生压力,DNS/DHCP 延迟达候选预算，日志有界,NOT_RUN
+T122,SEC01,G6,P0,TLS 默认,生产首次启动抓包,不明文传密码或 token,NOT_RUN
+T123,SEC02,G6,P0,IDOR,跨站点猜 UUID 访问,拒绝且不泄露资源,NOT_RUN
+T124,SEC03,G6,P0,恢复码重用,同一恢复码两次认证,第二次失败,NOT_RUN
+T125,SEC04,G6,P0,缓存 24h 过期,时钟推进/回拨,过期授权不能高危操作，既有服务继续,NOT_RUN
+T126,SEC05,G6,P0,审计写失败,磁盘写入失败时执行接管,操作拒绝,NOT_RUN
+T127,SEC05,G6,P0,审计篡改,改历史 event 再校验,发现链/离机锚差异,NOT_RUN
+T128,LIC01,G9,P0,伪造签名,修改 edition/expiry,签名验证失败,NOT_RUN
+T129,LIC02,G6,P0,订阅到期,模拟宽限结束、重启,已有 DNS/DHCP、恢复与复制继续,NOT_RUN
+T130,OP01,G7,P0,活动数据库备份,写入期间备份并恢复到隔离机,一致性校验与重放通过,NOT_RUN
+T131,OP01,G7,P0,旧主备份恢复,将旧 epoch DR 恢复到 H2,默认 fenced,NOT_RUN
+T132,OP02,G7,P0,恶意升级,替换包或签名,拒绝，旧服务保持,NOT_RUN
+T133,OP02,G7,P0,升级失败,备机升级中断,恢复旧构件，角色不变,NOT_RUN
+T134,OP03,G7,P1,告警投递,模拟 lag/盘满及恢复,真实收到告警与恢复,NOT_RUN
+T135,API02,G6,P0,幂等冲突,相同 key 不同 body,409，无第二次写,NOT_RUN
+T136,API02,G6,P0,CAS 冲突,过时 If-Match PATCH,412，无覆盖,NOT_RUN
+T137,PL03,G6,P0,实时语言切换,在已挂载表格/表单切换中英,列/枚举/校验同时更新,NOT_RUN
+T138,PL05,G6,P1,DST 时区,在 DST 切换点展示审计,UTC 不变，显示明确偏移,NOT_RUN
+T139,QA01,G8,P0,72h/168h soak,隔离持续负载并记录资源,无不明增长/死锁/丢 ACK,NOT_RUN
+T140,QA01,G8,P0,缓存及冷递归分测,分别执行权威缓存与冷递归压力,各自原始直方图及错误率,NOT_RUN
+T141,QA02,G8,P0,DNS 报文 fuzz,畸形 EDNS/TCP 长度/压缩指针,无 panic、资源有界,NOT_RUN
+T142,QA02,G8,P0,备份路径穿越,上传含 ../ 的备份归档,拒绝越权写入,NOT_RUN
+R6-001,DNS01,G3,P0,委派和 glue,构建父区及子区委派，询问子区非本区记录,返回 referral 和合法 glue，不返回本区 NXDOMAIN,NOT_RUN
+R6-002,DNS01,G3,P0,空非终端与 wildcard,建立 a.b.example 与 *.example，查询 b.example、x.b.example,空非终端 NODATA，closest encloser 正确,NOT_RUN
+R6-003,DNS05,G3,P0,RD=0 与未授权缓存,捕获上游流量，RD=0 查询 cold name,无递归流量，合法权威或缓存答复正确,NOT_RUN
+R6-004,DNS11,G3,P0,CD DO AD 组合,对 secure insecure bogus 分别以四种 DO/CD 组合查询,不把 bogus 标 AD，符合 RFC 验证规则,NOT_RUN
+R6-005,DNS04,G3,P0,条件转发隐私,断开私有域上游并捕获公网 DNS,默认零私有域名泄漏到公网,NOT_RUN
+R6-006,DNS06,G3,P1,stale 签名过期,缓存签名到期后模拟上游断链,不得把过期签名标为可信 AD,NOT_RUN
+R6-007,DNS09,G3,P0,SOA serial 回绕,从 4294967295 修改记录并触发 secondary,RFC1982 比较正确，journal 与 SOA 一致,NOT_RUN
+R6-008,DNS10,G3,P0,相同内容回滚,对 rev 1 内容修改再恢复原内容,新 revision 增长且重复 payload hash 不冲突,NOT_RUN
+R6-009,DNS10,G3,P0,发布与 REQUEST 竞争,同时缩小池及发 DHCP REQUEST,写边界串行，无新配置下非法租约或活动地址被删,NOT_RUN
+R6-010,DNS10,G3,P0,配置激活崩溃,在 authority commit 后、内存切换前杀进程并重启,从已生效权威版本重建，不回到草案,NOT_RUN
+R6-011,DNS10,G3,P0,H2 stage 后断链,两节点 durable stage 后停止 B 通信并提交,状态可追踪、冻结后续发布，已有约束保持安全,NOT_RUN
+R6-012,DH01,G2,P0,SELECTING 选其他 server,发送含其他 server id 的 REQUEST,无 ACK/NAK，仅撤销本事务 hold,NOT_RUN
+R6-013,DH01,G2,P0,INFORM,发送合法 DHCPINFORM,仅返回配置、不新增租约或承诺,NOT_RUN
+R6-014,DH05,G2,P0,延迟 ACK 过期,commit 后阻塞 socket 超过 send deadline,不发送迟到 ACK，不提前释放已承诺记录,NOT_RUN
+R6-015,DH05,G2,P0,xid 重用,两 client/两个 space 使用相同 xid,不串租约、幂等 key 独立,NOT_RUN
+R6-016,DH04,G2,P0,permit 与 fence 竞争,持有发送 permit 时开始 fence,新 permit 禁止，旧 socket drain，receipt 在停止后,NOT_RUN
+R6-017,DH06,G2,P0,行政释放有效租约,管理员请求释放仍在有效期的租约,隔离或退役，不立即再次分配,NOT_RUN
+R6-018,DH06,G2,P0,历史更长租期,将 max lease 从 7 天降至 1 天，旧租约仍有效,隔离不按新短上限计算,NOT_RUN
+R6-019,DH08,G2,P1,旧 DDNS 事件到达,地址从 client A 迁至 B 后重放 A 的删除,不删除 B 的 A/PTR 或手工记录,NOT_RUN
+R6-020,DH08,G2,P1,外部 DNS 部分成功,A 更新成功 PTR 失败后重试,A 不重复覆盖，PTR 最终一致，失败可见,NOT_RUN
+R6-021,IP03,G2,P0,静态占用竞争,并行手工 reserve 和 REQUEST 同一地址,只有一个 authority 约束/分配胜出,NOT_RUN
+R6-022,IP09,G6,P1,发现跨 VRF,相同 IP/MAC 在两 VRF 的观测,证据按空间区分，不能自动合并或释放,NOT_RUN
+R6-023,HA08,G4,P0,两节点同时断电,隔离两端并同时启动且身份未证实,双方 DHCP 静默，DNS 按 LKG,NOT_RUN
+R6-024,HA08,G4,P0,磁盘克隆,把旧主备份复制到新设备并尝试启动,身份不匹配，fenced,NOT_RUN
+R6-025,HA07,G4,P0,BMC 假成功,BMC 返回 accepted 但旧主仍可发 DHCP,不得签发 verified fence 或升主,NOT_RUN
+R6-026,HA07,G4,P0,围栏丢失,接管后撤销外部网络隔离但旧主尚未重入,新主停止发送并告警，旧主不得被自动释放,NOT_RUN
+R6-027,HA07,G4,P0,接管 commit 后崩溃,写新 epoch/隔离/审计后在响应前断电,重试同结果，不增 epoch，重验 fence,NOT_RUN
+R6-028,HA07,G4,P0,跨库审计失败,control DB 断开，模拟 authority 审计落盘失败,不接管；只有权威审计持久后才启用,NOT_RUN
+R6-029,HA09,G5,P0,未知新增池,断链后 owner 新配置已生效但副本无 manifest,隔离所有可能的空间，不只已知池,NOT_RUN
+R6-030,HA09,G5,P0,时钟来源未知,旧主丢失且无最后发包时间可信证据,隔离无自动过期时间,NOT_RUN
+R6-031,HA04,G5,P0,事务组部分收到,只发送 lease 流不发送同 txn facts,不可见，不发 durable receipt,NOT_RUN
+R6-032,HA04,G5,P0,伪造超前 receipt,peer cursor 大于 local cursor,拒绝记录与健康状态，安全告警,NOT_RUN
+R6-033,HA04,G5,P0,等待 receipt 锁阻塞,阻塞网络 100ms，同时发多个 REQUEST,不持 DB writer 锁，超时后安全本地 ACK,NOT_RUN
+R6-034,HA05,G5,P0,相同 barrier 不同摘要,双 seq 相同但 active lease digest 不同,拒绝 healthy，保留证据,NOT_RUN
+R6-035,HA06,G5,P0,快照试图越过未知 gap,移除连续链后推送签名快照,不得自动健康，人工恢复,NOT_RUN
+R6-036,HA03,G5,P0,队列达到硬限,断链写入直到安全容量预算耗尽,不删除未确认日志，停止新承诺并保留应急空间,NOT_RUN
+R6-037,DB03,G1,P0,分库故障投影,lease commit 成功，control inbox 写入前崩溃,ACK 权威不丢，恢复后投影幂等,NOT_RUN
+R6-038,DB03,G1,P0,同 event ID 不同内容,重复输入 eventId 但更换 payload hash,拒绝应用，告警而不是忽略,NOT_RUN
+R6-039,DB04,G1,P0,迁移写者切换,迁移期间启动旧版 writer,不得有两个权威 writer；旧版被拒绝,NOT_RUN
+R6-040,DB05,G1,P1,WAL 长读和 checkpoint,长时间读事务与 DHCP 峰值混合,WAL 受控，指标告警、写 p99 实测,NOT_RUN
+R6-041,SEC03,G6,P0,MFA pending 尝试管理,密码通过但未完成 MFA，调用资源读写,无正式会话，拒绝受保护资源,NOT_RUN
+R6-042,SEC04,G6,P0,双认证冲突,同请求同时发送 bearer 和 cookie,拒绝，不隐式选择更高权限,NOT_RUN
+R6-043,SEC04,G6,P0,CSRF 缺失,cookie session 发送跨站 mutation,拒绝，原数据不变,NOT_RUN
+R6-044,SEC04,G6,P0,短 challenge 重放,MFA challenge 成功后再次提交,拒绝，不重发 session,NOT_RUN
+R6-045,SEC02,G6,P0,引用对象跨权限,允许编辑池但引用无权 subnet/VRF,拒绝，不能间接修改他人资源,NOT_RUN
+R6-046,SEC05,G6,P0,审计外部锚验证,篡改本地链并重算 hash，与离机锚对比,外部校验发现异常,NOT_RUN
+R6-047,LIC02,G6,P0,授权时钟回拨,到期后回拨系统时间,不扩大授权，既有服务保持,NOT_RUN
+R6-048,OP01,G7,P0,备份双主克隆,把同一 DR 同时恢复到 A/B,未确认所有权时两 DHCP 静默,NOT_RUN
+R6-049,OP02,G7,P0,旧版绕过 epoch,接管后尝试启动不支持新 fencing 的旧版,拒绝降级，不失权,NOT_RUN
+R6-050,OP03,G7,P1,日志空间预算,以 50k QPS 200B 记录模拟磁盘预算,有界采样/留存，权威余量保留且告警,NOT_RUN
+R6-051,API02,G6,P0,If-Match 缺失,无 header 提交版本资源 PATCH,428，不修改,NOT_RUN
+R6-052,API02,G6,P0,异步 job 重复,同 key 提交后断开连接，再重试,同 job ID，单一副作用,NOT_RUN
+R6-053,API02,G6,P0,令牌幂等重放,创建 API token 后重复相同 key,409 SECRET_ALREADY_ISSUED，无秘密泄露,NOT_RUN
+R6-054,API02,G6,P0,int64 溢出,向 seq 字段送 9223372036854775808,422，不截断,NOT_RUN
+R6-055,HA07,G4,P0,普通 token 接管,使用高权限长期 Bearer 调 execute,拒绝，epoch 不变,NOT_RUN
+R6-056,PL03,G6,P0,真实错误与窄屏,1024px 中英切换并展示 partial/fenced/stale,不溢出，状态非颜色唯一，危险操作禁用,NOT_RUN
+R6-057,QA01,G8,P0,补传并发新流,500 ACK/s 断链1h后恢复且继续流入,测得追平速率和完整性，30min目标需≥3倍生成率,NOT_RUN
+R6-058,QA01,G8,P0,资源混合压力,DNS 50k QPS、DHCP峰值、备份、日志限额同时运行,原始 p95/p99 与余量、错误率，未满足不得宣称容量,NOT_RUN
+R6-059,QA03,G9,P0,证据状态反例,将仅模型或静态通过证据标 PRODUCT_PASS,发布检查拒绝,NOT_RUN
+R8-001,DNS10,G3,P0,草案隔离,A/B 两用户分别创建草案并修改同一 zone,active 不变；无跨草案读写；ACL 拒绝越权,NOT_RUN
+R8-002,DNS10,G3,P0,缺少草案上下文,POST 创建 DNS 记录不传 X-Draft-Id,拒绝请求；active 及草案均无变更,NOT_RUN
+R8-003,DNS10,G3,P0,草案 CAS 竞争,同一草案版本发两个并发写请求,仅一个成功；另一个 412；版本只增一次,NOT_RUN
+R8-004,DNS10,G3,P0,验证后编辑,验证 V1 后编辑成 V2，再提交 V1 validationId,409/412；不激活 V2,NOT_RUN
+R8-005,DNS10,G3,P0,验证过期,推进可信时间至 validation expiresAt 后发布,拒绝并要求重新验证；版本不变,NOT_RUN
+R8-006,DNS10,G3,P0,发布基线漂移,两个草案同 base，先发布 A 后发布 B,B 409/412；不覆盖 A；须重新基于 active,NOT_RUN
+R8-007,DNS10,G3,P0,回滚仅草案,POST rollback 历史版本并查询实际 DNS,只创建新草案，线上应答不变直到 publish,NOT_RUN
+R8-008,DNS10,G3,P0,权威激活后控制库崩溃,lease authority 提交后停止 control DB，再恢复,按 authority 事实补偿；不二次激活或倒回,NOT_RUN
+R8-009,DNS10,G3,P0,应用结果丢失,节点切换 immutable view 后丢失 receipt,查询 revision/hash 对账；保持 partial 直至证实,NOT_RUN
+R8-010,DNS10,G3,P0,发布和延迟发送竞争,旧配置 ACK 已 durable 且未发送时发布新约束,停止旧 permit 或保留旧承诺；不产生越权分配,NOT_RUN
+R8-011,DH05,G2,P0,重复 ACK 延长期限,同 leaseVersion 重传时刻超过原承诺上界,不得重发旧时长；新 durable promise 或静默,NOT_RUN
+R8-012,DH05,G2,P0,时钟回跳跨重启,已发送租约后 RTC 回拨并重启,时钟未证实前不复用或扩大发放；无双分配,NOT_RUN
+R8-013,DH06,G2,P0,无穷租期迁移,导入历史 0xffffffff 租期记录,保持不可自动回收；未知范围永久隔离至证实释放,NOT_RUN
+R8-014,DH06,G2,P0,伪造 RELEASE,伪造相同 client-id/MAC 释放仍有效地址,不提前分配给其他客户端；记录风险,NOT_RUN
+R8-015,DH01,G2,P0,原 server-id 续租,人工切换后客户端对旧节点单播 RENEW,不伪造可达；REBIND/经验证 VIP 路径实测并记录延迟,NOT_RUN
+R8-016,DH01,G2,P0,REQUEST 分类冲突,报文同时出现不合法 ciaddr/option50/server-id,拒绝或静默，按 RFC 状态矩阵无错误承诺,NOT_RUN
+R8-017,DH08,G2,P1,跨 epoch DDNS 延迟,新 owner 更新地址后旧 epoch delete 到达,不删除新记录；投影 cursor 与 DNS 更新原子,NOT_RUN
+R8-018,DNS05,G3,P0,解析失败缓存,上游全不响应并发相同 qname,按 RFC9520 有界失败缓存；不形成请求风暴,NOT_RUN
+R8-019,DNS06,G3,P1,失败与负答案区分,混合 NXDOMAIN/NODATA/SERVFAIL/REFUSED,缓存类型不混淆；不返回伪造 NXDOMAIN,NOT_RUN
+R8-020,DNS09,G3,P0,secondary expire,SOA refresh 失败直到 expire 且仍有 LKG,该 secondary zone 停止权威回答；不无限 stale,NOT_RUN
+R8-021,DNS11,G3,P0,缓存验证上下文,CD 客户端产生 bogus，再由普通客户端查询,普通客户端不复用为安全答案；AD 不错误置位,NOT_RUN
+R8-022,DNS01,G3,P0,未知 view,来自未匹配 ACL 的请求,显式拒绝或已配置 default view；不泄露内部 zone,NOT_RUN
+R8-023,HA07,G4,P0,旧主可自动重启,BMC 断电后配置自动上电，尝试接管,未证明持续隔离不得接管,NOT_RUN
+R8-024,HA08,G4,P0,备份恢复同节点,将旧 epoch 备份恢复到同一 machine-id,仍 fenced；不能靠机器 ID 推断合法 owner,NOT_RUN
+R8-025,HA07,G4,P0,围栏并发撤销,旧主隔离解除与新主 permit 并发,保持外部物理互斥或立即禁发；无重叠可达路径,NOT_RUN
+R8-026,HA04,G5,P0,重复 eventId 跨事务,相同 eventId 用于另一 seq/stream 且新 hash,拒绝整个事务；两水位不变,NOT_RUN
+R8-027,HA04,G5,P0,伪造合法哈希未知 kind,构造合法哈希但不在 payload catalog,拒绝 before apply；不得当 no-op,NOT_RUN
+R8-028,HA04,G5,P0,manifest 超大,申报超过批次预算的连续事件,接收前限流拒绝；staging 不增长失控,NOT_RUN
+R8-029,HA05,G5,P0,barrier 后新写,在校验 cut 期间主节点新增合法事务,只能确认该 cut；最终 healthy 重验双方目标水位,NOT_RUN
+R8-030,HA06,G5,P0,快照持久化中断,snapshot staging fsync 后 kill，在激活前重启,旧 authority 仍可见；未完成快照不可用,NOT_RUN
+R8-031,HA07,G4,P0,接管重复请求及会话撤销,提交 prepare 后撤销 actor 或变更 evidence，再 execute,拒绝；epoch/challenge 不被误消费,NOT_RUN
+R8-032,HA09,G5,P0,未知时间溢出,极长租期/无穷值与 fence 时间相加,checked 运算；无限期隔离，不绕回过去,NOT_RUN
+R8-033,HA03,G5,P0,应急空间无法 fsync,预留文件释放失败且磁盘只读,停止承诺并禁发；明确外部围栏要求,NOT_RUN
+R8-034,DB02,G1,P0,SQLite 类型混淆,给 epoch/seq 插入非数字字符串,STRICT 表/服务层拒绝；无非法排序,NOT_RUN
+R8-035,DB03,G1,P0,ACK attempt 失败回滚,commit binding 同时插入非法 send attempt,整个承诺事务失败；不发 ACK,NOT_RUN
+R8-036,DB04,G1,P0,迁移后旧数据面启动,新 schema 已承诺新租约后运行旧二进制,阻断旧 writer，禁止恢复旧备份覆盖承诺,NOT_RUN
+R8-037,DB05,G1,P1,日志盘与 WAL 同卷,日志配额达到硬限、并行租约写入,应急空间仍可写；不足即安全停止 ACK,NOT_RUN
+R8-038,API02,G6,P0,幂等先于 CAS 重放,合法 mutation 后断响应，同 key/旧 CAS 重试,先鉴权再返回原结果；不再执行或错误 412,NOT_RUN
+R8-039,API02,G6,P0,幂等跨草案,同 key 用不同 draftId/CAS/body,冲突 409；无跨草案复用,NOT_RUN
+R8-040,API02,G6,P0,job commit 未知,worker commit 后宕机且未记录成功,reconciling，读取权威事实；禁止直接标 failed/retry,NOT_RUN
+R8-041,API02,G6,P0,job 越权,另一用户猜测 job UUID,404/403；不泄漏结果/制品,NOT_RUN
+R8-042,API02,G6,P0,错误正文,触发 428/412/409/422,RFC9457 schema，HTTP status 与 body 一致、无秘密,NOT_RUN
+R8-043,SEC03,G6,P0,首次 MFA 注册,未登记管理员密码通过后尝试普通管理,enroll_required 只准 enroll/confirm，普通接口拒绝,NOT_RUN
+R8-044,SEC03,G6,P0,MFA enrollment 重放,相同 challenge 再请求 secret 或 confirm,不重发 secret、不发第二 session,NOT_RUN
+R8-045,SEC04,G6,P0,登录 CSRF,从非配置 Origin POST 登录即使有旧 cookie,拒绝；无正式 session,NOT_RUN
+R8-046,SEC02,G6,P0,待开通用户越权,创建用户时 enabled=true 或授超出权限的角色,422/403，账户不得启用,NOT_RUN
+R8-047,SEC02,G6,P0,删除末位管理员,并发禁用/删除最后两个可恢复管理员,至少一个合法可恢复管理员存在；拒绝危险写,NOT_RUN
+R8-048,SEC04,G6,P0,角色撤销与高危排队,job 已排队后撤销 session 或角色,执行前重验；未提交则拒绝，已提交仅对账,NOT_RUN
+R8-049,OP01,G7,P0,导入制品摘要不一致,流式上传篡改末尾或超限文件,拒绝且清理 staging，无业务变更,NOT_RUN
+R8-050,OP01,G7,P0,跨类型制品,用 zone_import ID 作为升级包或 fence evidence,拒绝类型/所有权错配,NOT_RUN
+R8-051,OP02,G7,P0,升级失败未知提交,新进程未健康且 schema 已不可逆,不启动旧 writer；维护/forward repair,NOT_RUN
+R8-052,QA01,G8,P0,DNS QPS 日志预算,同一节点 50k QPS 以 1% 采样运行,原始吞吐与日志实测；无承诺超盘容量,NOT_RUN
+R8-053,QA01,G8,P0,失联追平资源,在 500 ACK/s 流量下恢复 1h backlog,实测至少 3倍正常生成率才满足30min目标,NOT_RUN
+R8-054,QA03,G9,P0,验收证据伪造,用设计脚本输出和缺失 artifact hash 填 PRODUCT_PASS,证据结构/发布 gate 拒绝,NOT_RUN
+R8-055,QA03,G9,P0,R1/R2 区分,H2 物理围栏 BLOCKED 但 S1 独立用例齐全,仅可批准 S1；H2 不准 GA,NOT_RUN

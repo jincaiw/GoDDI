@@ -1,0 +1,25 @@
+﻿testId,localGate,scenario,action,expected,evidenceClass,status
+ORB-001,M0,隔离预检双栈,逐角色检查网络路由、接口、转发、宿主映射与受控 sentinel；未通过时 DHCP 不启动,无实验广播或外联；预检失败拒绝启动,local_container_product,NOT_RUN
+ORB-002,M0,HA 旁路拒绝,通过 mgmt/service 尝试直接复制；再走 proxy,唯有 proxy 路径可连接 HA,local_container_product,NOT_RUN
+ORB-003,M0,独立卷与身份,比较 A/B volume inspect、证书指纹、节点 ID；检查未挂载宿主目录,两实例完全独立；无共享私钥和 SQLite,local_container_product,NOT_RUN
+ORB-004,M1,Linux 实际 ENOSPC/EROFS,有界卷耗尽、只读后执行租约写入与恢复,无未持久化 ACK，磁盘保护和恢复有效,local_container_product,NOT_RUN
+ORB-005,M1,真实 Linux 崩溃恢复,在 commit/ACK failpoint kill/restart，保留卷；核对 pcap 和 DB,每个实际 ACK 有权威承诺，零重复分配,local_container_product,NOT_RUN
+ORB-006,M2,独立 DHCPv4 客户端,标准 UDP 67/68 与真实广播/续租,正确 DORA 与租约持久化,local_container_product,NOT_RUN
+ORB-007,M2,独立 DHCP Relay,客户端与服务端不同网；giaddr/option82、无通用路由,正确 scope 选择；跨网无错误分配,local_container_product,NOT_RUN
+ORB-008,M2,DHCPv6 真 wire,按 R3 适用项 IA_NA/IA_PD/relay/renew、前缀冲突,真实 IPv6 结果及负例正确；不宣称硬件认证,local_container_product,NOT_RUN
+ORB-009,M3,第三方区域传输,独立 BIND/Knot 测 AXFR/IXFR/NOTIFY/TSIG；错误密钥,合法传输一致，非法拒绝,local_container_product,NOT_RUN
+ORB-010,M3,递归安全,本地独立上游/权威树，超时、负缓存、DNSSEC 验证,缓存/错误/验证链符合协议,local_container_product,NOT_RUN
+ORB-011,M3,加密 DNS 独立客户端,DoT/DoH/DoQ 真实连接、正确与错误证书,成功握手和拒绝路径均有证据,local_container_product,NOT_RUN
+ORB-012,M4,单向隔离,仅阻断 A→B 复制而保持 client/service；交换方向,合法主 durable 续服；备静默,local_container_product,NOT_RUN
+ORB-013,M4,持续虚拟围栏,隔离旧主全部服务路径，重启并尝试恢复连接，人工接管,无旧主 DHCP 输出；证据不足拒绝接管,local_container_product,NOT_RUN
+ORB-014,M4,围栏假成功,fixture 返回成功但旧主仍可服务；尝试接管,拒绝接管，epoch 不变,local_container_product,NOT_RUN
+ORB-015,M5,回执丢失,副本真实 commit 后代理切断 ACK/receipt,重连幂等对账、不重复事件,local_container_product,NOT_RUN
+ORB-016,M5,网络抖动与半开,proxy 延迟/重置及 netem（能力允许）,无错误升主，最终恢复或隔离,local_container_product,NOT_RUN
+ORB-017,M5,快照截断与错误摘要,实际 peer 发送截断/错误 manifest，再恢复,原状态可用，非法数据不生效,local_container_product,NOT_RUN
+ORB-018,M6,真实 OIDC 互操作,本地 provider 测有效与无效 issuer/audience/nonce，适用项,不绕过 MFA/RBAC，非法 token 拒绝,local_container_product,NOT_RUN
+ORB-019,M6,监控与通知,Prometheus 实际 scrape/告警，受控 webhook/SMTP sink，适用项,事件可追溯，敏感值不泄露,local_container_product,NOT_RUN
+ORB-020,M7,真实 systemd 生命周期,专用 OrbStack machine 安装/权限/重启/升级失败恢复,实际 Linux unit 状态及恢复证据,local_guest_product,NOT_RUN
+ORB-021,M7,双架构运行 smoke,linux/amd64、linux/arm64 构件在本机 OrbStack 实际启动，区分 native/emulated,分别健康及协议 smoke；不能只交叉构建,local_container_product,NOT_RUN
+ORB-022,M8,资源压力保护,限制 CPU/RAM/FD/日志配额，执行真实混合流量,无安全不变量违反，恢复可诊断,local_container_product,NOT_RUN
+ORB-023,M8,完整连续长稳,72h S1、168h H2，持续真实流量及采样，检查睡眠/中断,实际有效时长达标；无丢失 ACK 或双分配,local_container_product,NOT_RUN
+ORB-024,M9,证据反例,提交假环境、错哈希、跨目录产物、设计模型、仿真性能冒充物理,runner 拒绝；无 PROD PASS,native_product,NOT_RUN

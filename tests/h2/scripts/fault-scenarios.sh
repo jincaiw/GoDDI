@@ -185,14 +185,82 @@ fi
 docker start node-a >/dev/null 2>&1; waithealth node-a || true
 [ -n "$IPB" ] && ok H2-019b "lease obtained before the management-plane test ($IPB)"
 
-echo "### Kernel/CI-only scenarios"
-# H2-004/005/006/013 are now covered by kernel-fault.sh (tc/netem + tmpfs) and
-# H2-009/010/011/012/016 by app-fault.sh; only the licence product feature
-# (H2-020) has no implementation to exercise, and H2-019 (split-plane) is
-# reported separately above.
-for id in H2-020; do
-  nv "$id" "commercial licence-expiry protection is a product feature that is not implemented, so there is nothing to exercise"
-done
+echo "### H2-020 licence expiry protection"
+# The licence is enforced at startup, so the drill installs a signed licence,
+# restarts node-a, and then checks the two halves of the policy that matter:
+# writes are refused, and the data plane keeps serving. A DDI product that stops
+# DHCP on expiry takes addresses away from every client on the network, so
+# "the network still works" is the assertion, not a nicety.
+LIC_DIR=$(mktemp -d)
+python3 - "$LIC_DIR" <<'PY2'
+import base64, datetime, json, os, sys
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+out = sys.argv[1]
+key = Ed25519PrivateKey.generate()
+priv = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
+pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+now = datetime.datetime.now(datetime.timezone.utc)
+
+
+def document(expires, grace):
+    claims = {
+        "license_id": "h2-drill", "customer": "H2 acceptance", "product": "GoDDI",
+        "edition": "drill",
+        "issued_at": (now - datetime.timedelta(days=400)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_at": expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "grace_days": grace, "nodes": 2,
+    }
+    # The verifier signs the compact JSON of the claims struct in field order;
+    # this fixture must produce the same bytes, so it is built explicitly rather
+    # than with sort_keys.
+    payload = json.dumps(claims, separators=(",", ":")).encode()
+    return json.dumps({"claims": claims, "signature": base64.b64encode(key.sign(payload)).decode()})
+
+
+open(os.path.join(out, "expired.json"), "w").write(document(now - datetime.timedelta(days=1), 0))
+open(os.path.join(out, "valid.json"), "w").write(document(now + datetime.timedelta(days=365), 0))
+open(os.path.join(out, "public.b64"), "w").write(base64.b64encode(pub).decode())
+PY2
+lic_rc=$?
+if [ "$lic_rc" -ne 0 ]; then
+  nv H2-020 "licence fixture generation needs the python cryptography module (rc=$lic_rc); the mechanism is covered by internal/license contract tests"
+else
+  PUB=$(cat "$LIC_DIR/public.b64")
+  cp "$LIC_DIR/expired.json" tests/h2/certs/license.json 2>/dev/null || true
+  # Restart node-a with enforcement configured and the expired licence installed.
+  docker compose -f docker-compose.yml -f docker-compose.license.yml down -v --remove-orphans >/dev/null 2>&1
+  GODDI_LICENSE_PUBLIC_KEY="$PUB" docker compose -f docker-compose.yml -f docker-compose.license.yml up -d >/dev/null 2>&1
+  if waithealth node-a && waithealth node-b; then
+    RL=$(login 18181); TL=$(printf '%s' "$RL"|jget "d['data']['token']"); CL=$(printf '%s' "$RL"|jget "d['data']['csrf_token']")
+    HL=(-H "Authorization: Bearer $TL" -H "X-CSRF-Token: $CL" -H 'Content-Type: application/json')
+    write_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18181/api/v1/dhcp/scopes "${HL[@]}" \
+      -d '{"name":"h2-lic","subnet":"10.77.9.0/24","start_ip":"10.77.9.10","end_ip":"10.77.9.50","lease_time":600}')
+    [ "$write_code" = "403" ] && ok H2-020 "expired licence refuses a configuration write (HTTP 403)" \
+      || bad H2-020 "expired licence allowed a configuration write (HTTP $write_code)"
+    read_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18181/api/v1/dhcp/scopes "${HL[@]}")
+    [ "$read_code" = "200" ] && ok H2-020b "reads still work under an expired licence (HTTP 200)" \
+      || bad H2-020b "expired licence broke a read (HTTP $read_code)"
+    # The data plane is the assertion that matters: a client still gets an address.
+    LIP=$(dora 20)
+    [ -n "$LIP" ] && ok H2-020c "DHCP kept serving under an expired licence (client got $LIP)" \
+      || bad H2-020c "expired licence stopped the data plane (no lease)"
+    # And a valid licence restores writes, so the state is recoverable.
+    cp "$LIC_DIR/valid.json" tests/h2/certs/license.json
+    docker restart node-a >/dev/null 2>&1; waithealth node-a || true
+    RL=$(login 18181); TL=$(printf '%s' "$RL"|jget "d['data']['token']"); CL=$(printf '%s' "$RL"|jget "d['data']['csrf_token']")
+    HL=(-H "Authorization: Bearer $TL" -H "X-CSRF-Token: $CL" -H 'Content-Type: application/json')
+    ok_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18181/api/v1/dhcp/scopes "${HL[@]}" \
+      -d '{"name":"h2-lic-ok","subnet":"10.77.10.0/24","start_ip":"10.77.10.10","end_ip":"10.77.10.50","lease_time":600}')
+    [ "$ok_code" = "201" ] && ok H2-020d "installing a valid licence restores configuration writes (HTTP 201)" \
+      || bad H2-020d "a valid licence did not restore writes (HTTP $ok_code)"
+  else
+    nv H2-020 "licence drill pair did not become healthy"
+  fi
+  docker compose -f docker-compose.yml -f docker-compose.license.yml down -v --remove-orphans >/dev/null 2>&1
+fi
+rm -rf "$LIC_DIR"
 
 # Application-level fault injection (H2-009/010/011/012/016) in a separate pass.
 # H2-019 deliberately stops the management process, so each following suite

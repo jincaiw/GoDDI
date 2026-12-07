@@ -1,0 +1,94 @@
+{
+  "version": "3.8-READY",
+  "entry": "SPEC.md",
+  "rules": [
+    {
+      "id": "RULE-00",
+      "owner": "SPEC.md §0",
+      "topic": "priority and completion",
+      "associated": []
+    },
+    {
+      "id": "RULE-01",
+      "owner": "SPEC.md §1",
+      "topic": "DEC and scope",
+      "associated": [
+        "contracts/features.csv"
+      ]
+    },
+    {
+      "id": "RULE-02",
+      "owner": "SPEC.md §2",
+      "topic": "config and authority",
+      "associated": [
+        "contracts/operation-rules.json"
+      ]
+    },
+    {
+      "id": "RULE-03",
+      "owner": "SPEC.md §3",
+      "topic": "protocol and holds",
+      "associated": [
+        "contracts/hold-reference.sql"
+      ]
+    },
+    {
+      "id": "RULE-04",
+      "owner": "SPEC.md §4",
+      "topic": "HA",
+      "associated": [
+        "contracts/state-contract.json",
+        "contracts/ha-encoding.md",
+        "contracts/ha-envelope.schema.json",
+        "contracts/ha-transaction.schema.json",
+        "contracts/ha-golden-vectors.json"
+      ]
+    },
+    {
+      "id": "RULE-05",
+      "owner": "SPEC.md §5",
+      "topic": "storage and deployment",
+      "associated": [
+        "contracts/core-ddl.sql"
+      ]
+    },
+    {
+      "id": "RULE-06",
+      "owner": "SPEC.md §6",
+      "topic": "API and UI",
+      "associated": [
+        "contracts/openapi.yaml",
+        "contracts/api-inventory.csv",
+        "contracts/pages.csv"
+      ]
+    },
+    {
+      "id": "RULE-07",
+      "owner": "SPEC.md §7",
+      "topic": "lab",
+      "associated": [
+        "contracts/orb-topology.json"
+      ]
+    },
+    {
+      "id": "RULE-08",
+      "owner": "SPEC.md §8",
+      "topic": "acceptance",
+      "associated": [
+        "qa/mac-gates.json",
+        "qa/gate-contract.json",
+        "qa/local-plan.json",
+        "qa/evidence.schema.json",
+        "qa/EVIDENCE.md",
+        "tools/check_evidence.py",
+        "qa/commercial-delivery.csv"
+      ]
+    },
+    {
+      "id": "RULE-09",
+      "owner": "SPEC.md §9",
+      "topic": "ADR",
+      "associated": []
+    }
+  ]
+}

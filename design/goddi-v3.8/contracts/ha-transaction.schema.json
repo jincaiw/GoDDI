@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:goddi:ha:v3.1:transaction",
+  "title": "Logical replication transaction manifest (not wire encoding)",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion","clusterId","sourceNodeId","epoch","transactionId","configRevision","lease","facts","manifestHash"],
+  "properties": {
+    "schemaVersion":{"const":1}, "clusterId":{"type":"string","format":"uuid"},
+    "sourceNodeId":{"type":"string","format":"uuid"}, "epoch":{"$ref":"#/$defs/positive"},
+    "transactionId":{"type":"string","format":"uuid"}, "configRevision":{"$ref":"#/$defs/positive"},
+    "lease":{"$ref":"#/$defs/range"},"facts":{"$ref":"#/$defs/range"},"manifestHash":{"$ref":"#/$defs/hash"}
+  },
+  "$defs": {
+    "positive":{"type":"string","pattern":"^[1-9][0-9]{0,18}$","description":"Strict int64 parse and upper bound required at application layer"},
+    "hash":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "range":{"type":"object","additionalProperties":false,"required":["first","last","endHash"],"properties":{"first":{"$ref":"#/$defs/positive"},"last":{"$ref":"#/$defs/positive"},"endHash":{"$ref":"#/$defs/hash"}}}
+  }
+}

@@ -3,6 +3,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -12,15 +13,38 @@ import (
 	"github.com/jincaiw/GoDDI/internal/api/middleware"
 	"github.com/jincaiw/GoDDI/internal/audit"
 	"github.com/jincaiw/GoDDI/internal/auth"
+	"github.com/jincaiw/GoDDI/internal/clustercoord"
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/database"
+	"github.com/jincaiw/GoDDI/internal/license"
 	"github.com/jincaiw/GoDDI/internal/metrics"
 	"github.com/jincaiw/GoDDI/internal/rbac"
 )
 
+// clusterCoordinator is the process-wide ADR-0005 coordinator, set before the
+// router is built. The router needs it to serve the peer endpoints, and passing it
+// through the config would put a live object into a value type.
+var clusterCoordinator *clustercoord.Coordinator
+
+// SetClusterCoordinator publishes the coordinator for the peer endpoints.
+func SetClusterCoordinator(c *clustercoord.Coordinator) { clusterCoordinator = c }
+
 // NewRouter creates and configures the main API router.
 func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	r := chi.NewRouter()
+
+	// Licence endpoints read and write the installed licence file. The service
+	// is installed here so the handlers stay stateless.
+	if cfg.License.Enabled() {
+		licenseFile := cfg.License.File
+		if licenseFile == "" {
+			licenseFile = config.DefaultLicenseFile
+		}
+		handler.InitLicenseService(&handler.LicenseService{
+			File:      licenseFile,
+			PublicKey: cfg.License.PublicKeyBytes(),
+		})
+	}
 
 	// Create handlers with dependencies.
 	h := handler.NewHandlers(db.DB, cfg.Security.JWTSecret, cfg.Security.EncryptionKey, cfg.Security.LoginRateLimit, cfg.Security.LoginRateWindow)
@@ -110,6 +134,19 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	r.Get("/internal/cluster/config/snapshot",
 		handler.ConfigSnapshotHandler(db.DB, cfg.Cluster.NodeName, cfg.Cluster.ConfigReplicationToken))
 
+	// ADR-0005 coordinator peer endpoints: vote and lease acknowledgement. Like
+	// the snapshot endpoint they sit outside /api/v1 and its admin allowlist,
+	// and are authorised by the shared peer token rather than a session. They
+	// are registered only when the coordinator is enabled, so a deployment that
+	// does not use it exposes nothing new.
+	if cfg.ClusterCoord.Enabled {
+		if coord := clusterCoordinator; coord != nil {
+			token := cfg.ClusterCoord.PeerToken
+			r.Post("/internal/cluster/coord/vote", clustercoord.VoteHandler(coord, token))
+			r.Post("/internal/cluster/coord/ack", clustercoord.AckHandler(coord, token))
+		}
+	}
+
 	// API v1 routes.
 	r.Route("/api/v1", func(r chi.Router) {
 		// The management surface, and the only place the allowlist is applied
@@ -119,6 +156,19 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		// mistyped entry here would cause the outage it was meant to prevent.
 		r.Use(handler.EnterpriseStaticProblems)
 		r.Use(middleware.AdminAllowList(cfg.Security.AdminAllowCIDRs))
+		// Licence enforcement sits on the management surface only. The DHCP and
+		// DNS listeners never pass through this router, which is the point: an
+		// expired licence stops configuration changes, not the network.
+		// The decision is computed once at router construction rather than per
+		// request: the licence changes when an operator installs one, which
+		// restarts nothing, so a per-request read would be the only way to pick
+		// it up -- but a per-request file read on every management call is a
+		// cost paid by every request for a value that changes almost never.
+		// Installing a licence therefore takes effect at the next start, which
+		// is documented rather than silently assumed.
+		if cfg.License.Enabled() {
+			r.Use(middleware.LicenseGate(licenseDecision(cfg)))
+		}
 		// Public routes (no auth required).
 		r.Group(func(r chi.Router) {
 			r.Post("/auth/init", h.InitAdmin)
@@ -523,6 +573,12 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			// replication secret is never returned. Author/standalone roles are
 			// derived from configuration; follower health comes from the durable
 			// apply watermark through the same handler the tests exercise.
+			// ADR-0005 coordinator status: the role, term and epoch this node
+			// believes. The drill and an operator both need this; reading it
+			// from logs would make a role change a matter of log formatting.
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/cluster/coordinator",
+				handler.CoordinatorStatusHandler(clusterCoordinator))
+
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/cluster/config-replication",
 				handler.ConfigReplicationStatusHandler(db.DB, handler.ConfigReplicationInfo{
 					Enabled:         cfg.Cluster.ConfigReplication,
@@ -531,6 +587,13 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 					IntervalSeconds: cfg.Cluster.ConfigReplicationInterval,
 					NodeID:          cfg.Cluster.NodeName,
 				}))
+
+			// Licence status and installation. These two are on the licence
+			// gate's exemption list on purpose: an expired installation has to
+			// be able to see why it is expired and install a renewal through
+			// the API, or the only remedy is editing files by hand.
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/system/license", handler.GetLicenseStatus)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/system/license/install", handler.InstallLicense)
 
 			// Cluster.
 			r.Route("/cluster", func(r chi.Router) {
@@ -614,4 +677,36 @@ func securityHeaders(tlsEnabled bool) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// licenseDecision reads the installed licence and returns the enforcement
+// decision for this process.
+//
+// A missing licence file is "unlicensed", not an error: a fresh installation has
+// not been given a key yet, and refusing to start would make the product
+// uninstallable. A licence that fails verification is reported as invalid, which
+// blocks writes without pretending the file is absent.
+func licenseDecision(cfg *config.Config) license.Decision {
+	verifier, err := license.NewVerifier(cfg.License.PublicKeyBytes())
+	if err != nil {
+		// Validate already refused a malformed key at startup; reaching here
+		// means the configuration changed under us. Fail closed on writes.
+		return license.Enforce(license.StatusInvalid)
+	}
+	path := cfg.License.File
+	if path == "" {
+		path = config.DefaultLicenseFile
+	}
+	document, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return license.Enforce(license.StatusUnlicensed)
+		}
+		return license.Enforce(license.StatusInvalid)
+	}
+	claims, err := verifier.Verify(document)
+	if err != nil {
+		return license.Enforce(license.StatusInvalid)
+	}
+	return license.Enforce(verifier.Evaluate(claims))
 }

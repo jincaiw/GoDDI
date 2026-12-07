@@ -1,0 +1,15 @@
+{
+ "version":"3.2-R8-design","releasePolicy":"P0/P1 applicable tests and inherited tests product_pass; independent reviewer signs release. Design checks never count as product pass.",
+ "gates":[
+  {"id":"G0","requires":[],"owner":"maintainer","outputs":["repo-inventory.json","route-contract-map.csv","legacy-test-union.csv","decision-diff.md","baseline-build-logs","license-inventory"],"exit":"actual HEAD and old data/route/test compatibility mapped; missing historical contracts BLOCKED"},
+  {"id":"G1","requires":["G0"],"owner":"storage engineer","outputs":["db-audit.json","schema-map.csv","migration-plan","sqlite-poc","power-cut-evidence"],"exit":"MySQL actual driver/migration audit; FULL durable and real storage proof; no unapproved switch"},
+  {"id":"G2","requires":["G0","G1"],"owner":"DHCP/IPAM engineer","outputs":["packet-capture","ack-transaction-evidence","ddns-projection-evidence","legacy-fixtures"],"exit":"no double allocation/no lost local durable promise; real relay/client tests"},
+  {"id":"G3","requires":["G0"],"owner":"DNS engineer","outputs":["dns-interop-matrix","pcap","cache-validation","security-results"],"exit":"authority/recursive/forward/transport capabilities individually verified"},
+  {"id":"G4","requires":["G0","G1","G2"],"owner":"HA engineer + site operator","outputs":["fence-sop","state-transition-evidence","partition-and-restart-captures"],"exit":"actual sustained exclusion, no auto takeover, old owner return test; H2 only"},
+  {"id":"G5","requires":["G1","G2","G4"],"owner":"HA engineer","outputs":["wire-adr","replication-vectors","dual-cursor-evidence","unknown-range-evidence","physical-pair-test"],"exit":"complete group apply, replay, loss/rejoin, unknown promises and safe recovery; H2 only"},
+  {"id":"G6","requires":["G0"],"owner":"API/UI/security engineer","outputs":["openapi-validated","operation-conformance","permission-matrix","browser-results","mfa-and-audit-results"],"exit":"final route/DTO compatibility, deny-by-default, real browser and human MFA proof"},
+  {"id":"G7","requires":["G0","G1","G2","G3","G6"],"owner":"release/operations engineer","outputs":["offline-install","upgrade-and-rollback","DR-restore","alarm-delivery"],"exit":"real isolated restore, existing data preserved; H2 profile also depends G4/G5"},
+  {"id":"G8","requires":["G0","G1","G2","G3","G6","G7"],"owner":"QA and independent reviewer","outputs":["raw-histograms","soak","fault-injection","fuzz","security-scan","test-evidence"],"exit":"actual target hardware/traffic; H2 profile also depends G4/G5; no fake PASS"},
+  {"id":"G9","requires":["G0","G1","G2","G3","G6","G7","G8"],"owner":"release approver + legal","outputs":["profile-release-report","signed-build","SBOM","legal-approval","known-limitations"],"exit":"actual approval; H2 requires G4/G5; R3 feature-specific gate; no publishing without explicit user authorization"}
+ ],"notes":"Gates control production approval, not a prohibition on independent isolated POC. Any unresolved normative conflict or non-run applicable mandatory test is BLOCKED, not waived automatically."
+}

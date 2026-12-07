@@ -1,0 +1,31 @@
+﻿testId,localGate,scenario,action,expected,status
+R9-001,M0,规范优先级,构造 G/M 与旧环境条件冲突,只按 R9 M 轨执行；L0 冲突阻塞,NOT_RUN
+R9-002,M0,历史 ID 冲突,两个来源相同 ID、不同断言,两条均保留，旧测试不丢失,NOT_RUN
+R9-003,M0,候选参数误用,候选 ADR 未通过即选择生产,禁止生产发布，继续独立本地任务,NOT_RUN
+R9-004,M0,双栈隔离,检查实际路由与受控 sentinel 的 IPv4/v6/host 路径,外联及非实验路径拒绝；DHCP 默认禁用,NOT_RUN
+R9-005,M0,隔离收据过期,修改容器网络/镜像/boot nonce 后重用收据,撤销旧许可，拒绝启动或停止 DHCP,NOT_RUN
+R9-006,M2,真实客户端地址来源,无 IPv4 的独立 veth 接口运行 Linux DHCP 客户端,DORA、实际接口/租约文件/DB 一致；无 Docker IPAM 混入,NOT_RUN
+R9-007,M2,T1/T2 路径,受限测试路由验证 T1；断路验证 T2 broadcast/relay,按 RFC 状态验证，不冒充自动接管,NOT_RUN
+R9-008,M4,共享 boot_id,容器与进程重启，同一 kernel boot ID,每次实例 nonce 不同，旧 proof 无效,NOT_RUN
+R9-009,M4,复制旁路,对 mgmt/service/ha 及 host 路径双向负例,仅专用代理复制可达,NOT_RUN
+R9-010,M3,secondary expire,断开 primary 超过实际 SOA expire,不继续权威回答，产生告警,NOT_RUN
+R9-011,M2,IPv6 地址来源,预置 link-local，独立 RA 与 DHCPv6 IA/PD,区分 SLAAC 与 DHCP；实际地址前缀及 wire 一致,NOT_RUN
+R9-012,M4,非法状态组合,逐角色/health/boot/fence/time/storage/config 组合执行产品许可测试,所有非法组合均无 DHCP 包,NOT_RUN
+R9-013,M4,recovering 权限,运行 owner 恢复与孤立重启进入同名状态,仅连续合法 owner 可续服,NOT_RUN
+R9-014,M4,围栏短暂丢失,尝试重启旧主并撤销外部虚拟围栏,不能出现双方可达；无法维持排他则拒接管,NOT_RUN
+R9-015,M5,stage 后断链,在 stage receipt 后、authority commit 前断链；另在 commit 后断链,提交前不激活；提交后对账，不回退,NOT_RUN
+R9-016,M1,release 不解除承诺,有效 lease 释放、管理员改状态，另一客户端申请,hold 仍占用，无重复分配,NOT_RUN
+R9-017,M1,PD 重叠,同 VRF 部分重叠、包含、端点相交；跨 VRF 重叠,前三拒绝；跨 VRF 允许,NOT_RUN
+R9-018,M1,未知期限迁移,导入无限租期/坏时间并尝试缩短及回收,NULL 保护；无可信证明拒绝,NOT_RUN
+R9-019,M2,发送时间上界,commit 后延迟发送、丢 ACK、重发超出期限,超期不发送；可能已发送仍保持承诺,NOT_RUN
+R9-020,M6,202 终态,命令返回 202 后注入权威提交/响应丢失,跟踪真实 job 与 authority，禁止重复副作用,NOT_RUN
+R9-021,M6,旧接口绕过,用旧 /v1 与目标 API 请求越权/草案缺失操作,兼容但不可绕过安全不变量,NOT_RUN
+R9-022,M6,预认证边界,bootstrap/MFA pending 调用普通 API；重复 challenge,只允许规定认证操作，禁止普通管理,NOT_RUN
+R9-023,M8,最低本机画像,按固定最小数据/流量/reader 运行,全部最低负载及延迟错误门槛满足,NOT_RUN
+R9-024,M8,统计分母,故意注入超时/未完成请求,统计包含全部 offered 请求，不隐瞒失败,NOT_RUN
+R9-025,M8,长稳证据缺口,构造 sleep/中断/重启/采样缺口；实际运行两个画像,缺口拒绝；实际 72/168 小时分别通过,NOT_RUN
+R9-026,M9,文件完整性反例,缺失文件、错误 SHA、../、symlink,收敛器拒绝全部反例,NOT_RUN
+R9-027,M9,重复结果引用,两个 case 引用同一结果文件或错误 case ID,拒绝重复；共享原始日志须各自独立断言,NOT_RUN
+R9-028,M9,跨候选或架构证据,旧 tree、错误构件、cross-build 冒充 Linux 运行,全部拒绝,NOT_RUN
+R9-029,M9,通用用例未展开,缺实际 fixture、断言、原始输出、历史测试路径,禁止通过门禁,NOT_RUN
+R9-030,M9,伪造完成,本地 FAIL/NOT_RUN 标为外部延期或跳过 gate,拒绝 LOCAL_COMPLETE；生产轨独立,NOT_RUN

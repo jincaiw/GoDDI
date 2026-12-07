@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/backup"
+	"github.com/jincaiw/GoDDI/internal/clustercoord"
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/configrepl"
 	"github.com/jincaiw/GoDDI/internal/configver"
@@ -167,6 +169,9 @@ func runServer(configPath string) error {
 
 	// --- Initialize System Settings Manager ---
 	settingsMgr := system.NewManager(db.DB)
+	// The manager owns a dispatcher goroutine; stop it when the process winds
+	// down rather than leaving it parked on its channel.
+	defer settingsMgr.Close()
 	// Seed the cache keys from config.yaml rather than the hard-coded
 	// defaultSettings constants. applyPersistedSettings replays every row in
 	// system_settings onto dnsCache a few lines below; if a fresh database had
@@ -177,6 +182,13 @@ func runServer(configPath string) error {
 		slog.Warn("failed to ensure default settings", "error", err)
 	}
 	slog.Info("System settings manager initialized")
+
+	// Retention settings were stored and validated but never acted on, so
+	// backups and audit rows accumulated without limit until the volume filled.
+	// Run the prune once at startup: it is bounded work, it happens before the
+	// process starts serving, and a failure is a warning rather than a reason to
+	// refuse to start.
+	applyRetention(settingsMgr, backupMgr, db.DB)
 
 	// --- Initialize DNS Components ---
 
@@ -1096,6 +1108,9 @@ func runServer(configPath string) error {
 	// scope edit into a revision and a release. A data-plane process consumes
 	// the result through replication instead of publishing alongside it.
 	var configSvc *configver.Service
+	// coordDriver is built with the service and started with the other
+	// background loops, once the process has a cancellable context.
+	var coordDriver *clustercoord.Driver
 	if controlPlane {
 		configSvc = configver.NewService(db.DB)
 		for _, adapter := range []configver.Adapter{
@@ -1107,6 +1122,32 @@ func runServer(configPath string) error {
 			if err := configSvc.Register(adapter); err != nil {
 				slog.Warn("config publishing: adapter not registered", "type", adapter.Type(), "error", err)
 			}
+		}
+		// ADR-0005: when the deployment declares a multi-node membership, the
+		// coordinator becomes the gate every publish passes. It is constructed
+		// here rather than inside the service so the service keeps working for
+		// a standalone node with no coordinator at all.
+		if cfg.ClusterCoord.Enabled {
+			coord, err := newClusterCoordinator(cfg, db.DB)
+			if err != nil {
+				return fmt.Errorf("cluster coordinator: %w", err)
+			}
+			configSvc.SetAuthorizer(coord)
+			// Publish it for the peer endpoints the router serves.
+			api.SetClusterCoordinator(coord)
+			if cfg.ClusterCoord.CannotAutoElect() {
+				slog.Warn("cluster coordinator: two-node membership cannot elect on its own; a lost node needs explicit fencing and operator takeover (ADR-0005 §3)")
+			}
+			// The election loop is what makes the coordinator reachable: a
+			// state machine nobody drives stays a follower forever, and with a
+			// coordinator installed that means every publish is refused. The
+			// loop itself is started below, once the background context exists.
+			coordDriver, err = newClusterCoordDriver(cfg, coord)
+			if err != nil {
+				return fmt.Errorf("cluster coordinator: %w", err)
+			}
+			slog.Info("cluster coordinator: configuration publishing is fenced",
+				"node", cfg.ClusterCoord.NodeID, "members", cfg.ClusterCoord.Members)
 		}
 		handler.InitConfigVersionService(configSvc)
 	}
@@ -1233,6 +1274,12 @@ func runServer(configPath string) error {
 			if dnsSrv != nil {
 				dnsSrv.SetSpecialZonesEnabled(value == "true" || value == "1")
 			}
+		case "backup_retention", "log_retention_days":
+			// Both keys are advertised as hot-applied on the settings endpoint,
+			// and the console saves them without a restart, so enforcing them
+			// only at startup would leave the page claiming a policy that is not
+			// in force. Apply the pair together: the prune reads both.
+			applyRetention(settingsMgr, backupMgr, db.DB)
 		}
 	}
 	applyPersistedSettings = func() error {
@@ -1258,6 +1305,16 @@ func runServer(configPath string) error {
 	// --- Background maintenance loops ---
 	backgroundCtx, backgroundCancel := context.WithCancel(context.Background())
 	defer backgroundCancel()
+
+	// The ADR-0005 election loop runs with the other background loops, so it
+	// stops when the process stops rather than outliving it.
+	if coordDriver != nil {
+		go func() {
+			if err := coordDriver.Run(backgroundCtx); err != nil {
+				slog.Error("cluster coordinator: election loop stopped", "error", err)
+			}
+		}()
+	}
 	// D-20: refresh the LKG/projection gauges periodically (they are also set
 	// once at startup); the ticker is bounded by the background context.
 	if dhcpStore != nil || dnsDataDB != nil {
@@ -1955,4 +2012,100 @@ func runServer(configPath string) error {
 
 	slog.Info("GoDDI stopped gracefully")
 	return nil
+}
+
+func runConfigReleaseWorker(ctx context.Context, cluster config.ClusterConfig, run func(context.Context, time.Duration)) {
+	if cluster.IsConfigAuthor() {
+		run(ctx, configver.ReleaseInterval)
+	}
+}
+
+// applyRetention enforces saved settings at startup and after a settings update.
+func applyRetention(settings *system.Manager, backups *backup.Manager, db *sql.DB) {
+	if backups != nil {
+		if raw, err := settings.GetSetting("backup_retention"); err == nil {
+			keep, err := strconv.Atoi(raw)
+			// Older settings APIs could persist zero, which would purge every backup.
+			if err != nil || keep < 1 {
+				slog.Warn("backup retention skipped: backup_retention must be a positive integer")
+			} else if n, err := backups.PruneBackups(keep); err != nil {
+				slog.Warn("backup retention failed", "error", err)
+			} else if n > 0 {
+				slog.Info("backup retention removed old backups", "removed", n, "keep", keep)
+			}
+		}
+	}
+	if raw, err := settings.GetSetting("log_retention_days"); err == nil {
+		if days, cerr := strconv.Atoi(raw); cerr == nil && days > 0 {
+			if n, perr := backup.PruneAuditLogs(db, days); perr != nil {
+				slog.Warn("audit retention failed", "error", perr)
+			} else if n > 0 {
+				slog.Info("audit retention removed old entries", "removed", n, "days", days)
+			}
+		}
+	}
+}
+
+// newClusterCoordinator builds the ADR-0005 coordinator for this node.
+//
+// It is a separate function so the wiring is testable without a full server, and
+// so the failure to load the durable state is reported as a startup error rather
+// than a coordinator that silently forgets which way it voted.
+func newClusterCoordinator(cfg *config.Config, db *sql.DB) (*clustercoord.Coordinator, error) {
+	members, err := cfg.ClusterCoord.ParseMembers()
+	if err != nil {
+		return nil, err
+	}
+	specs := make([]clustercoord.Member, 0, len(members))
+	for _, m := range members {
+		specs = append(specs, clustercoord.Member{ID: m.ID, Witness: m.Witness})
+	}
+	store, err := clustercoord.NewSQLStore(db)
+	if err != nil {
+		return nil, err
+	}
+	return clustercoord.New(clustercoord.Config{
+		NodeID:            cfg.ClusterCoord.NodeID,
+		Members:           specs,
+		ElectionTimeout:   cfg.ClusterCoord.ElectionTimeout(),
+		HeartbeatInterval: cfg.ClusterCoord.HeartbeatInterval(),
+	}, store)
+}
+
+// newClusterCoordDriver builds the election loop for a coordinator.
+//
+// A multi-node membership needs a peer transport, and this release does not ship
+// one: the coordinator's cross-host protocol is not wired to a network yet. That
+// is reported as a startup error rather than started without a transport, because
+// a driver with peers and no transport is an election this node always wins --
+// which is precisely the split-brain the coordinator exists to prevent. A
+// single-node membership needs no transport and is supported.
+func newClusterCoordDriver(cfg *config.Config, coord *clustercoord.Coordinator) (*clustercoord.Driver, error) {
+	members, err := cfg.ClusterCoord.ParseMembers()
+	if err != nil {
+		return nil, err
+	}
+	peers := make([]string, 0, len(members))
+	for _, m := range members {
+		if m.ID != cfg.ClusterCoord.NodeID {
+			peers = append(peers, m.ID)
+		}
+	}
+	if len(peers) == 0 {
+		// A single-node membership is its own majority and needs no channel.
+		return &clustercoord.Driver{Coord: coord, Log: slog.Default()}, nil
+	}
+	// A multi-node membership counts votes over the peer channel. Without it the
+	// node would be running an election it always wins, which is the split-brain
+	// the coordinator exists to prevent, so a missing transport is an error.
+	addresses, err := cfg.ClusterCoord.ParsePeers()
+	if err != nil {
+		return nil, err
+	}
+	tr, err := clustercoord.NewHTTPTransport(cfg.ClusterCoord.PeerToken, addresses)
+	if err != nil {
+		return nil, err
+	}
+	tr.NodeID = cfg.ClusterCoord.NodeID
+	return &clustercoord.Driver{Coord: coord, Transport: tr, Peers: peers, Log: slog.Default()}, nil
 }

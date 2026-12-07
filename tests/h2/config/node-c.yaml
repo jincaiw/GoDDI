@@ -1,0 +1,28 @@
+# Witness member for the ADR-0005 coordinator drill.
+#
+# A witness votes and holds no configuration. It runs the management plane so its
+# peers can reach the coordinator endpoints, and the data planes are off: a witness
+# with a DHCP/DNS listener would be a third data node, which is not the deployment
+# shape this drill exists to exercise.
+env: development
+server:
+  name: "GoDDI"
+  http_addr: ":6080"
+  public_url: "http://127.0.0.1:6080"
+  data_dir: /var/lib/goddi
+  role: all
+database:
+  driver: "sqlite"
+  dsn: /var/lib/goddi/goddi.db
+dataplane:
+  sync_interval_seconds: 5
+dns:
+  enabled: false
+dhcp:
+  enabled: false
+security:
+  encryption_key: "h2-acceptance-encryption-key-0123456789"
+  totp_enabled: false
+  login_rate_limit: 5
+log:
+  level: info

@@ -1,0 +1,39 @@
+﻿testId,localGate,scenario,action,expected,environment
+R11-001,M6,新安装默认,清空新实例和浏览器存储，使用英文系统启动安装向导,登录、初始化、主页默认 zh-CN；系统默认 Asia/Shanghai；不跟随 OS 语言或时区,container
+R11-002,M6,语言即时切换,登录后遍历51页，切换 en-US 再切回 zh-CN，包括已挂载的表格、表单及错误,标题/菜单/选项/校验/错误均实时翻译，无遗漏键或文字重叠；用户内容不被翻译,container
+R11-003,M6,本地偏好隔离,两个账号和两个浏览器分别覆盖语言/时区；重启浏览器、退出、切换账号、恢复默认,按服务身份+账号隔离存储；同浏览器同账号持久化；另一账号/浏览器不继承；恢复默认读 active,container
+R11-004,M6,时区目录,在离线环境读取目录，设置 UTC、Asia/Shanghai、America/Los_Angeles、Asia/Kathmandu,全部合法；版本可见；拒绝 +08:00、CST、Local、路径及目录外标识；不重启服务,container
+R11-005,M6,全局设置发布,两草案修改显示设置，错误 CAS、验证后编辑及 H2 断链后尝试发布,遵循同一 draft/publish/owner 规则；非法修改无副作用；有效发布生效，显示设置不改租约,container
+R11-006,M6,DST 春季缺口,在 America/Los_Angeles 输入 2026-03-08 02:30，按本地日筛选,不存在的时间拒绝；该本地日UTC区间23小时；查询边界半开,container
+R11-007,M6,DST 秋季重叠,输入 America/Los_Angeles 2026-11-01 01:30，两种偏移分别查询,未明确偏移拒绝；两次时间相差3600秒；该本地日25小时；列表排序按UTC,container
+R11-008,M6,时间与安全隔离,切换时区前后检查租约到期、TOTP、许可、证书、HA 水位、审计,绝对时刻、单调时钟和所有期限完全不变；无续期或接管副作用,container
+R11-009,M6,导出与 API,跨 DST 导出 CSV、JSON、审计、查询日志；错误码中英对照,UTC事实+偏移/时区元数据，API稳定机器字段与错误码；CSV防公式注入；英文/中文可读,container
+R11-010,M7,时区升级与恢复,用旧数据无区域字段升级，设置非默认时区，备份恢复到隔离实例,缺字段仅补默认，不覆盖已明确设置；固定tzdb目录随版本恢复；历史UTC不重写,container
+R11-011,M3,RRset TTL,同 name/type/view 创建不同 TTL 和重复 RDATA；执行真实 dig,草案验证和发布拒绝不同TTL；规范重复不生成第二RR；整组变更随发布原子生效,container
+R11-012,M3,区域类型配置,缺 primary 地址创建 secondary，缺 forwarder 创建 forward/stub；尝试写 secondary RR,非法组合拒绝；完整配置可通过真实XFR/转发；secondary只读除刷新,container
+R11-013,M3,现代 DNS RR,导入、查询、导出 DNAME/NAPTR/TLSA/SSHFP/SVCB/HTTPS/URI 和 RFC3597 未知记录,真实报文 RDATA 与导出等价；拒绝元类型、错误svcparam、长度及类型码；签名派生记录不可直接写,container
+R11-014,M3,DNS 区分权威与递归,用隔离根、委派、空非终结点、通配符与 forward/stub 执行 RD 0/1 查询,最长匹配、referral、NXDOMAIN/NODATA正确；内部区失败不泄漏公网；冷缓存真实迭代,container
+R11-015,M3,DNS 视图隔离,同 FQDN 两 view 不同权威和缓存，切换 policy revision,无跨view或策略污染，未知view拒绝；不以 view 名称作为身份,container
+R11-016,M3,DNS 反向及动态区,从 /24 与 /64 规划生成 reverse draft；非八位/四位边界前缀预检；DDNS 并发,反向区正确；非边界明确拒绝自动生成并支持人工委派；DDNS 不覆盖手工记录,container
+R11-017,M2,DHCP ingress,用不同接口、giaddr/link-address、可信与伪造 Relay/Option82 请求同一地址,仅唯一规则选 scope；不信任客户端 Option82；歧义静默；零跨VRF分配,container
+R11-018,M2,DHCP pool 边界,创建跨子网池、重叠池、排除段、保留、网关、/31 /32动态池,错误草案拒绝；池内排除、保留、静态、hold 均不进入普通候选；/31 /32拒绝动态池,container
+R11-019,M2,DHCP 时间选项,设置0/299/86401租期，T1>=T2、T2>=lease，历史无限期迁移,新承诺拒绝越界；默认3600/1800/3150；旧承诺不截短；未证期限保守hold,container
+R11-020,M2,DHCP 客户端身份,MAC相同不同client-id、同client-id重传、DUID不同IAID、无效保留身份,正确作用域幂等；不以MAC全局唯一；身份冲突拒绝且有审计,container
+R11-021,M2,DHCP Option编码,配置非法代码、长度、重复级别、服务器保留选项、IPv6与IPv4混用,拒绝非法编码和保留字段；reservation/class/scope/global优先级确定；wire实际值正确,container
+R11-022,M2,DHCPv6 前缀池,真实Linux客户端请求IA_NA与IA_PD，设置未对齐前缀和重叠前缀,R3实际验证；拒绝重叠/非法委派；不将RA默认路由伪装成DHCPv6,container
+R11-023,M2,DDNS ownership,客户端 FQDN 协商、双向更新部分失败、旧事件回放、静态记录冲突,disabled/server/negotiated按合同；重试幂等；旧事件不删新owner及静态记录,container
+R11-024,M4,接管后的 DHCP 可达性,客户端持旧 server-id，主节点隔离后人工接管；观察 T1/T2 和真实relay,不假冒旧地址；T1可能失败、T2正确REBIND至新owner；记录实际中断，不宣称无缝,container
+R11-025,M2,跨站点网络空间,在同路由域不同站点建立重叠子网，与独立VRF对照,同space拒绝重叠叶；跨space合法；站点不是地址唯一性边界；查询结果显示space,container
+R11-026,M2,IPAM容器层次,创建嵌套容器、叶重叠、容器内池及子网迁移,仅严格包含容器；容器不直接分配；父子引用不可环；有活跃hold不可缩删,container
+R11-027,M2,IPAM利用率,同池存在静态、保留、隔离、活跃lease、排除区及重复观测,区间集合去重；容量分母明确；未知不算空闲；IPv6不枚举；计数无精度损失,container
+R11-028,M2,IPAM观测可信度,模拟SNMP/ARP超时、冲突、陈旧观测、相同IP不同space,未知/过期与冲突独立展示；不授予分配；原始来源和时间可追溯,container
+R11-029,M2,导入预检,CSV跨VRF、非法CIDR、公式、重复行、过期预检及重放,逐行错误和原子应用；保留原始数据；导出安全；不修改active,container
+R11-030,M2,DDI完整闭环,新建space/子网/池/正反向区发布，客户端取址后查询DNS、IPAM、释放、续租,独立协议客户端、API和UI一致；派生滞后可见；lease与hold权威；审计链可追溯,container
+R11-031,M9,商业版本矩阵,验证无授权、有效S1/H2、第三台、过期、无网与恢复许可场景,既有数据面/续租/恢复持续；拒绝未授权扩展和第三台；不伪造生产许可证,container
+R11-032,M7,离线客户安装包,从空 OrbStack Linux machine 断网安装签名候选并走初始化向导,无下载依赖、非root最小权限、无默认弱口令、TLS与MFA；中英文手册可照做,guest
+R11-033,M7,客户完整DR,含用户/MFA密钥/许可/审计/配置/lease/hold备份，恢复至隔离实例,备份机密加密、清单验证、实际数据核对；恢复默认无DHCP写权；旧owner不可同时运行,guest
+R11-034,M7,客户升级回滚,从保留旧版本fixture升级，模拟失败和H2混合版本,版本兼容拒绝或正确迁移；无数据损失；回滚只在schema兼容时允许；记录维护窗口,guest
+R11-035,M8,商业安全基线,依赖、Go、前端、镜像扫描，权限、TLS、MFA、审计、生产构件负例,无未修复可利用高危/严重漏洞；无法取得可信扫描库标BLOCKED；生产包拒绝实验开关,container
+R11-036,M9,发布制品清单,核对amd64/arm64、签名、SHA256、SBOM、notice、版本、构建来源及离线发行端,全部绑定同候选；独立校验；私钥不在客户包；许可签发开发测试密钥明确隔离,container
+R11-037,M9,客户支持资料,逐项复演安装、迁移、备份、恢复、接管、升级、故障诊断中英文交付材料,命令与产品一致、无秘密、限制与R3状态明确；不存在未实现功能宣传,container
+R11-038,M9,商业验收与残余,生成客户验收矩阵、版本能力表、生产残余登记、支持与漏洞披露流程草案,所有本地项真实PASS及独立复核；现场硬件/法务/合同SLA未批准明确待定，不称GA,container

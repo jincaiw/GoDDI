@@ -1,0 +1,13 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema",
+ "$id":"urn:goddi:ha:v3:envelope", "title":"Logical HA event envelope (not wire encoding)",
+ "type":"object", "additionalProperties":false,
+ "required":["schemaVersion","clusterId","nodeId","epoch","stream","seq","eventId","previousHash","payloadHash","eventHash","payload","kind"],
+ "properties":{
+  "schemaVersion":{"const":1},"clusterId":{"type":"string","format":"uuid"},"nodeId":{"type":"string","format":"uuid"},
+  "epoch":{"type":"string","pattern":"^[1-9][0-9]{0,18}$"},"seq":{"type":"string","pattern":"^[1-9][0-9]{0,18}$"},
+  "stream":{"enum":["lease","facts"]},"eventId":{"type":"string","format":"uuid"},
+  "previousHash":{"$ref":"#/$defs/hash"},"payloadHash":{"$ref":"#/$defs/hash"},"eventHash":{"$ref":"#/$defs/hash"},
+  "payload":{"type":"string","contentEncoding":"base64","maxLength":1398104},"kind":{"type":"string","minLength":1,"maxLength":64}
+ },"$defs":{"hash":{"type":"string","pattern":"^[a-f0-9]{64}$"}}
+}

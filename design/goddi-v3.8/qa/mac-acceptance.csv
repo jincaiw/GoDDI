@@ -1,0 +1,19 @@
+﻿testId,localGate,scenario,action,expected,status
+MAC-001,M0,远程 daemon 拒绝,Docker context 指向远程或无法证实本地,预检拒绝启动实验；无远程资源操作,NOT_RUN
+MAC-002,M0,实验资源隔离,检查端口、临时目录、网络和卷；制造冲突,拒绝/改用独立高位端口，不触碰用户资源,NOT_RUN
+MAC-003,M1,ACK failpoint,各 commit/ACK/receipt 点 kill，固定 seed 每点≥20 次及随机≥100 次,重开真实文件后所有已观察 ACK 可追溯；无双分配,NOT_RUN
+MAC-004,M1,故障磁盘,模拟 quota/I/O error/只读，仅实验卷,停止新 ACK，未确认日志不删,NOT_RUN
+MAC-005,M2,原生真实 wire,高位 UDP DORA/renew/relay 与真实 DB,标准字段正确，ACK 后 durable，负例无 ACK,NOT_RUN
+MAC-006,M2,Linux 专用 socket,MAC_LAB 内隔离 namespace 监听标准端口；NATIVE_ONLY 交叉构建,真实 Linux 路径验证或明确仅构建；不触及宿主,NOT_RUN
+MAC-007,M3,独立 DNS 客户端,本地真实 UDP/TCP/DoT/DoH/DoQ 和可控上游,逐协议抓包、证书和 RCODE 断言；失败不冒充支持,NOT_RUN
+MAC-008,M4,断链但主健康,只切 HA 通道，保留双方客户端路径,主 durable 续服，mirror 零 DHCP 包,NOT_RUN
+MAC-009,M4,围栏持续性,隔离旧主业务网络，重启旧主，尝试解除隔离,不满足持续隔离拒绝接管；不重叠输出,NOT_RUN
+MAC-010,M4,生产测试 adapter 拒绝,尝试以生产 profile 配置 fake fence/failpoint,配置拒绝；生产构件不存在可选旁路,NOT_RUN
+MAC-011,M5,真实双流恢复,故障代理注入断链/重复/截断/错序,Lease/Facts hash 水位一致或隔离，未知租约不复用,NOT_RUN
+MAC-012,M5,双节点重启,杀掉 A/B，分别及同时恢复,未证明唯一所有权前静默；不自动升主,NOT_RUN
+MAC-013,M6,浏览器与真实 API,原生浏览器，启用 TLS/MFA；完整接口矩阵,真实副作用及失败断言；不使用 mock 代替,NOT_RUN
+MAC-014,M7,交叉构建及运行区分,构建 Linux 两架构；MAC_LAB 实际启动可运行架构,记录 ELF/架构/运行证据；NATIVE_ONLY 不声称 runtime,NOT_RUN
+MAC-015,M7,Linux systemd 验证,MAC_LAB 本地 guest 实际 unit/权限/恢复；NATIVE_ONLY 静态检查,无虚假 systemd PASS；不要求外部 Linux,NOT_RUN
+MAC-016,M8,本地长稳,按约定本地画像运行 72h S1/168h H2，记录连续采样,足时且无安全不变量违反；不足时长不通过,NOT_RUN
+MAC-017,M8,本机压力证据,对照固定 workload 与资源配置、原始 histogram,报告候选与实际差异，不推导生产 SLA,NOT_RUN
+MAC-018,M9,分轨发布拒绝,提交 design pass/模拟围栏/交叉构建冒充生产 evidence,拒绝生产认证；仅真实本地证据可进入 LOCAL_COMPLETE,NOT_RUN

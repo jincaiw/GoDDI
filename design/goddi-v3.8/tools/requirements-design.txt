@@ -1,0 +1,4 @@
+PyYAML>=6,<7
+jsonschema>=4.23,<5
+# Optional for basic design checks; mandatory for strict final OpenAPI gate:
+openapi-spec-validator>=0.7,<1

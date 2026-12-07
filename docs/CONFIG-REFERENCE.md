@@ -26,6 +26,14 @@
 | `metrics.enabled` / `metrics.path` | bool / string | — | Prometheus 端点开关与路径 |
 | `env` | string / 空（=development） | — | 仅精确值 `production` 会收紧行为（CORS loopback 放宽、从 JWT 派生加密键等变为启动错误） |
 | `edition` | string | — | 版本/发行版标识，由 `ValidateEdition` 校验 |
+| `license.public_key` | string / 空 | `GODDI_LICENSE_PUBLIC_KEY` | base64 Ed25519 公钥；设置后启用离线许可证校验，空 = 不启用。密钥格式在启动时校验，错误即拒绝启动 |
+| `license.file` | string / `license.json` | `GODDI_LICENSE_FILE` | 安装的许可证文件路径；启动时读取一次，替换后重启生效 |
+| `license.clock_tolerance_seconds` | int / `3600` | `GODDI_LICENSE_CLOCK_TOLERANCE_SECONDS` | 允许时钟回拨的容忍秒数，吸收 NTP 校正；超出即视为篡改。负值启动报错 |
+| `cluster_coord.enabled` | bool / `false` | `GODDI_CLUSTER_COORD_ENABLED` | ADR-0005 发布协调器总开关。关闭时配置发布行为与之前完全一致；开启后每次发布先校验 epoch，被取代的 leader 与少数分区无法写入 |
+| `cluster_coord.node_id` | string / 空 | `GODDI_CLUSTER_COORD_NODE_ID` | 本节点在成员表中的标识，必须出现在 `members` 中 |
+| `cluster_coord.members` | string / 空 | `GODDI_CLUSTER_COORD_MEMBERS` | 固定投票成员，逗号分隔，形如 `node-a,node-b,witness:witness`。重复、空项、未知角色启动即报错 |
+| `cluster_coord.election_timeout_seconds` | int / `10` | `GODDI_CLUSTER_COORD_ELECTION_TIMEOUT_SECONDS` | 无 leader 多久后开始选举；也是 leader 无多数应答后停止授权的租约上限 |
+| `cluster_coord.heartbeat_interval_seconds` | int / `2` | `GODDI_CLUSTER_COORD_HEARTBEAT_INTERVAL_SECONDS` | leader 续租间隔 |
 
 ## 2. `dhcp_ha.*`（**生效中，但仅隔离验证**）
 

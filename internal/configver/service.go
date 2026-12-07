@@ -19,13 +19,46 @@ import (
 // that exists".
 var ErrResourceNotFound = errors.New("configver: resource not found")
 
+// ErrNotAuthorized means the ADR-0005 coordinator refused the publish: this node
+// is not the leader, the epoch it presented is stale, or its lease has lapsed.
+// It is separate from a revision conflict because the remedy is different -- the
+// caller must find the current leader, not re-read the resource.
+var ErrNotAuthorized = errors.New("configver: publish not authorized by the cluster coordinator")
+
 // Service is the entry point for reading and publishing configuration
 // revisions. It is safe for concurrent use; the underlying database is the
 // only serialisation point.
 type Service struct {
 	db       *sql.DB
 	adapters map[ResourceType]Adapter
+	// authorizer, when set, decides whether a publish is authorized by the
+	// ADR-0005 coordinator. It is nil for a standalone node, where there is no
+	// second writer to fence against.
+	authorizer Authorizer
 }
+
+// Authorizer is the ADR-0005 gate a publish must pass before a revision is
+// written.
+//
+// It is an interface here rather than a concrete coordinator so the revision
+// store does not depend on the election implementation, and so the check sits
+// at the storage boundary: a request that reached Publish by any route still
+// has to be authorized by the epoch it carries.
+type Authorizer interface {
+	// AuthorizePublish reports whether a publish carrying epoch may proceed.
+	// It returns an error when the node is not the leader, when the epoch is
+	// stale, or when the lease has lapsed.
+	AuthorizePublish(epoch int64) error
+	// Epoch is the epoch in force, for callers that need to echo it back.
+	Epoch() int64
+}
+
+// SetAuthorizer installs the ADR-0005 coordinator gate. Passing nil removes it,
+// which is the standalone default.
+func (s *Service) SetAuthorizer(a Authorizer) { s.authorizer = a }
+
+// Authorizer returns the installed gate, or nil when the node is standalone.
+func (s *Service) Authorizer() Authorizer { return s.authorizer }
 
 // NewService creates a service backed by db. Register adapters before
 // publishing anything; an unregistered type is refused rather than written.
@@ -61,6 +94,12 @@ type PublishRequest struct {
 	// DryRun validates and records the content for review without queuing a
 	// release. The resource is left untouched.
 	DryRun bool
+
+	// Epoch is the fencing epoch the caller was authorized in. It is required
+	// when a coordinator is installed: a publish that does not name its epoch
+	// cannot be proven to come from the current leader, and guessing would
+	// defeat the fence.
+	Epoch int64
 }
 
 // PublishResult is the outcome of Publish.
@@ -111,6 +150,15 @@ func normaliseContent(content json.RawMessage) (json.RawMessage, string, error) 
 func (s *Service) Publish(req PublishRequest) (*PublishResult, error) {
 	if !req.ResourceType.Valid() {
 		return nil, fmt.Errorf("configver: unknown resource type %q", req.ResourceType)
+	}
+	// The ADR-0005 gate comes first: a request from a superseded leader or a
+	// minority partition must not reach the revision store at all. It is
+	// checked here rather than only at the HTTP layer because Publish is the
+	// one path every writer shares.
+	if s.authorizer != nil && !req.DryRun {
+		if err := s.authorizer.AuthorizePublish(req.Epoch); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrNotAuthorized, err)
+		}
 	}
 	if strings.TrimSpace(req.ResourceID) == "" {
 		return nil, fmt.Errorf("configver: resource id is required")

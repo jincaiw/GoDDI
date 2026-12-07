@@ -18,22 +18,24 @@ import (
 type Config struct {
 	editionFileEnterprise bool
 	editionFileInvalid    bool
-	Server                ServerConfig     `yaml:"server" validate:"required"`
-	Database              DatabaseConfig   `yaml:"database" validate:"required"`
-	DataPlane             DataPlaneConfig  `yaml:"dataplane"`
-	DNS                   DNSConfig        `yaml:"dns"`
-	Cache                 CacheConfig      `yaml:"cache"`
-	Forwarders            ForwardersConfig `yaml:"forwarders"`
-	DHCP                  DHCPConfig       `yaml:"dhcp"`
-	IPAM                  IPAMConfig       `yaml:"ipam"`
-	Security              SecurityConfig   `yaml:"security"`
-	Proxy                 ProxyConfig      `yaml:"proxy"`
-	Metrics               MetricsConfig    `yaml:"metrics"`
-	Log                   LogConfig        `yaml:"log"`
-	SSO                   SSOConfig        `yaml:"sso"`
-	Cluster               ClusterConfig    `yaml:"cluster"`
-	Plugin                PluginConfig     `yaml:"plugin"`
-	DHCPHA                DHCPHAConfig     `yaml:"dhcp_ha"`
+	Server                ServerConfig       `yaml:"server" validate:"required"`
+	Database              DatabaseConfig     `yaml:"database" validate:"required"`
+	DataPlane             DataPlaneConfig    `yaml:"dataplane"`
+	DNS                   DNSConfig          `yaml:"dns"`
+	Cache                 CacheConfig        `yaml:"cache"`
+	Forwarders            ForwardersConfig   `yaml:"forwarders"`
+	DHCP                  DHCPConfig         `yaml:"dhcp"`
+	IPAM                  IPAMConfig         `yaml:"ipam"`
+	Security              SecurityConfig     `yaml:"security"`
+	Proxy                 ProxyConfig        `yaml:"proxy"`
+	Metrics               MetricsConfig      `yaml:"metrics"`
+	Log                   LogConfig          `yaml:"log"`
+	SSO                   SSOConfig          `yaml:"sso"`
+	Cluster               ClusterConfig      `yaml:"cluster"`
+	Plugin                PluginConfig       `yaml:"plugin"`
+	DHCPHA                DHCPHAConfig       `yaml:"dhcp_ha"`
+	License               LicenseConfig      `yaml:"license"`
+	ClusterCoord          ClusterCoordConfig `yaml:"cluster_coord"`
 
 	// Env is the deployment's own declaration of what it is. Only the exact
 	// value "production" changes behaviour, and only to tighten it: it is what
@@ -444,6 +446,20 @@ func ApplyEnvOverrides(cfg *Config) {
 	setEnvBool("GODDI_DHCP_HA_AUTO_FAILOVER", &cfg.DHCPHA.AutoFailover)
 	setEnvInt("GODDI_DHCP_HA_AUTO_FAILOVER_WINDOWS", &cfg.DHCPHA.AutoFailoverWindows)
 
+	// Licence enforcement is off unless a public key is configured, so these
+	// stay empty for every deployment that does not ship licences.
+	setEnvBool("GODDI_CLUSTER_COORD_ENABLED", &cfg.ClusterCoord.Enabled)
+	setEnvString("GODDI_CLUSTER_COORD_NODE_ID", &cfg.ClusterCoord.NodeID)
+	setEnvString("GODDI_CLUSTER_COORD_MEMBERS", &cfg.ClusterCoord.Members)
+	setEnvInt("GODDI_CLUSTER_COORD_ELECTION_TIMEOUT_SECONDS", &cfg.ClusterCoord.ElectionTimeoutSeconds)
+	setEnvInt("GODDI_CLUSTER_COORD_HEARTBEAT_INTERVAL_SECONDS", &cfg.ClusterCoord.HeartbeatIntervalSeconds)
+	setEnvString("GODDI_CLUSTER_COORD_PEERS", &cfg.ClusterCoord.Peers)
+	setEnvString("GODDI_CLUSTER_COORD_PEER_TOKEN", &cfg.ClusterCoord.PeerToken)
+
+	setEnvString("GODDI_LICENSE_PUBLIC_KEY", &cfg.License.PublicKey)
+	setEnvString("GODDI_LICENSE_FILE", &cfg.License.File)
+	setEnvInt("GODDI_LICENSE_CLOCK_TOLERANCE_SECONDS", &cfg.License.ClockToleranceSeconds)
+
 	setEnvString("GODDI_SECURITY_JWT_SECRET", &cfg.Security.JWTSecret)
 	setEnvString("GODDI_SECURITY_ENCRYPTION_KEY", &cfg.Security.EncryptionKey)
 	setEnvInt("GODDI_SECURITY_LOGIN_RATE_LIMIT", &cfg.Security.LoginRateLimit)
@@ -478,6 +494,19 @@ func Validate(cfg *Config) error {
 	validate := validator.New()
 	if err := validate.Struct(cfg); err != nil {
 		return fmt.Errorf("config validation failed: %w", err)
+	}
+
+	// A malformed licence public key is refused here rather than at verification
+	// time: a key that does not parse would mark every licence invalid, which
+	// looks like "no valid licence" instead of "the configuration is wrong".
+	if err := cfg.License.Validate(); err != nil {
+		return err
+	}
+
+	// A coordinator membership that cannot work is refused at startup, not
+	// discovered when an election is needed.
+	if err := cfg.ClusterCoord.Validate(); err != nil {
+		return err
 	}
 
 	// SEC-01: Reject default JWT secrets unless explicitly allowed for development.

@@ -1,0 +1,186 @@
+{
+  "version": "3.6-CLEAR",
+  "kind": "target-topology-not-runnable-compose",
+  "profile": "MAC_LAB",
+  "networks": {
+    "mgmt": {
+      "internal": true,
+      "external": false,
+      "subnet": "allocate-at-M0"
+    },
+    "ha-a": {
+      "internal": true,
+      "external": false,
+      "subnet": "allocate-at-M0"
+    },
+    "ha-b": {
+      "internal": true,
+      "external": false,
+      "subnet": "allocate-at-M0"
+    },
+    "service": {
+      "internal": true,
+      "external": false,
+      "subnet": "allocate-at-M0"
+    },
+    "client": {
+      "internal": true,
+      "external": false,
+      "subnet": "allocate-at-M0"
+    }
+  },
+  "roles": {
+    "A": {
+      "networks": [
+        "mgmt",
+        "ha-a",
+        "service"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "B": {
+      "networks": [
+        "mgmt",
+        "ha-b",
+        "service"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "ha-fault-proxy": {
+      "networks": [
+        "ha-a",
+        "ha-b"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "relay": {
+      "networks": [
+        "service",
+        "client"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false,
+      "allowedForwarding": "DHCP relay only; no general IP forwarding"
+    },
+    "dhcp-client": {
+      "networks": [
+        "client"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false,
+      "attachment": "management-only orchestration; actual DHCP interface is dedicated isolated veth namespace, no Docker IPAM address on wire interface"
+    },
+    "dns-client": {
+      "networks": [
+        "service"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "resolver-fixture": {
+      "networks": [
+        "service"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "test-runner": {
+      "networks": [
+        "mgmt"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "oidc": {
+      "networks": [
+        "mgmt"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "sink": {
+      "networks": [
+        "mgmt"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false
+    },
+    "network-controller": {
+      "networks": [
+        "client",
+        "service"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false,
+      "capabilities": [
+        "NET_ADMIN"
+      ],
+      "restrictedTo": "dedicated lab namespace; default DROP; no host changes"
+    },
+    "renewal-router": {
+      "networks": [
+        "client",
+        "service"
+      ],
+      "hostNetwork": false,
+      "privileged": false,
+      "dockerSocket": false,
+      "defaultPublishPorts": false,
+      "capabilities": [
+        "NET_ADMIN"
+      ],
+      "restrictedTo": "dedicated lab namespace; default DROP; no host changes",
+      "allowedForwarding": "explicit test destination IP/port for T1 only; no arbitrary NAT"
+    }
+  },
+  "uniquePerNode": [
+    "node_id",
+    "process_boot_nonce",
+    "tls_private_key",
+    "database_volume",
+    "log_volume"
+  ],
+  "haPath": [
+    "A",
+    "ha-fault-proxy",
+    "B"
+  ],
+  "noProductionThirdNode": true,
+  "verifyIsolationBeforeDHCP": true,
+  "linuxMachinePurpose": "systemd/install/upgrade; DHCP disabled unless isolated namespace verified",
+  "r9Overrides": {
+    "normative": "SPEC.md §7",
+    "dhcpDefaultDisabled": true,
+    "invalidateIsolationReceiptOnTopologyOrInstanceChange": true,
+    "bootNonce": "random per process, not shared kernel boot_id",
+    "dhcpClientInterface": "dedicated isolated veth namespace, no Docker-assigned test IP",
+    "renewalRoute": "dedicated limited experiment router for T1 only; default deny",
+    "proxyOnlyReplication": "bind to dedicated HA addresses and verify both directions",
+    "networkController": "only dedicated lab namespace NET_ADMIN; no host changes"
+  }
+}

@@ -25,7 +25,7 @@ the executed commands under `tests/h2/reports/<timestamp>/`.
 | H2-017 | concurrent clients | parallel client containers |
 | H2-018 | manual recovery after primary loss | ha takeover/fence CLI |
 | H2-019 | management crash, data plane continues | kill control plane process |
-| H2-020 | license expiry protection | NOT_IMPLEMENTED product feature |
+| H2-020 | license expiry protection | signed licence fixtures: expired refuses writes, data plane keeps serving |
 
 Scenarios requiring kernel tc/netem or disk limits run only on Linux CI; on
 macOS OrbStack they are reported NOT_VERIFIED, never PASS.

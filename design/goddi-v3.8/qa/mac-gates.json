@@ -1,0 +1,176 @@
+{
+  "version": "3.8-READY",
+  "profiles": [
+    "MAC_LAB"
+  ],
+  "terminal": "LOCAL_COMPLETE",
+  "policy": {
+    "productionGateFile": "qa/gate-contract.json",
+    "productionApprovalInScope": false,
+    "allLocalTestsRequired": true,
+    "productionDeferredBlocksLocal": false,
+    "designPassCountsAsLocal": false,
+    "orbStackRequired": true,
+    "nativeOnlyPermittedInCurrentRelease": false,
+    "topologyContract": "contracts/orb-topology.json",
+    "testPlan": "qa/local-plan.json",
+    "evidenceSchema": "qa/evidence.schema.json",
+    "subcases": "qa/local-plan.json"
+  },
+  "gates": [
+    {
+      "id": "M0",
+      "legacy": "G0",
+      "requires": [],
+      "exit": "实际仓库审计、原生 baseline、历史用例 union、本机 profile/资源及隔离预检；实际 OrbStack 能力及隔离预检",
+      "outputs": [
+        "repo-inventory",
+        "baseline-logs",
+        "legacy-test-union",
+        "lab-manifest",
+        "local-workload",
+        "orb-capability-report"
+      ]
+    },
+    {
+      "id": "M1",
+      "legacy": "G1",
+      "requires": [
+        "M0"
+      ],
+      "exit": "真实文件 SQLite FULL、迁移、故障注入和 crash 恢复；真实 Linux 文件卷故障和恢复",
+      "outputs": [
+        "sqlite-poc",
+        "migration-report",
+        "crash-report",
+        "orb-storage-report"
+      ]
+    },
+    {
+      "id": "M2",
+      "legacy": "G2",
+      "requires": [
+        "M1"
+      ],
+      "exit": "真实本地 DHCP wire/relay、ACK attempt、IPAM/DDNS、失败事务；标准端口 Linux 客户端和 relay",
+      "outputs": [
+        "packet-capture",
+        "lease-assertions",
+        "projection-report",
+        "orb-dhcp-wire"
+      ]
+    },
+    {
+      "id": "M3",
+      "legacy": "G3",
+      "requires": [
+        "M0"
+      ],
+      "exit": "真实本地 DNS listener/协议/可控上游、加密、XFR、缓存和 ACL；独立第三方 DNS 互操作",
+      "outputs": [
+        "dns-wire-report",
+        "pcap",
+        "interop-report",
+        "orb-dns-interop"
+      ]
+    },
+    {
+      "id": "M4",
+      "legacy": "G4",
+      "requires": [
+        "M1",
+        "M2"
+      ],
+      "exit": "两个独立进程/容器持续虚拟隔离、禁止自动接管、旧主回归；持续虚拟围栏与旧主自动重启",
+      "outputs": [
+        "fence-lab-report",
+        "state-transition-report",
+        "packet-capture",
+        "orb-fence"
+      ]
+    },
+    {
+      "id": "M5",
+      "legacy": "G5",
+      "requires": [
+        "M4"
+      ],
+      "exit": "真实双实例复制、断链继续服务、恢复与未知租约保护；独立 HA 网络及单向故障",
+      "outputs": [
+        "dual-cursor-report",
+        "partition-report",
+        "recovery-report",
+        "orb-ha-faults"
+      ]
+    },
+    {
+      "id": "M6",
+      "legacy": "G6",
+      "requires": [
+        "M0"
+      ],
+      "exit": "OpenAPI 专用验证、真实浏览器、认证权限、169 接口逐项验证；真实本地 OIDC/告警/权限适用项",
+      "outputs": [
+        "openapi-report",
+        "api-conformance",
+        "browser-report",
+        "security-report",
+        "orb-enterprise-interop",
+        "i18n-report",
+        "timezone-report"
+      ]
+    },
+    {
+      "id": "M7",
+      "legacy": "G7",
+      "requires": [
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        "M6"
+      ],
+      "exit": "本机安装、升级、恢复、双架构构建；MAC_LAB Linux runtime/systemd；OrbStack Linux machine systemd 与双架构实际 smoke",
+      "outputs": [
+        "build-report",
+        "upgrade-report",
+        "restore-report",
+        "deployment-report",
+        "orb-linux-runtime"
+      ]
+    },
+    {
+      "id": "M8",
+      "legacy": "G8",
+      "requires": [
+        "M7"
+      ],
+      "exit": "本机压力/72h/168h 长稳、故障注入、全适用回归与安全扫描；资源故障及本地完整长稳",
+      "outputs": [
+        "histograms",
+        "soak-report",
+        "regression-report",
+        "security-scan",
+        "orb-soak"
+      ]
+    },
+    {
+      "id": "M9",
+      "legacy": "G9",
+      "requires": [
+        "M8"
+      ],
+      "exit": "571父用例、834固定子项、历史扩展、商业交付及独立复核通过；预复核报告 M9=READY_FOR_REVIEW，最终判定后才 LOCAL_COMPLETE",
+      "outputs": [
+        "candidate-manifest",
+        "sbom",
+        "local-report",
+        "prod-deferred-register",
+        "orb-evidence-index",
+        "commercial-delivery-matrix",
+        "customer-handover-pack"
+      ]
+    }
+  ]
+}

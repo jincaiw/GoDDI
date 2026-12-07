@@ -1,0 +1,79 @@
+﻿id,gate,priority,release,module,feature,acceptance,status
+PL01,G0,P0,R1,平台,现存代码和接口盘点,HEAD、路径、旧数据与回归证据完整,NOT_VERIFIED
+PL02,G7,P0,R1,平台,离线安装及初始化,无外网初始化且仅授权启用服务,NOT_VERIFIED
+PL03,G6,P0,R1,平台,简体中文默认、完整英文及主题,新安装默认 zh-CN；全部页面及错误、帮助、导出本地化；实时切换与持久化，无缺失键,NOT_VERIFIED
+PL04,G6,P1,R1,平台,全局关联搜索,按 IP/MAC/FQDN/lease 命中且权限隔离,NOT_VERIFIED
+PL05,G6,P0,R1,平台,IANA 时区设置及时间语义,默认 Asia/Shanghai；全局草案发布、浏览器覆盖；UTC 事实不变、DST 边界与导出正确,NOT_VERIFIED
+DNS01,G3,P0,R1,DNS,权威正反向区域,A/AAAA/PTR/SOA/NS 等真实查询正确,NOT_VERIFIED
+DNS02,G3,P0,R1,DNS,记录约束及导入,CNAME冲突和非法区域被拒绝,NOT_VERIFIED
+DNS03,G3,P0,R1,DNS,迭代递归,冷缓存从根迭代，非单纯转发,NOT_VERIFIED
+DNS04,G3,P0,R1,DNS,条件转发与 ACL,匹配范围正确，无开放递归,NOT_VERIFIED
+DNS05,G3,P0,R1,DNS,缓存及负缓存,TTL、NXDOMAIN/NODATA、隔离正确,NOT_VERIFIED
+DNS06,G3,P1,R1,DNS,预取与过期应答,按策略与 RFC，不将 bogus 伪装成功,NOT_VERIFIED
+DNS07,G3,P0,R1,DNS,UDP/TCP/EDNS,真实报文、截断和 TCP fallback,NOT_VERIFIED
+DNS08,G3,P1,R1,DNS,DoT/DoH,真实客户端 TLS 握手与错误证书拒绝,NOT_VERIFIED
+DNS09,G3,P0,R1,DNS,AXFR/IXFR/TSIG/NOTIFY,真实 secondary 互通，缺 journal 回退,NOT_VERIFIED
+DNS10,G3,P0,R1,DNS,签名版本与 LKG,失败保留旧版本，回滚 revision 增长,NOT_VERIFIED
+DNS11,G3,P0,R1,DNS,DNSSEC 验证,secure/insecure/bogus 区分,NOT_VERIFIED
+DNS12,G3,P1,R1,DNS,查询日志与诊断,有界、脱敏、查询结果可证,NOT_VERIFIED
+DNS13,G3,P1,R1,DNS,分视图与策略,不同 ACL 不串缓存,NOT_VERIFIED
+DNS14,G3,P1,R1,DNS,安全过滤,明确优先级、误阻断可回滚,NOT_VERIFIED
+DNS15,G3,P2,R3,DNS,完整 DNSSEC 签名链,独立 R3 gate：DS、轮换、NSEC3,NOT_VERIFIED
+DNS16,G3,P2,R3,DNS,DoQ,独立 R3 gate：真实 QUIC 客户端,NOT_VERIFIED
+DNS17,G3,P2,R3,DNS,健康检查智能应答,独立 R3 gate：失效与恢复滞回,NOT_VERIFIED
+DH01,G2,P0,R1,DHCP,DORA 和续租,真实客户端/relay，正确 ACK/NAK,NOT_VERIFIED
+DH02,G2,P0,R1,DHCP,地址池和保留,冲突、边界、活跃 lease 保护,NOT_VERIFIED
+DH03,G2,P0,R1,DHCP,option 与 class,优先级可测、编码合法,NOT_VERIFIED
+DH04,G2,P0,R1,DHCP,ACK durable gate,本地事务失败零 ACK,NOT_VERIFIED
+DH05,G2,P0,R1,DHCP,重传和并发绑定,无重复租约与双分配,NOT_VERIFIED
+DH06,G2,P0,R1,DHCP,release decline quarantine,身份及状态正确，隔离持久,NOT_VERIFIED
+DH07,G2,P0,R1,DHCP,relay 与 option82,可信 relay 来源及 VRF 正确,NOT_VERIFIED
+DH08,G2,P1,R1,DHCP,DDNS A/PTR 联动,幂等、所有权保护与最终一致,NOT_VERIFIED
+DH09,G2,P1,R1,DHCP,租约历史及诊断,来源、状态、时序清晰,NOT_VERIFIED
+DH10,G2,P2,R3,DHCP,DHCPv6 IA_NA/IA_PD,R3 RFC9915 互通及前缀冲突测试,NOT_VERIFIED
+IP01,G2,P0,R1,IPAM,站点/VRF/地址空间,跨 VRF 重叠可用、同层冲突拒绝,NOT_VERIFIED
+IP02,G2,P0,R1,IPAM,子网及 VLAN,范围和依赖一致，不破坏活跃租约,NOT_VERIFIED
+IP03,G2,P0,R1,IPAM,地址规划与分配状态,租约权威，不可手工释放活跃地址,NOT_VERIFIED
+IP04,G2,P0,R1,IPAM,地址查询与 IPv6 稀疏模型,分页、无全量枚举、关联正确,NOT_VERIFIED
+IP05,G2,P1,R1,IPAM,CSV 导入导出,dry-run、错误定位、幂等和注入防护,NOT_VERIFIED
+IP06,G2,P1,R1,IPAM,关联 DNS/DHCP/资产,源、可信级和时间可溯源,NOT_VERIFIED
+IP07,G2,P1,R1,IPAM,地址冲突与利用率,不将探测失败等同空闲,NOT_VERIFIED
+IP08,G2,P1,R1,IPAM,网段生成 DDI 草案,校验、预览后发布,NOT_VERIFIED
+IP09,G6,P1,R2,IPAM,授权网络发现,ICMP/ARP/SNMPv3 受控，证据归属,NOT_VERIFIED
+IP10,G6,P2,R3,IPAM,云资产发现,独立 R3 gate：只读 connector,NOT_VERIFIED
+HA01,G4,P0,R2,HA,双机配对及第三台拒绝,身份/证书/epoch 验证,NOT_VERIFIED
+HA02,G4,P0,R2,HA,单 owner 无自动接管,分区和故障不出现备机 ACK,NOT_VERIFIED
+HA03,G5,P0,R2,HA,断链继续本地 ACK,合法主持续，未复制事件保留,NOT_VERIFIED
+HA04,G5,P0,R2,HA,双水位和签名 receipt,持久后确认，hash/seq 一致,NOT_VERIFIED
+HA05,G5,P0,R2,HA,自动恢复完整链,同身份/epoch 双水位对账,NOT_VERIFIED
+HA06,G5,P0,R2,HA,缺口/fork/重放,拒绝健康恢复，告警隔离,NOT_VERIFIED
+HA07,G4,P0,R2,HA,人工接管和实际 fencing,单管理员 MFA、证据完整、无绕过,NOT_VERIFIED
+HA08,G4,P0,R2,HA,旧主回归与重启,角色不明 fenced，旧主不得写,NOT_VERIFIED
+HA09,G5,P0,R2,HA,未知 ACK 地址隔离,风险地址不重用,NOT_VERIFIED
+HA10,G5,P0,R2,HA,快照分块和失败恢复,完整校验、原子 staging,NOT_VERIFIED
+HA11,G5,P0,R2,HA,DNS 双节点独立应答,控制面故障 LKG 保持,NOT_VERIFIED
+HA12,G5,P1,R2,HA,状态/水位/诊断,健康、降级、未知分别展示,NOT_VERIFIED
+DB01,G1,P0,R1,存储,MySQL/PostgreSQL 现状审计,driver/DDL/测试真值,NOT_VERIFIED
+DB02,G1,P0,R1,存储,SQLite FULL 与硬件掉电,每 writer 验证，实际掉电不丢本地承诺,NOT_VERIFIED
+DB03,G1,P0,R1,存储,租约/outbox 原子事务,提交、重放、投影一致,NOT_VERIFIED
+DB04,G1,P0,R1,存储,旧 schema 迁移及回滚,旧 fixture 核对，禁止破坏数据,NOT_VERIFIED
+DB05,G1,P1,R1,存储,日志隔离与容量预算,查询日志不阻塞权威写入,NOT_VERIFIED
+SEC01,G6,P0,R1,安全,生产 HTTPS/初始化,默认安全且无弱凭据,NOT_VERIFIED
+SEC02,G6,P0,R1,安全,RBAC 和资源权限,权限矩阵，无 IDOR,NOT_VERIFIED
+SEC03,G6,P0,R1,安全,MFA 与应急恢复,管理员 MFA/一次性恢复码,NOT_VERIFIED
+SEC04,G6,P0,R1,安全,Token/会话/撤销,24h 边界、近时 MFA、防重放,NOT_VERIFIED
+SEC05,G6,P0,R1,安全,审计和锚定,高危无审计拒绝，篡改检测,NOT_VERIFIED
+SEC06,G6,P1,R1,安全,限速和协议攻击防护,压力/恶意输入、有界资源,NOT_VERIFIED
+SEC07,G6,P2,R3,安全,OIDC/LDAP,独立 R3 gate：安全认证与失联,NOT_VERIFIED
+LIC01,G9,P0,R1,许可,离线签名及节点绑定,签名篡改/第三台拒绝,NOT_VERIFIED
+LIC02,G6,P0,R1,许可,到期保护和宽限,30 日边界，既有服务不停止,NOT_VERIFIED
+LIC03,G9,P0,R1,许可,商业授权和 SBOM,历史 MIT 保留，法务批准,NOT_VERIFIED
+OP01,G7,P0,R1,运维,配置备份与完整 DR,真实隔离恢复、角色安全,NOT_VERIFIED
+OP02,G7,P0,R1,运维,签名升级回滚,先备后主、兼容及失效回滚,NOT_VERIFIED
+OP03,G7,P1,R1,运维,监控/告警投递,真实链路、恢复通知,NOT_VERIFIED
+OP04,G7,P1,R1,运维,导出诊断包,密钥/token 脱敏,NOT_VERIFIED
+API01,G6,P0,R1,API,接口兼容和强类型,旧 v1 及新接口契约测试,NOT_VERIFIED
+API02,G6,P0,R1,API,并发/幂等/错误,CAS、冲突、权限、错误码,NOT_VERIFIED
+QA01,G8,P0,R1,质量,真实性能长稳,72/168h、原始证据,NOT_VERIFIED
+QA02,G8,P0,R1,质量,故障注入和安全扫描,缺陷关闭，无假 PASS,NOT_VERIFIED
+QA03,G9,P0,R1,质量,发布签名与证据,S1/H2 各 gate 清单,NOT_VERIFIED

@@ -68,8 +68,8 @@ verdict = "PASS" if tot["fail"] == 0 and not missing else ("FAIL" if tot["fail"]
 # consumer can distinguish an unimplemented product capability from a failed
 # check.
 known_boundaries = {
-    "config-author": "ADR-0005 full coordinator (leader election, quorum/witness, epoch fencing) is not implemented; ADR-0011 single-author rule is verified",
-    "faults": "H2-020 licence-expiry protection is not implemented; legal, invalid and tampered licence samples are required",
+    "config-author": "ADR-0011 single-author rule is verified; the ADR-0005 coordinator is implemented in internal/clustercoord and pinned by contract tests, but a real multi-host partition drill is still required for an external HA conclusion",
+    "faults": "H2-020 licence expiry is implemented and covered by contract tests; the H2 drill installs signed fixtures to prove writes are refused while the data plane keeps serving",
 }
 suite_boundaries = {
     name: note for name, note in known_boundaries.items()

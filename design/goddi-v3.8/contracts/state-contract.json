@@ -1,0 +1,197 @@
+{
+  "version": "3.8-READY",
+  "stateDimensions": {
+    "role": [
+      "solo",
+      "owner",
+      "mirror",
+      "fenced"
+    ],
+    "health": [
+      "disabled",
+      "healthy",
+      "degraded",
+      "recovering",
+      "stale",
+      "quarantine",
+      "write_blocked"
+    ],
+    "bootProof": [
+      "unknown",
+      "verified",
+      "revoked"
+    ],
+    "fence": [
+      "not_required",
+      "verified",
+      "unknown",
+      "lost"
+    ],
+    "time": [
+      "trusted",
+      "untrusted"
+    ],
+    "storage": [
+      "durable",
+      "unavailable"
+    ],
+    "config": [
+      "ready",
+      "unready"
+    ]
+  },
+  "rules": {
+    "canIssuePromise": "permissionPolicy.roles[profile][role] contains health AND all requiredTrue AND (health != recovering OR continuousOwner)",
+    "canSendAck": "canIssuePromise AND all ackAdditionalTrue; applies only to lease/prefix promising ACK or Reply",
+    "mirrorOrFencedMaySendDhcp": false,
+    "heartbeatMayPromote": false,
+    "peerUnavailableAloneBlocksRunningOwner": false,
+    "isolatedRestartMaySendWithoutProof": false,
+    "canSendNonPromisingReply": "canIssuePromise AND permitValid AND current epoch/config/boot context; never changes a lease commitment; INFORM / Information-request do not require attemptDurable"
+  },
+  "transitions": [
+    {
+      "id": "H01",
+      "event": "peer_lost",
+      "from": "owner_healthy_running",
+      "guard": "local proof,storage,time,config healthy; fence valid",
+      "to": "owner_degraded",
+      "action": "continue local durable promises, preserve unconfirmed journal, freeze ordinary publication"
+    },
+    {
+      "id": "H02",
+      "event": "storage_or_time_or_config_failed",
+      "from": "any_writer",
+      "guard": "any required condition invalid",
+      "to": "write_blocked",
+      "action": "deny new permits; keep known promises; alarm"
+    },
+    {
+      "id": "H03",
+      "event": "process_restart",
+      "from": "any_H2_role",
+      "guard": "always",
+      "to": "fenced_until_proven",
+      "action": "no DHCP packet until verified current membership/epoch and sustained exclusion"
+    },
+    {
+      "id": "H04",
+      "event": "peer_reconnect",
+      "from": "owner_degraded",
+      "guard": "authenticated same identity/epoch, no fork",
+      "to": "recovering",
+      "action": "apply complete tx groups; continue legal locally durable owner if local conditions valid"
+    },
+    {
+      "id": "H05",
+      "event": "recovery_barrier_verified",
+      "from": "recovering",
+      "guard": "same final cut, both cursors/hashes, active lease/config digests; no fork",
+      "to": "healthy",
+      "action": "persist matched barrier evidence; enable ordinary publication only if peer ready"
+    },
+    {
+      "id": "H06",
+      "event": "recovery_mismatch",
+      "from": "recovering",
+      "guard": "gap/fork/identity or digest mismatch",
+      "to": "replication_quarantine_or_write_blocked",
+      "action": "quarantine replication; running legal owner may remain degraded only if local authority and identity independently proven; otherwise block all DHCP output"
+    },
+    {
+      "id": "H07",
+      "event": "manual_takeover_prepare",
+      "from": "mirror",
+      "guard": "authorized human + recent MFA",
+      "to": "mirror",
+      "action": "persist immutable diagnosis and challenge; no role change"
+    },
+    {
+      "id": "H08",
+      "event": "manual_takeover_execute",
+      "from": "mirror",
+      "guard": "verified sustained external exclusion + revalidated challenge + authority CAS + durable outcome",
+      "to": "owner_start_pending",
+      "action": "record epoch/ranges/command/audit in one transaction; reprove fence before opening permits"
+    },
+    {
+      "id": "H09",
+      "event": "fence_lost",
+      "from": "owner_after_takeover",
+      "guard": "any evidence invalid",
+      "to": "write_blocked",
+      "action": "stop permits and close sockets; alarm; physical exclusion is prerequisite, polling is not proof"
+    },
+    {
+      "id": "H10",
+      "event": "old_owner_rejoin",
+      "from": "fenced",
+      "guard": "old identity revoked, isolated, new epoch snapshot and digests verified",
+      "to": "mirror",
+      "action": "test DHCP silence before human removes fence"
+    },
+    {
+      "id": "H11",
+      "event": "epoch_or_role_unknown",
+      "from": "any_H2_role",
+      "guard": "unknown or inconsistent proof",
+      "to": "fenced_until_proven",
+      "action": "no DHCP output; diagnostic only"
+    }
+  ],
+  "notes": "Composite transition labels are reference conditions, not API enums. Map actual states at M0; no physical fence proof.",
+  "source": "SPEC.md §4",
+  "permissionPolicy": {
+    "roles": {
+      "S1": {
+        "solo": [
+          "disabled"
+        ]
+      },
+      "H2": {
+        "owner": [
+          "healthy",
+          "degraded",
+          "recovering"
+        ]
+      }
+    },
+    "requiredTrue": [
+      "currentBootProof",
+      "storageDurable",
+      "timeTrusted",
+      "configReady",
+      "epochMatches",
+      "requiredFenceValid"
+    ],
+    "recoveringRequires": "continuousOwner",
+    "ackAdditionalTrue": [
+      "attemptDurable",
+      "permitValid",
+      "attemptContextMatches",
+      "beforeDeadline"
+    ],
+    "heartbeatMayPromote": false,
+    "ordinaryPublish": {
+      "S1": [
+        "solo",
+        "disabled"
+      ],
+      "H2": [
+        "owner",
+        "healthy"
+      ],
+      "requiredTrue": [
+        "stageDurable",
+        "authorityBarrier",
+        "liveConstraintsValid",
+        "draftValidated"
+      ],
+      "H2AdditionalTrue": [
+        "peerReady",
+        "peerStageDurable"
+      ]
+    },
+    "unknownReuse": "NULL"
+  }
+}

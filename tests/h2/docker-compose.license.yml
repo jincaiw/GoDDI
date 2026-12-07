@@ -1,0 +1,19 @@
+# Override for the H2-020 licence-expiry drill.
+#
+# The licence is enforced at startup, so the drill mounts a licence file and a
+# public key into node-a and restarts it. node-b is left alone: the drill is
+# about one node's control plane refusing writes, not about replication.
+#
+# The public key is supplied by the drill through GODDI_LICENSE_PUBLIC_KEY, which
+# the config layer reads as an environment override, so the same compose file
+# works for the expired and the valid fixture.
+services:
+  node-a:
+    environment:
+      GODDI_LICENSE_PUBLIC_KEY: "${GODDI_LICENSE_PUBLIC_KEY:-}"
+      GODDI_LICENSE_FILE: "/etc/goddi/license.json"
+    volumes:
+      # Writable on purpose: the install endpoint replaces this file through an
+      # atomic rename, which needs a writable directory. A read-only mount makes
+      # renewal impossible, which is the one thing this drill exists to prove.
+      - ./certs/license.json:/etc/goddi/license.json

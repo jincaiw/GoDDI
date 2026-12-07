@@ -1,0 +1,12 @@
+HISTORY_RUNTIME_NOT_RUN: use --history-regression for recursive archived reference checks; prior manifest and immutable contracts checked.
+DESIGN_PASS: V3.7 sealed archive manifest and immutable contract check; 555 parent rows and 818 subcases exact; 169 previous operations and conformance rows retained.
+DESIGN_PASS: 78 features, 169 operations, 51 pages; 571 parents, 834 subcases; 10 rule owners; M/G DAG, explicit local override IDs and soak profiles.
+DESIGN_PASS: unified safety policy 7168 combinations (reference only).
+DESIGN_PASS: file SQLite WAL/FULL; duplicate-ID REPLACE, audit REPLACE even with recursive_triggers OFF, overlap/expiry/infinity/release atomicity/rollback/reopen controls.
+DESIGN_PASS: synthetic evidence + 38 rejection controls; independent historical IDs and actual manifest/ELF checks (not real executables or product tests).
+DESIGN_PASS: 5 commercial evidence rejection controls; 11 deliverables bound to actual plan IDs (synthetic only).
+DESIGN_PASS: settings schema defaults, locale negatives, reference timezone DST 23/25h and ambiguous/nonexistent local time, DDI boundary schemas, internal refs and required path params; 38 specialist cases mapped. Host tzdb reference only; not pinned runtime validation.
+DESIGN_PASS: full RR/PD conditional validation, explicit optional null, merged-resource negatives and default address pool; shape only, no protocol execution.
+DESIGN_PASS: 16 new specialist cases mapped; R11-038 local pre-review override explicit.
+BLOCKED_DESIGN_STRICT: openapi-spec-validator missing; structural/meta-schema checks only.
+STRICT_EXIT=2; historical recursive regression attempt timed out; product not run.

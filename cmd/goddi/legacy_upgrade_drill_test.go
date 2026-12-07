@@ -44,8 +44,11 @@ func splitLegacyAndCurrent(t *testing.T) (legacyDir, currentDir string, legacyNa
 		}
 	}
 	sort.Strings(names)
-	if len(names) != 39 {
-		t.Fatalf("this drill pins the migration split: got %d files, want 39 (25 legacy + 14 current)", len(names))
+	// The count is pinned on purpose: adding a migration must be a deliberate
+	// change that updates this drill, not something that slips past the upgrade
+	// path unnoticed. 040 is the ADR-0005 coordinator state table.
+	if len(names) != 40 {
+		t.Fatalf("this drill pins the migration split: got %d files, want 40 (25 legacy + 15 current)", len(names))
 	}
 	legacyDir = t.TempDir()
 	currentDir = t.TempDir()
