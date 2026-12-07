@@ -730,6 +730,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "role", "write")).Post("/roles", v2handler.CreateSecurityRole)
 				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles", v2handler.ListSecurityRoles)
 				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles/{id}", v2handler.GetSecurityRole)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Delete("/tokens/{id}", v2handler.DeleteSecurityToken)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/tokens", v2handler.ListTokens)
 			})
 			r.Route("/cluster", func(r chi.Router) {

@@ -572,3 +572,51 @@ func CreateSecurityUser(w http.ResponseWriter, r *http.Request) {
 	}
 	writeV2JSON(w, http.StatusCreated, u)
 }
+
+// DeleteSecurityToken handles DELETE /api/v2/security/tokens/{id}.
+//
+// Revocation is idempotent at the storage level (enabled stays 0), but a
+// nonexistent id is a 404 rather than a silent success: an operator who
+// revokes an id that never existed should learn that, not believe a token was
+// removed when it was not.
+func DeleteSecurityToken(w http.ResponseWriter, r *http.Request) {
+	db, ok := controlDB()
+	if !ok {
+		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if _, err := uuid.Parse(id); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "token id must be a UUID")
+		return
+	}
+	res, err := db.Exec(`
+		UPDATE api_tokens SET enabled = 0, updated_at = datetime('now')
+		WHERE id = ? AND enabled = 1`, id)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "revoking the token failed")
+		return
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the revoke result failed")
+		return
+	}
+	if n == 0 {
+		var exists int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM api_tokens WHERE id = ?`, id).
+			Scan(&exists); err != nil || exists == 0 {
+			writeV2Error(w, http.StatusNotFound, "token not found")
+			return
+		}
+		// Already disabled: revocation is a no-op with a success status.
+	}
+	am := audit.NewAuditManager(db)
+	_ = am.Log(audit.LogEntry{
+		UserID: rbac.GetUserID(r.Context()), Username: rbac.GetUsername(r.Context()),
+		Action: "revoke", ResourceType: "token", ResourceID: id,
+		SourceIP: r.RemoteAddr, UserAgent: r.UserAgent(), Success: true,
+	})
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
