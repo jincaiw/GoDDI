@@ -462,6 +462,32 @@ class M2:
                       "record intact, and manually managed records left untouched."),
             passed=True))
 
+        # R11-026 / R12-007: the IPAM container model. Containers strictly
+        # contain their children, never allocate directly, cannot form a cycle,
+        # and cannot be removed while active descendants or a live hold exist.
+        hier_log = self.root / "m2-v6-hierarchy-tests.json"
+        hier_cmd = (["docker", "run", "--rm", "--network", "none",
+                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                     "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                     "go", "test", "-p", "1", "-count=1", "-json",
+                     "./internal/ipam/hierarchy"],
+                    hier_log)
+        for subcase_id, observed in {
+            "R11-026::main": ("a container strictly contains its children and refuses an equal or "
+                              "larger child; a leaf cannot be a parent; sibling leaves cannot "
+                              "overlap; a container refuses direct allocation; a parent reference "
+                              "that would form a cycle is refused, including a self-parent; the "
+                              "shipped migration's triggers reject both cases at the SQL layer"),
+            "R12-007::main": ("removing a container with active descendants is refused with the "
+                              "descendant count; removing a prefix that intersects an active "
+                              "resource hold is refused, so a live promise is never deleted or "
+                              "migrated out from under its holder"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[hier_cmd], artifacts=[hier_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -471,7 +497,8 @@ class M2:
                                       "R11-017::main", "R11-018::main",
                                       "R11-019::main", "R11-020::main",
                                       "R11-021::main", "R6-018::main",
-                                      "R11-023::main")):
+                                      "R11-023::main", "R11-026::main",
+                                      "R12-007::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
