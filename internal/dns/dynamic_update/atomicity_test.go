@@ -855,3 +855,67 @@ func TestHandleUpdateFrom_DoesNotBlockOnSingleConnection(t *testing.T) {
 			"on the pool instead of the transaction (single-connection deadlock)")
 	}
 }
+
+// R11-016: a dynamic update may only withdraw what a dynamic update wrote. An
+// operator's record is not in a client's gift, and deleting it would take a
+// name the operator published with no way to tell afterwards that it was not
+// the client's doing.
+func TestADynamicUpdateCannotDeleteAnOperatorsRecord(t *testing.T) {
+	h, db := newUpdateHandler(t)
+
+	// An operator record: present before any update, and not authored by this
+	// plane.
+	if _, err := db.Exec(`
+		INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, authored_locally)
+		VALUES ('manual-1', 'zone-1', 'manual.example.com.', 'A', '192.0.2.9', 300, 1, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	// A record this plane did author, which must still be removable.
+	if _, err := db.Exec(`
+		INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, authored_locally)
+		VALUES ('ddns-1', 'zone-1', 'client.example.com.', 'A', '192.0.2.8', 300, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := signedUpdate(t, func(m *dns.Msg) {
+		m.Remove([]dns.RR{
+			aRR("manual.example.com.", "192.0.2.9", 300),
+			aRR("client.example.com.", "192.0.2.8", 300),
+		})
+	})
+	resp, err := h.HandleUpdateFrom(msg, "192.0.2.1")
+	if err != nil {
+		t.Fatalf("HandleUpdateFrom: %v", err)
+	}
+	if resp.Rcode != dns.RcodeSuccess {
+		t.Fatalf("rcode = %s, want NOERROR", dns.RcodeToString[resp.Rcode])
+	}
+
+	if n := countRecords(t, db, "manual.example.com.", "A"); n != 1 {
+		t.Fatalf("the operator's record was deleted: %d remain", n)
+	}
+	if n := countRecords(t, db, "client.example.com.", "A"); n != 0 {
+		t.Fatalf("the client-authored record survived a delete of it: %d remain", n)
+	}
+}
+
+// A whole-name delete must not take the operator's records either.
+func TestADeleteNameCannotTakeAnOperatorsRecord(t *testing.T) {
+	h, db := newUpdateHandler(t)
+	if _, err := db.Exec(`
+		INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, authored_locally)
+		VALUES ('manual-2', 'zone-1', 'mixed.example.com.', 'A', '192.0.2.7', 300, 1, 0),
+		       ('ddns-2', 'zone-1', 'mixed.example.com.', 'A', '192.0.2.6', 300, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := signedUpdate(t, func(m *dns.Msg) {
+		m.RemoveName([]dns.RR{aRR("mixed.example.com.", "192.0.2.7", 300)})
+	})
+	if _, err := h.HandleUpdateFrom(msg, "192.0.2.1"); err != nil {
+		t.Fatalf("HandleUpdateFrom: %v", err)
+	}
+	if n := countRecords(t, db, "mixed.example.com.", "A"); n != 1 {
+		t.Fatalf("a delete-name took the operator's record: %d remain, want 1", n)
+	}
+}

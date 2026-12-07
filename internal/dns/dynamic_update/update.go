@@ -465,13 +465,19 @@ func applyOps(tx *sql.Tx, zoneID string, ops []updateOp) ([]change, int, error) 
 
 	for _, op := range ops {
 		switch op.kind {
+		// A dynamic update may only withdraw what a dynamic update wrote. An
+		// operator's record is not in a client's gift: deleting it would take
+		// a name the operator published offline, with no way to tell afterwards
+		// that it was not the client's doing. authored_locally is the boundary
+		// the insert path already sets, so the delete paths honour it.
 		case opDeleteName:
 			existing, err := matchingRecords(tx, zoneID, op.name, "")
 			if err != nil {
 				return nil, 0, err
 			}
 			if _, err := tx.Exec(
-				"DELETE FROM dns_records WHERE zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.'))", zoneID, op.name); err != nil {
+				"DELETE FROM dns_records WHERE zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.')) AND authored_locally = 1",
+				zoneID, op.name); err != nil {
 				return nil, 0, err
 			}
 			changes = append(changes, existing...)
@@ -482,7 +488,7 @@ func applyOps(tx *sql.Tx, zoneID string, ops []updateOp) ([]change, int, error) 
 				return nil, 0, err
 			}
 			if _, err := tx.Exec(
-				"DELETE FROM dns_records WHERE zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.')) AND type = ?",
+				"DELETE FROM dns_records WHERE zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.')) AND type = ? AND authored_locally = 1",
 				zoneID, op.name, op.rtype); err != nil {
 				return nil, 0, err
 			}
@@ -500,7 +506,7 @@ func applyOps(tx *sql.Tx, zoneID string, ops []updateOp) ([]change, int, error) 
 				changes = append(changes, c)
 			}
 			if _, err := tx.Exec(
-				"DELETE FROM dns_records WHERE zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.')) AND type = ? AND value = ?",
+				"DELETE FROM dns_records WHERE zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.')) AND type = ? AND value = ? AND authored_locally = 1",
 				zoneID, op.name, op.rtype, op.value); err != nil {
 				return nil, 0, err
 			}
@@ -525,7 +531,10 @@ func applyOps(tx *sql.Tx, zoneID string, ops []updateOp) ([]change, int, error) 
 // and closed before the caller issues its DELETE: the single-connection SQLite
 // pool deadlocks if a nested statement runs while a cursor is still open.
 func matchingRecords(tx *sql.Tx, zoneID, name, rtype string) ([]change, error) {
-	query := "SELECT name, type, value, ttl FROM dns_records WHERE zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.'))"
+	// Only rows this plane authored are reportable: the delete statements
+	// filter on authored_locally, so a journal entry for a row that survived
+	// would claim a withdrawal that never happened.
+	query := "SELECT name, type, value, ttl FROM dns_records WHERE authored_locally = 1 AND zone_id = ? AND LOWER(RTRIM(name, '.')) = LOWER(RTRIM(?, '.'))"
 	args := []interface{}{zoneID, name}
 	if rtype != "" {
 		query += " AND type = ?"
