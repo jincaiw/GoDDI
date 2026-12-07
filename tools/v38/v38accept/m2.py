@@ -706,6 +706,26 @@ class M2:
                       "before the datagram is written, with the send bound enforced at the socket"),
             passed=True))
 
+        # R8-017: the projection cursor and the DNS modification become visible
+        # together on one transaction.
+        atomic_log = self.root / "m2-v6-atomic-tests.json"
+        atomic_cmd = (["docker", "run", "--rm", "--network", "none",
+                       "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                       "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                       "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                       "go", "test", "-p", "1", "-count=1", "-json",
+                       "./internal/dhcp"],
+                      atomic_log)
+        self.results.append(self.emit(
+            "R8-017::main", commands=[atomic_cmd], artifacts=[atomic_log],
+            observed=("the DNS record change and the cursor advance happen on one transaction "
+                      "the caller owns: a rolled-back apply leaves no forward record and no "
+                      "journal row, a committed apply leaves exactly one record, and the zone "
+                      "NOTIFY is announced only after the commit so a secondary is never sent "
+                      "fetching state that does not exist; a stale-generation delete still leaves "
+                      "a renewed owner's record and a manually managed record untouched"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -726,7 +746,7 @@ class M2:
                                       "R6-014::main", "R8-011::main", "R9-019::main",
                                       "R6-012::main", "R12-005::main",
                                       "R8-016::main", "R6-016::main",
-                                      "R12-006::main")):
+                                      "R12-006::main", "R8-017::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

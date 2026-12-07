@@ -138,7 +138,19 @@ func (c *DNSFactsConsumer) Tick(ctx context.Context) (consumed bool, changed boo
 			return false, false, fmt.Errorf("dns facts consumer: hash chain verification failed for %s: %w", event.EventID, err)
 		}
 	}
-	wrote, err := c.link.ApplyOne(dnsEvent)
+	// R8-017: the record change and the cursor advance have to become visible
+	// together. Applying the record in its own transaction and advancing the
+	// cursor in a second one leaves a window in which a crash records the
+	// change but not the progress; replay then re-applies it, and a delete
+	// that arrives in between can remove a record the newer owner already
+	// wrote. Both happen on this one transaction.
+	tx, err := c.inbox.Database().BeginTx(ctx, nil)
+	if err != nil {
+		return false, false, fmt.Errorf("dns facts consumer: begin %s: %w", event.EventID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	wrote, serials, err := c.link.ApplyOneTx(tx, dnsEvent)
 	if err != nil {
 		// The fact stays pending for replay; the error is logged here because
 		// a failed apply is otherwise invisible until someone reads the queue.
@@ -146,11 +158,6 @@ func (c *DNSFactsConsumer) Tick(ctx context.Context) (consumed bool, changed boo
 			"event_id", event.EventID, "sequence", event.Sequence, "error", err)
 		return false, false, fmt.Errorf("dns facts consumer: apply %s: %w", event.EventID, err)
 	}
-	tx, err := c.inbox.Database().BeginTx(ctx, nil)
-	if err != nil {
-		return false, false, fmt.Errorf("dns facts consumer: begin %s: %w", event.EventID, err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	advanced, err := c.watermark.AdvanceTx(ctx, tx, DNSFactsDomain, event.Sequence)
 	if err != nil {
 		return false, false, err
@@ -167,6 +174,9 @@ func (c *DNSFactsConsumer) Tick(ctx context.Context) (consumed bool, changed boo
 	if err := tx.Commit(); err != nil {
 		return false, false, fmt.Errorf("dns facts consumer: commit %s: %w", event.EventID, err)
 	}
+	// Announce only after the commit that made the change real: a NOTIFY for a
+	// rolled-back write would send a secondary fetching state that does not exist.
+	c.link.AnnounceZones(serials)
 	return true, wrote, nil
 }
 

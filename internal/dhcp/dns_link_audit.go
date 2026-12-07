@@ -1,6 +1,7 @@
 package dhcp
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -31,10 +32,21 @@ const (
 // single connection, where issuing another statement while a cursor is open on
 // the same connection blocks forever rather than returning an error.
 func (dl *DNSLink) recordsOwnedBy(ownerRef string) ([]ddnsAuditRecord, error) {
+	return recordsOwnedByIn(dl.stores.DNS, ownerRef)
+}
+
+// recordsOwnedByTx is the transaction-safe form. Inside a transaction the read
+// must use the same handle, or it waits forever for the single connection the
+// transaction holds.
+func recordsOwnedByTx(tx *sql.Tx, ownerRef string) ([]ddnsAuditRecord, error) {
+	return recordsOwnedByIn(tx, ownerRef)
+}
+
+func recordsOwnedByIn(q rowsQuerier, ownerRef string) ([]ddnsAuditRecord, error) {
 	if ownerRef == "" {
 		return nil, nil
 	}
-	rows, err := dl.stores.DNS.Query(`
+	rows, err := q.Query(`
 		SELECT name, type, value FROM dns_records
 		WHERE owner = 'dhcp' AND owner_ref = ?
 		ORDER BY type, name`, ownerRef)
@@ -85,7 +97,15 @@ func encodeAuditRecords(records []ddnsAuditRecord) string {
 // audit is something an operator sees rather than something they find out by
 // reading the table.
 func (dl *DNSLink) auditRecordChange(e DNSEvent, action, oldValue, newValue string) {
-	if _, err := auditlog.Append(dl.stores.DNS, auditlog.Entry{
+	dl.auditRecordChangeIn(dl.stores.DNS, e, action, oldValue, newValue)
+}
+
+func (dl *DNSLink) auditRecordChangeTx(tx *sql.Tx, e DNSEvent, action, oldValue, newValue string) {
+	dl.auditRecordChangeIn(tx, e, action, oldValue, newValue)
+}
+
+func (dl *DNSLink) auditRecordChangeIn(db auditlog.Execer, e DNSEvent, action, oldValue, newValue string) {
+	if _, err := auditlog.AppendIn(db, auditlog.Entry{
 		UserID:       "dhcp",
 		Username:     "dhcp",
 		Action:       action,

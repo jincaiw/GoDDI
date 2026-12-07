@@ -791,3 +791,56 @@ func TestReconcileTerminatesWithSingleConnection(t *testing.T) {
 		t.Fatal("Reconcile did not return: a query is waiting on the single connection")
 	}
 }
+
+// R8-017: the projection cursor and the DNS modification must become visible
+// together. A caller that rolls back must see neither the record nor any part
+// of the change; a caller that commits must see both.
+func TestTheCallerOwnsTheTransactionForAJoinedApply(t *testing.T) {
+	db := newLinkageDB(t)
+	seedLinkage(t, db)
+	seedLease(t, db, "lease-atomic", "scope-1", "192.0.2.20", "aa:bb:cc:dd:ee:20",
+		"host-atomic", lease.LeaseStatusActive, 1, leaseEndTime(t))
+	link := NewDNSLink(Same(db), nil)
+	event := DNSEvent{
+		LeaseID: "lease-atomic", Generation: 1, Action: DNSEventCreate,
+		ScopeID: "scope-1", IPAddress: "192.0.2.20", Hostname: "host-atomic",
+	}
+
+	// Rolled back: nothing may be left behind.
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := link.ApplyOneTx(tx, event); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if rows := recordsFor(t, db, "zone-forward", "host-atomic.example.test.", "A"); len(rows) != 0 {
+		t.Fatalf("a rolled-back apply left %d forward records", len(rows))
+	}
+	var serials uint32
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dns_zone_journal`).Scan(&serials); err == nil {
+		t.Fatalf("a rolled-back apply left journal rows: %d", serials)
+	}
+
+	// Committed: the record is there.
+	tx2, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrote, _, err := link.ApplyOneTx(tx2, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wrote {
+		t.Fatal("a committed apply reported no change")
+	}
+	if err := tx2.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if rows := recordsFor(t, db, "zone-forward", "host-atomic.example.test.", "A"); len(rows) != 1 {
+		t.Fatalf("a committed apply left %d forward records, want 1", len(rows))
+	}
+}

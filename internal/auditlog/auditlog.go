@@ -105,6 +105,19 @@ type Entry struct {
 // that an incomplete audit is something an operator sees rather than something
 // they discover by reading the table.
 func Append(db *sql.DB, e Entry) (string, error) {
+	return AppendIn(db, e)
+}
+
+// Execer is satisfied by both *sql.DB and *sql.Tx.
+type Execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+// AppendIn is Append on any executor. A writer that already holds a
+// transaction must use this: on a single-connection SQLite store, a second
+// statement through the pool waits forever for the connection the transaction
+// holds, with no error and no timeout.
+func AppendIn(db Execer, e Entry) (string, error) {
 	id := uuid.New().String()
 	if _, err := db.Exec(`
 		INSERT INTO audit_logs

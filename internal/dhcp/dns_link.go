@@ -119,6 +119,32 @@ func (dl *DNSLink) ApplyEvent(e DNSEvent) error {
 	return nil
 }
 
+// AnnounceZones notifies the secondaries of the zones a committed change
+// touched. Callers that apply inside their own transaction must call this only
+// after that transaction commits.
+func (dl *DNSLink) AnnounceZones(serials map[string]uint32) { dl.notifyPrimaryZones(serials) }
+
+// ApplyOneTx applies a single event inside a transaction the caller owns.
+//
+// R8-017: the projection cursor and the DNS modification have to become
+// visible together. Applying the record in its own transaction and advancing
+// the cursor in a second one leaves a window in which a crash records the
+// change but not the progress -- replay then re-applies it, and a delete that
+// arrives in between can remove a record the newer owner already wrote. Joining
+// the caller's transaction closes that window.
+//
+// The caller commits or rolls back; nothing is committed here.
+func (dl *DNSLink) ApplyOneTx(tx *sql.Tx, e DNSEvent) (bool, map[string]uint32, error) {
+	switch e.Action {
+	case DNSEventCreate:
+		return dl.applyCreateTx(tx, e)
+	case DNSEventDelete:
+		return dl.applyDeleteTx(tx, e)
+	default:
+		return false, nil, fmt.Errorf("dhcp_dns_link: unknown action %q", e.Action)
+	}
+}
+
 // ApplyOne applies a single event and reports whether anything was written. It
 // does not reload, so a queue driver can apply a whole batch and reload once
 // instead of paying a full zone re-read per event.
@@ -160,12 +186,38 @@ func (dl *DNSLink) ReloadZones() { dl.reload() }
 //     durable record of a binding that was confirmed and acknowledged, and the
 //     reconciler withdraws the name if the binding has since gone.
 func (dl *DNSLink) applyCreate(e DNSEvent) (bool, error) {
+	tx, err := dl.stores.DNS.Begin()
+	if err != nil {
+		return false, fmt.Errorf("dhcp_dns_link: begin binding DNS transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
+	wrote, serials, err := dl.applyCreateTx(tx, e)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("dhcp_dns_link: commit binding DNS transaction: %w", err)
+	}
+	dl.notifyPrimaryZones(serials)
+	return wrote, nil
+}
+
+// applyCreateTx does the work inside a transaction the caller owns. It returns
+// the serials of the zones it touched so the caller can announce them after its
+// own commit, never before: a NOTIFY for a change that then rolls back would
+// tell a secondary to fetch state that does not exist.
+func (dl *DNSLink) applyCreateTx(tx *sql.Tx, e DNSEvent) (bool, map[string]uint32, error) {
 	var status string
 	var generation int64
 	var hostname, leaseEnd, leaseScope sql.NullString
 	var known bool
 
-	err := dl.stores.Lease.QueryRow(`
+	// Every read inside this function must go through tx. The lease store and
+	// the DNS store are the same database in a single-process installation, and
+	// SQLite is capped at one connection: a query through the pool while this
+	// transaction is open waits forever for the connection the transaction
+	// holds, with no error and no timeout.
+	err := tx.QueryRow(`
 		SELECT status, generation, hostname, lease_end, scope_id FROM dhcp_leases WHERE id = ?`,
 		e.LeaseID).Scan(&status, &generation, &hostname, &leaseEnd, &leaseScope)
 	switch {
@@ -174,7 +226,7 @@ func (dl *DNSLink) applyCreate(e DNSEvent) (bool, error) {
 		slog.Debug("dhcp_dns_link: publishing from the event's snapshot; the lease is not in this store yet",
 			"lease_id", e.LeaseID)
 	case err != nil:
-		return false, fmt.Errorf("dhcp_dns_link: reading lease %s: %w", e.LeaseID, err)
+		return false, nil, fmt.Errorf("dhcp_dns_link: reading lease %s: %w", e.LeaseID, err)
 	default:
 		known = true
 	}
@@ -183,7 +235,7 @@ func (dl *DNSLink) applyCreate(e DNSEvent) (bool, error) {
 		slog.Debug("dhcp_dns_link: skipping superseded create",
 			"lease_id", e.LeaseID, "event_generation", e.Generation,
 			"replica_generation", generation, "replica_status", status)
-		return false, nil
+		return false, nil, nil
 	}
 
 	// Prefer the hostname recorded on the lease: the event carries a snapshot,
@@ -202,20 +254,20 @@ func (dl *DNSLink) applyCreate(e DNSEvent) (bool, error) {
 		scopeID = leaseScope.String
 	}
 
-	cleaned := dl.qualifyName(scopeID, name)
+	cleaned := qualifyNameTx(tx, scopeID, name)
 	if cleaned == "" {
 		slog.Debug("dhcp_dns_link: lease has no usable hostname, nothing to publish",
 			"lease_id", e.LeaseID)
-		return false, nil
+		return false, nil, nil
 	}
 
-	zoneID, zoneName, err := dl.findForwardZone(cleaned)
+	zoneID, zoneName, err := findForwardZoneTx(tx, cleaned)
 	if err != nil {
-		return false, fmt.Errorf("dhcp_dns_link: locating forward zone for %s: %w", cleaned, err)
+		return false, nil, fmt.Errorf("dhcp_dns_link: locating forward zone for %s: %w", cleaned, err)
 	}
 	if zoneID == "" {
 		slog.Debug("dhcp_dns_link: no matching forward zone", "hostname", cleaned)
-		return false, nil
+		return false, nil, nil
 	}
 
 	// The zone name has to match at a label boundary: a plain suffix test would
@@ -223,7 +275,7 @@ func (dl *DNSLink) applyCreate(e DNSEvent) (bool, error) {
 	if _, ok := relativeNameInZone(cleaned, zoneName); !ok {
 		slog.Debug("dhcp_dns_link: hostname does not belong to zone",
 			"hostname", cleaned, "zone", zoneName)
-		return false, nil
+		return false, nil, nil
 	}
 
 	// expires_at is only known when the replica has the lease. A record
@@ -237,36 +289,27 @@ func (dl *DNSLink) applyCreate(e DNSEvent) (bool, error) {
 	// Resolve the reverse zone before opening the DNS transaction. The lease
 	// stores commonly share a single-connection SQLite pool, and querying the
 	// database again while that transaction is open would wait on its own lock.
-	reverseZoneID, reverseZoneName, reverseErr := dl.findReverseZone(e.IPAddress)
+	reverseZoneID, reverseZoneName, reverseErr := findReverseZoneTx(tx, e.IPAddress)
 	if reverseErr != nil {
 		reverseZoneID = ""
 	}
 
-	tx, err := dl.stores.DNS.Begin()
-	if err != nil {
-		return false, fmt.Errorf("dhcp_dns_link: begin binding DNS transaction: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // no-op once committed
 	before, err := dl.upsertARecordTx(tx, e, zoneID, dns.Fqdn(cleaned), expiry)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	ptrBefore, err := dl.upsertPTRRecordTx(tx, e, dns.Fqdn(cleaned), expiry,
 		reverseZoneID, reverseZoneName)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	for key, records := range ptrBefore {
 		before[key] = records
 	}
 	serials, err := journalDNSRRsetChangesTx(tx, before)
 	if err != nil {
-		return false, fmt.Errorf("dhcp_dns_link: journaling binding records for %s: %w", cleaned, err)
+		return false, nil, fmt.Errorf("dhcp_dns_link: journaling binding records for %s: %w", cleaned, err)
 	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("dhcp_dns_link: commit binding DNS transaction: %w", err)
-	}
-	dl.notifyPrimaryZones(serials)
 
 	slog.Info("dhcp_dns_link: published DNS records",
 		"hostname", cleaned, "ip", e.IPAddress, "zone", zoneName, "lease_id", e.LeaseID,
@@ -275,14 +318,14 @@ func (dl *DNSLink) applyCreate(e DNSEvent) (bool, error) {
 	// Read back what was actually written rather than describing what the
 	// event asked for: a name that already had a row, or a missing reverse
 	// zone, both make the two differ.
-	published, err := dl.recordsOwnedBy(e.LeaseID)
+	published, err := recordsOwnedByTx(tx, e.LeaseID)
 	if err != nil {
 		slog.Error("dhcp_dns_link: could not read back records for the audit entry",
 			"lease_id", e.LeaseID, "error", err)
 	} else {
-		dl.auditRecordChange(e, AuditActionRecordCreate, "", encodeAuditRecords(published))
+		dl.auditRecordChangeTx(tx, e, AuditActionRecordCreate, "", encodeAuditRecords(published))
 	}
-	return true, nil
+	return true, serials, nil
 }
 
 // superseded reports whether the lease replica proves an event is stale: a
@@ -438,32 +481,49 @@ func (dl *DNSLink) upsertPTRRecordTx(tx *sql.Tx, e DNSEvent, fqdn, leaseEnd, zon
 // owner='dhcp' plus the value, so a legacy record is still cleaned up without
 // risking a record that belongs to somebody else.
 func (dl *DNSLink) applyDelete(e DNSEvent) (bool, error) {
-	fqdn := dl.qualifyName(e.ScopeID, e.Hostname)
+	tx, err := dl.stores.DNS.Begin()
+	if err != nil {
+		return false, fmt.Errorf("dhcp_dns_link: begin withdrawal: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
+	wrote, serials, err := dl.applyDeleteTx(tx, e)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("dhcp_dns_link: commit withdrawal: %w", err)
+	}
+	dl.notifyPrimaryZones(serials)
+	return wrote, nil
+}
+
+func (dl *DNSLink) applyDeleteTx(tx *sql.Tx, e DNSEvent) (bool, map[string]uint32, error) {
+	fqdn := qualifyNameTx(tx, e.ScopeID, e.Hostname)
 
 	// Read the before state while it still exists. After the delete there is
 	// nothing left to describe, and an audit entry that says only "a record was
 	// withdrawn" cannot answer the question anyone actually asks.
-	withdrawn, err := dl.recordsOwnedBy(e.LeaseID)
+	withdrawn, err := recordsOwnedByTx(tx, e.LeaseID)
 	if err != nil {
 		slog.Error("dhcp_dns_link: could not read records for the audit entry",
 			"lease_id", e.LeaseID, "error", err)
 		withdrawn = nil
 	}
 
-	removed, err := dl.deleteOwnedRecords(e.LeaseID, e.Generation, e.IPAddress, fqdn)
+	removed, serials, err := dl.deleteOwnedRecordsTx(tx, e.LeaseID, e.Generation, e.IPAddress, fqdn)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 
 	if removed > 0 {
 		slog.Info("dhcp_dns_link: withdrew DNS records",
 			"hostname", e.Hostname, "ip", e.IPAddress, "removed", removed, "lease_id", e.LeaseID)
-		dl.auditRecordChange(e, AuditActionRecordDelete, encodeAuditRecords(withdrawn), "")
-		return true, nil
+		dl.auditRecordChangeTx(tx, e, AuditActionRecordDelete, encodeAuditRecords(withdrawn), "")
+		return true, serials, nil
 	}
 	slog.Debug("dhcp_dns_link: delete matched no owned record",
 		"hostname", e.Hostname, "ip", e.IPAddress, "lease_id", e.LeaseID)
-	return false, nil
+	return false, serials, nil
 }
 
 // qualifyName turns the name a client reports into a fully qualified name.
@@ -473,6 +533,21 @@ func (dl *DNSLink) applyDelete(e DNSEvent) (bool, error) {
 // nothing for the majority of clients. The scope's configured domain supplies
 // the missing suffix.
 func (dl *DNSLink) qualifyName(scopeID, hostname string) string {
+	return qualifyNameIn(dl.stores.Lease, scopeID, hostname)
+}
+
+// qualifyNameTx is the transaction-safe form: inside a transaction the scope
+// lookup must use the same handle, for the reason given on applyCreateTx.
+func qualifyNameTx(tx *sql.Tx, scopeID, hostname string) string {
+	return qualifyNameIn(tx, scopeID, hostname)
+}
+
+// nameQuerier is satisfied by both *sql.DB and *sql.Tx.
+type nameQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func qualifyNameIn(q nameQuerier, scopeID, hostname string) string {
 	cleaned := sanitizeHostname(hostname)
 	if cleaned == "" || scopeID == "" || strings.Contains(cleaned, ".") {
 		return cleaned
@@ -481,7 +556,7 @@ func (dl *DNSLink) qualifyName(scopeID, hostname string) string {
 	var domain sql.NullString
 	// The scope's domain name is configuration, and the lease store holds the
 	// copy of it this process actually serves from.
-	if err := dl.stores.Lease.QueryRow(
+	if err := q.QueryRow(
 		`SELECT domain_name FROM dhcp_scopes WHERE id = ?`, scopeID).Scan(&domain); err != nil {
 		return cleaned
 	}
@@ -501,14 +576,29 @@ func (dl *DNSLink) qualifyName(scopeID, hostname string) string {
 // a short, unqualified name would not resolve to a zone, so its records would
 // never be withdrawn.
 func (dl *DNSLink) deleteOwnedRecords(ownerRef string, generation int64, ip, fqdn string) (int, error) {
-	if ownerRef == "" {
-		return 0, nil
-	}
 	tx, err := dl.stores.DNS.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("dhcp_dns_link: begin lease record withdrawal: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
+	n, serials, err := dl.deleteOwnedRecordsTx(tx, ownerRef, generation, ip, fqdn)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("dhcp_dns_link: commit lease record withdrawal: %w", err)
+	}
+	dl.notifyPrimaryZones(serials)
+	return n, nil
+}
+
+// deleteOwnedRecordsTx does the withdrawal inside a transaction the caller owns.
+// The serials are returned rather than announced here, so a NOTIFY is only sent
+// after the caller's commit has actually succeeded.
+func (dl *DNSLink) deleteOwnedRecordsTx(tx *sql.Tx, ownerRef string, generation int64, ip, fqdn string) (int, map[string]uint32, error) {
+	if ownerRef == "" {
+		return 0, nil, nil
+	}
 	rows, err := tx.Query(`
 		SELECT DISTINCT zone_id, name, type FROM dns_records
 		WHERE owner = 'dhcp'
@@ -522,23 +612,23 @@ func (dl *DNSLink) deleteOwnedRecords(ownerRef string, generation int64, ip, fqd
 		ownerRef, generation,
 		ip, fqdn, strings.TrimSuffix(fqdn, ".")+".")
 	if err != nil {
-		return 0, fmt.Errorf("dhcp_dns_link: reading records owned by lease %s: %w", ownerRef, err)
+		return 0, nil, fmt.Errorf("dhcp_dns_link: reading records owned by lease %s: %w", ownerRef, err)
 	}
 	var keys []dnsRRsetKey
 	for rows.Next() {
 		var key dnsRRsetKey
 		if err := rows.Scan(&key.zoneID, &key.name, &key.rtype); err != nil {
 			rows.Close()
-			return 0, fmt.Errorf("dhcp_dns_link: scanning owned RRsets: %w", err)
+			return 0, nil, fmt.Errorf("dhcp_dns_link: scanning owned RRsets: %w", err)
 		}
 		keys = append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, fmt.Errorf("dhcp_dns_link: iterating owned RRsets: %w", err)
+		return 0, nil, fmt.Errorf("dhcp_dns_link: iterating owned RRsets: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return 0, fmt.Errorf("dhcp_dns_link: closing owned RRsets: %w", err)
+		return 0, nil, fmt.Errorf("dhcp_dns_link: closing owned RRsets: %w", err)
 	}
 	snapshots := make(map[dnsRRsetKey][]dnsRR, len(keys))
 	for _, key := range keys {
@@ -547,7 +637,7 @@ func (dl *DNSLink) deleteOwnedRecords(ownerRef string, generation int64, ip, fqd
 		}
 		before, err := readDNSRRsetTx(tx, key)
 		if err != nil {
-			return 0, fmt.Errorf("dhcp_dns_link: reading owned RRset: %w", err)
+			return 0, nil, fmt.Errorf("dhcp_dns_link: reading owned RRset: %w", err)
 		}
 		snapshots[key] = before
 	}
@@ -564,24 +654,20 @@ func (dl *DNSLink) deleteOwnedRecords(ownerRef string, generation int64, ip, fqd
 		ownerRef, generation,
 		ip, fqdn, strings.TrimSuffix(fqdn, ".")+".")
 	if err != nil {
-		return 0, fmt.Errorf("dhcp_dns_link: deleting records owned by lease %s: %w", ownerRef, err)
+		return 0, nil, fmt.Errorf("dhcp_dns_link: deleting records owned by lease %s: %w", ownerRef, err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("dhcp_dns_link: counting withdrawn records: %w", err)
+		return 0, nil, fmt.Errorf("dhcp_dns_link: counting withdrawn records: %w", err)
 	}
 	if n == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 	serials, err := journalDNSRRsetChangesTx(tx, snapshots)
 	if err != nil {
-		return 0, fmt.Errorf("dhcp_dns_link: journaling withdrawn records: %w", err)
+		return 0, nil, fmt.Errorf("dhcp_dns_link: journaling withdrawn records: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("dhcp_dns_link: commit lease record withdrawal: %w", err)
-	}
-	dl.notifyPrimaryZones(serials)
-	return int(n), nil
+	return int(n), serials, nil
 }
 
 type dnsRRsetKey struct {
@@ -952,10 +1038,23 @@ func (dl *DNSLink) bindingsWithoutRecords(limit int) ([]missingRecord, error) {
 
 // findForwardZone finds the best matching forward DNS zone for a hostname.
 func (dl *DNSLink) findForwardZone(hostname string) (string, string, error) {
+	return findForwardZoneIn(dl.stores.DNS, hostname)
+}
+
+func findForwardZoneTx(tx *sql.Tx, hostname string) (string, string, error) {
+	return findForwardZoneIn(tx, hostname)
+}
+
+// rowsQuerier is satisfied by both *sql.DB and *sql.Tx.
+type rowsQuerier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+func findForwardZoneIn(q rowsQuerier, hostname string) (string, string, error) {
 	// Normalize hostname.
 	hostname = strings.ToLower(strings.TrimSuffix(hostname, "."))
 
-	rows, err := dl.stores.DNS.Query(`
+	rows, err := q.Query(`
 		SELECT id, name FROM dns_zones
 		WHERE enabled = 1 AND name NOT LIKE '%in-addr.arpa%'
 		ORDER BY LENGTH(name) DESC`)
@@ -984,9 +1083,17 @@ func (dl *DNSLink) findForwardZone(hostname string) (string, string, error) {
 
 // findReverseZone finds the matching reverse DNS zone for an IP address.
 func (dl *DNSLink) findReverseZone(ip string) (string, string, error) {
+	return findReverseZoneIn(dl.stores.DNS, ip)
+}
+
+func findReverseZoneTx(tx *sql.Tx, ip string) (string, string, error) {
+	return findReverseZoneIn(tx, ip)
+}
+
+func findReverseZoneIn(q rowsQuerier, ip string) (string, string, error) {
 	reverseName := reverseIP(ip) + ".in-addr.arpa"
 
-	rows, err := dl.stores.DNS.Query(`
+	rows, err := q.Query(`
 		SELECT id, name FROM dns_zones
 		WHERE enabled = 1 AND name LIKE '%in-addr.arpa%'
 		ORDER BY LENGTH(name) DESC`)
