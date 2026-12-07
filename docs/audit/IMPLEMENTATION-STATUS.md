@@ -3017,3 +3017,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 写操作记审计，响应 `no-store`。
 - **两处诚实 BLOCKED**：`postSecurityUsersIdProvision` 与 `postSecurityTokens` 都要求 `x-recent-mfa-required`，产品无近时 MFA 机制；且两者契约均无 password 字段可设置凭证。**不猜测、不伪造**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4840 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1es. V3.8 DNS 诊断接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dns/diagnose`（累计 71 个操作）。
+- 报告**本机权威区对该 view 下客户端会给出什么**。**不查询网络、不声称知道远端解析器的返回**——摘要明确写 "local authoritative"。
+- 不存在的 view **拒绝**：对不存在 view 做可见性诊断会报告一个谁也用不上的结果。绑定到其他 view 的 zone 记录**被排除**，故计数与该 view 下客户端实际所见一致。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4842 通过 / 0 失败 / 1 个 race-only 跳过**。
