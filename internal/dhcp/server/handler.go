@@ -488,13 +488,15 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 		leaseDuration = 86400 * time.Second
 	}
 
-	// A renewal confirms a promise that was already made. If an operator has
-	// since shortened the scope's lease time, applying the new, shorter value
-	// here would take time away from a binding the client was told it had and
-	// that another client may already be holding a reservation against. Keep
-	// the longer of the configured duration and the commitment already on
-	// disk; a renewal may extend a promise but must never shorten one.
-	if state == requestRenewing && held != nil && held.Status == lease.LeaseStatusActive {
+	// Any path that re-commits an address the client already holds confirms a
+	// promise that was already made -- RENEW and REBIND directly, and a
+	// SELECTING request for the address this client is already bound to. If an
+	// operator has since shortened the scope's lease time, applying the new,
+	// shorter value here takes time away from a binding the client was told it
+	// had and that another client may already be held out of the address for.
+	// Keep the longer of the configured duration and the commitment on disk:
+	// re-committing may extend a promise, never shorten one.
+	if held != nil && held.Status == lease.LeaseStatusActive && held.MACAddress == mac {
 		if end, err := time.Parse("2006-01-02T15:04:05Z", held.LeaseEnd); err == nil {
 			if remaining := time.Until(end); remaining > leaseDuration {
 				leaseDuration = remaining

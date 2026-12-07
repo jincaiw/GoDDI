@@ -60,3 +60,39 @@ func TestRenewingNeverShortensAnExistingCommitment(t *testing.T) {
 		t.Errorf("ACK lease time %s is shorter than the outstanding commitment", got)
 	}
 }
+
+// The same rule has to hold on the SELECTING path: a client that re-requests
+// the address it already holds is re-committing an existing promise, and a
+// shortened scope lease must not silently take time away from it.
+func TestSelectingTheHeldAddressNeverShortensIt(t *testing.T) {
+	s, db := newDHCPTestServer(t)
+	mac := testMAC(10)
+
+	if _, err := db.Exec(`
+		INSERT INTO dhcp_leases (id, scope_id, ip_address, mac_address, hostname, client_id,
+			lease_start, lease_end, status, last_seen)
+		VALUES ('held-select', 'scope-1', '192.0.2.102', ?, 'host10', '',
+			datetime('now'), datetime('now', '+2 hours'), 'active', datetime('now'))`,
+		mac.String()); err != nil {
+		t.Fatalf("seed binding: %v", err)
+	}
+	msg, err := dhcpv4.New(
+		dhcpv4.WithMessageType(dhcpv4.MessageTypeRequest),
+		dhcpv4.WithHwAddr(mac),
+		dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(net.ParseIP("192.0.2.102"))),
+		dhcpv4.WithOption(dhcpv4.OptServerIdentifier(net.ParseIP(testServerIP))),
+	)
+	if err != nil {
+		t.Fatalf("build SELECTING REQUEST: %v", err)
+	}
+	resp, err := s.HandleRequest(msg, "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleRequest: %v", err)
+	}
+	if resp == nil || resp.MessageType() != dhcpv4.MessageTypeAck {
+		t.Fatalf("expected an ACK, got %v", resp)
+	}
+	if got := resp.IPAddressLeaseTime(0); got < 110*time.Minute {
+		t.Errorf("ACK lease time %s is shorter than the 2-hour commitment", got)
+	}
+}
