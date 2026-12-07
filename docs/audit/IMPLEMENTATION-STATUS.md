@@ -2675,3 +2675,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **测试中确认的表结构**：`dhcp_scopes` 用 `subnet/start_ip/end_ip` 而非 `scope` 列。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4744 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **边界**：169 个操作中已完成 5 个。
+
+## 1dk. V3.8 五个 /api/v2 详情操作（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/{dns/zones,dns/records,dns/forwarders,dhcp/reservations,ipam/subnets}/{id}` 并挂载。
+- **详情响应是裸对象，不是单元素列表**：契约详情 schema 无 `items/nextCursor`，包装会让它们失败，正如 v1 envelope 一样。
+- **字段映射与列表 handler 共用**——两视图不能漂移：详情若报出与列表不同的 kind/rdata/container 标志就是不自洽的。
+- **非 UUID id 是 400，不存在是 404 problem**，绝不给空对象让客户端误认为真实资源。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4747 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **边界**：169 个操作中已完成 10 个。
