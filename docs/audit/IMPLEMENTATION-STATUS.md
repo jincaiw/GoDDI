@@ -3010,3 +3010,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - `password_hash` 为 NOT NULL，未 provision 的用户存一个**任何真实 hash 都不可能等于的值**（以 `!` 开头，bcrypt/argon 从不以此开头）。**可猜测的占位符就是后门**。
 - 未知 roleId **写入前拒绝**，用户不会被留下一个指向不存在角色的授权。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4838 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1er. V3.8 撤销令牌接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `DELETE /api/v2/security/tokens/{id}`（累计 70 个操作）。撤销在存储层幂等（`enabled` 保持 0），但**不存在的 id 报 404 而非静默成功**——运营应得知没有撤销任何东西，而不是以为已撤销。
+- 写操作记审计，响应 `no-store`。
+- **两处诚实 BLOCKED**：`postSecurityUsersIdProvision` 与 `postSecurityTokens` 都要求 `x-recent-mfa-required`，产品无近时 MFA 机制；且两者契约均无 password 字段可设置凭证。**不猜测、不伪造**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4840 通过 / 0 失败 / 1 个 race-only 跳过**。
