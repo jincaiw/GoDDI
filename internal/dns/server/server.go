@@ -715,8 +715,12 @@ func (s *Server) startDoTWithListener(handler dns.Handler, listener net.Listener
 	if err != nil {
 		return err
 	}
+	// The library only wraps a listener in TLS when it creates the listener
+	// itself. Handing it a plain TCP listener leaves the connection in
+	// cleartext while the operator believes DoT is in force, so the wrap is
+	// done here.
 	s.dotServer = &dns.Server{
-		Listener:      listener,
+		Listener:      tls.NewListener(listener, tlsCfg),
 		Net:           "tcp-tls",
 		Handler:       handler,
 		TLSConfig:     tlsCfg,
