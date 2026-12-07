@@ -1,7 +1,9 @@
 package dhcp
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dns/zone"
+	"github.com/jincaiw/GoDDI/internal/facts"
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 
@@ -842,5 +845,160 @@ func TestTheCallerOwnsTheTransactionForAJoinedApply(t *testing.T) {
 	}
 	if rows := recordsFor(t, db, "zone-forward", "host-atomic.example.test.", "A"); len(rows) != 1 {
 		t.Fatalf("a committed apply left %d forward records, want 1", len(rows))
+	}
+}
+
+// R6-020: after a partial failure, a retry must not double-overwrite the part
+// that already worked, the part that failed must eventually become consistent,
+// and the failure must stay visible rather than being swallowed.
+func TestARetryAfterAPTRFailureDoesNotDoubleOverwriteAndConverges(t *testing.T) {
+	db := newLinkageDB(t)
+	seedLinkage(t, db)
+	seedLease(t, db, "lease-retry", "scope-1", "192.0.2.80", "aa:bb:cc:dd:ee:80",
+		"host-retry", lease.LeaseStatusActive, 1, leaseEndTime(t))
+
+	// A manual PTR at the same reverse name blocks the DHCP projection, which
+	// is the partial-failure case: the forward name is writable, the reverse
+	// name is not.
+	if _, err := db.Exec(`
+		INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, owner)
+		VALUES ('manual-blocker', 'zone-reverse', '80.2.0.192.in-addr.arpa.', 'PTR',
+			'other.example.', 600, 1, 'api')`); err != nil {
+		t.Fatal(err)
+	}
+
+	link := NewDNSLink(Same(db), nil)
+	event := DNSEvent{
+		LeaseID: "lease-retry", Generation: 1, Action: DNSEventCreate,
+		ScopeID: "scope-1", IPAddress: "192.0.2.80", Hostname: "host-retry",
+	}
+
+	// First attempt fails, and the failure must be visible to the caller
+	// rather than reported as a success.
+	if _, err := link.ApplyOne(event); err == nil {
+		t.Fatal("a blocked PTR was reported as success")
+	}
+	// Nothing of the failed attempt may be left behind: a half-published name
+	// would resolve while its reverse does not.
+	if rows := recordsFor(t, db, "zone-forward", "host-retry.example.test.", "A"); len(rows) != 0 {
+		t.Fatalf("a failed attempt left %d forward records", len(rows))
+	}
+
+	// The operator resolves the conflict. The retry now converges.
+	if _, err := db.Exec(`DELETE FROM dns_records WHERE id = 'manual-blocker'`); err != nil {
+		t.Fatal(err)
+	}
+	wrote, err := link.ApplyOne(event)
+	if err != nil {
+		t.Fatalf("the retry failed: %v", err)
+	}
+	if !wrote {
+		t.Fatal("the retry reported no change")
+	}
+
+	// The forward record exists exactly once, owned by this binding at this
+	// generation -- not doubled by the earlier attempt.
+	forward := recordsFor(t, db, "zone-forward", "host-retry.example.test.", "A")
+	if len(forward) != 1 {
+		t.Fatalf("forward records = %d, want exactly 1", len(forward))
+	}
+	if forward[0].Owner.String != "dhcp" || forward[0].OwnerRef.String != "lease-retry" {
+		t.Fatalf("forward record = %+v, want it owned by this binding", forward[0])
+	}
+	// The reverse record is now consistent with the forward one.
+	ptrs := recordsFor(t, db, "zone-reverse", "80.2.0.192.in-addr.arpa.", "PTR")
+	if len(ptrs) != 1 {
+		t.Fatalf("reverse records = %d, want exactly 1", len(ptrs))
+	}
+	if ptrs[0].Value != "host-retry.example.test." {
+		t.Fatalf("reverse value = %q, want the forward name", ptrs[0].Value)
+	}
+
+	// A second retry is idempotent: it neither duplicates nor re-owns anything.
+	if _, err := link.ApplyOne(event); err != nil {
+		t.Fatalf("an idempotent retry failed: %v", err)
+	}
+	if got := len(recordsFor(t, db, "zone-forward", "host-retry.example.test.", "A")); got != 1 {
+		t.Fatalf("a repeated retry produced %d forward records", got)
+	}
+}
+
+// R6-020 at the queue layer: a fact whose apply failed must stay pending, so
+// the failure is visible in the queue rather than being marked done and lost.
+// Once the obstacle is gone, the same fact converges on replay.
+func TestAFailedFactStaysPendingAndConvergesOnReplay(t *testing.T) {
+	db := newLinkageDB(t)
+	seedLinkage(t, db)
+	seedLease(t, db, "lease-queue", "scope-1", "192.0.2.90", "aa:bb:cc:dd:ee:90",
+		"host-queue", lease.LeaseStatusActive, 1, leaseEndTime(t))
+	if _, err := db.Exec(`
+		INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, owner)
+		VALUES ('queue-blocker', 'zone-reverse', '90.2.0.192.in-addr.arpa.', 'PTR',
+			'other.example.', 600, 1, 'api')`); err != nil {
+		t.Fatal(err)
+	}
+
+	inbox, err := facts.NewObservationOutbox(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := NewDNSLink(Same(db), nil)
+	consumer, err := NewDNSFactsConsumer(link, inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload, err := json.Marshal(dnsLeaseFact{
+		Action: "bind", LeaseID: "lease-queue", ScopeID: "scope-1",
+		IP: "192.0.2.90", MAC: "aa:bb:cc:dd:ee:90",
+		Hostname: "host-queue", Generation: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := inbox.Enqueue(ctx, facts.Envelope{
+		EventID: "evt-queue", Version: 1, Entity: "dhcp_lease", Action: "bind",
+		Generation: 1, Sequence: 1, Source: "test",
+		OccurredAt: time.Now().UTC(), PayloadVersion: 1, Payload: payload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The apply fails and the fact must remain visible in the queue.
+	if _, _, err := consumer.Tick(ctx); err == nil {
+		t.Fatal("a blocked apply was reported as consumed")
+	}
+	pending, err := inbox.Pending(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 {
+		t.Fatalf("pending facts = %d, want the failed one to stay visible", len(pending))
+	}
+
+	// The obstacle goes away; the same fact now converges.
+	if _, err := db.Exec(`DELETE FROM dns_records WHERE id = 'queue-blocker'`); err != nil {
+		t.Fatal(err)
+	}
+	consumed, _, err := consumer.Tick(ctx)
+	if err != nil {
+		t.Fatalf("replay failed: %v", err)
+	}
+	if !consumed {
+		t.Fatal("the replay did not consume the fact")
+	}
+	pending, err = inbox.Pending(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("pending facts after convergence = %d, want 0", len(pending))
+	}
+	if rows := recordsFor(t, db, "zone-forward", "host-queue.example.test.", "A"); len(rows) != 1 {
+		t.Fatalf("forward records after replay = %d, want 1", len(rows))
+	}
+	if rows := recordsFor(t, db, "zone-reverse", "90.2.0.192.in-addr.arpa.", "PTR"); len(rows) != 1 {
+		t.Fatalf("reverse records after replay = %d, want 1", len(rows))
 	}
 }

@@ -726,6 +726,27 @@ class M2:
                       "a renewed owner's record and a manually managed record untouched"),
             passed=True))
 
+        # R6-020: a partial DDNS failure must not double-overwrite what worked,
+        # must converge once the obstacle is gone, and must stay visible.
+        ddns_log = self.root / "m2-v6-ddnspartial-tests.json"
+        ddns_cmd = (["docker", "run", "--rm", "--network", "none",
+                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                     "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                     "go", "test", "-p", "1", "-count=1", "-json",
+                     "./internal/dhcp"],
+                    ddns_log)
+        self.results.append(self.emit(
+            "R6-020::main", commands=[ddns_cmd], artifacts=[ddns_log],
+            observed=("with the reverse name blocked by a manual PTR, the apply fails visibly "
+                      "and leaves no half-published forward record; the fact stays pending in "
+                      "the queue so the failure is observable rather than marked done; once the "
+                      "obstacle is removed the same fact converges on replay to exactly one "
+                      "forward record owned by this binding at this generation and one reverse "
+                      "record pointing at the forward name; a repeated retry is idempotent and "
+                      "neither duplicates nor re-owns anything"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -746,7 +767,8 @@ class M2:
                                       "R6-014::main", "R8-011::main", "R9-019::main",
                                       "R6-012::main", "R12-005::main",
                                       "R8-016::main", "R6-016::main",
-                                      "R12-006::main", "R8-017::main")):
+                                      "R12-006::main", "R8-017::main",
+                                      "R6-020::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
