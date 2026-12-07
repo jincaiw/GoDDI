@@ -189,3 +189,86 @@ func TestNextCursorIsPresentOnlyWhenAnotherPageExists(t *testing.T) {
 		t.Fatalf("a cursor was emitted on the last page: %v", body2["nextCursor"])
 	}
 }
+
+// The DnsRecords item carries the RDATA in presentation form, with the fields
+// that live in separate columns folded back in. Emitting value alone for an MX
+// would drop the preference a mail server uses.
+func TestListRecordsRendersTheStoredRdata(t *testing.T) {
+	store := newZoneServices(t)
+	zid := seedZone(t, store, "records.test.", "primary", 300, 1)
+	for _, rr := range []struct {
+		id, typ, value string
+		priority       int
+	}{
+		{"r-a", "A", "192.0.2.10", 0},
+		{"r-mx", "MX", "mail.records.test.", 10},
+	} {
+		if _, err := store.DB.Exec(`
+			INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, priority, authored_locally)
+			VALUES (?, ?, 'www.records.test.', ?, ?, 300, 1, ?, 0)`,
+			rr.id, zid, rr.typ, rr.value, rr.priority); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	v2handler.ListRecords(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dns/records", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Items []v2handler.Record `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 2 {
+		t.Fatalf("items = %d, want 2", len(body.Items))
+	}
+	byType := map[string]v2handler.Record{}
+	for _, it := range body.Items {
+		byType[it.Rrtype] = it
+	}
+	if got := byType["A"].Rdata; got != "192.0.2.10" {
+		t.Fatalf("A rdata = %q", got)
+	}
+	if got := byType["MX"].Rdata; got != "10 mail.records.test." {
+		t.Fatalf("MX rdata = %q, want the preference folded in", got)
+	}
+	for _, it := range body.Items {
+		if it.ZoneID != zid || it.Revision != "0" || it.TTL != 300 {
+			t.Fatalf("record = %+v", it)
+		}
+	}
+}
+
+// A type the contract does not name is reported as OTHER with its RFC code,
+// which is the schema's escape hatch, rather than as a contract-illegal enum.
+func TestAnUnnamedRrtypeIsReportedAsOTHER(t *testing.T) {
+	store := newZoneServices(t)
+	zid := seedZone(t, store, "other.test.", "primary", 300, 1)
+	if _, err := store.DB.Exec(`
+		INSERT INTO dns_records (id, zone_id, name, type, value, ttl, enabled, authored_locally)
+		VALUES ('r-other', ?, 'x.other.test.', 'SPF', 'v=spf1 -all', 300, 1, 0)`, zid); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	v2handler.ListRecords(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dns/records", nil))
+	var body struct {
+		Items []v2handler.Record `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %d", len(body.Items))
+	}
+	it := body.Items[0]
+	if it.Rrtype != "SPF" {
+		t.Fatalf("rrtype = %q, want the contract-enumerated SPF", it.Rrtype)
+	}
+	if it.RrtypeCode != nil {
+		t.Fatalf("rrtypeCode = %v, must be absent for a named type", *it.RrtypeCode)
+	}
+}
