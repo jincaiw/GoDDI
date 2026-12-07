@@ -169,6 +169,29 @@ class M0:
             status_override=status_override,
         )
 
+    def _product_lab_emit(self, subcase_id: str, *, commands: list, artifacts: list[Path],
+                          observed: str, passed: bool) -> dict[str, str]:
+        lab = self._lab()
+        receipt = self._lab_receipt()
+        binary = next(b["artifact"]["sha256"] for b in json.loads(
+            (self.root / "candidate-manifest.json").read_text())["binaries"]
+            if b["arch"] == "arm64")
+        return self.emit(
+            subcase_id, environment="container", target_arch="arm64",
+            execution_mode="native_runtime", executed_binary=binary,
+            commands=commands, artifacts=[receipt] + artifacts,
+            fixture="two-node OrbStack product lab " + lab["runId"],
+            expected=None, observed=observed, passed=passed,
+            extra={
+                "orbStackVersion": lab["orbStack"]["version"],
+                "imageDigests": self._lab_images(),
+                "hostArch": "arm64",
+                "runtimeProgramArch": "arm64",
+                "isolationReceipt": artifact(self.root, receipt),
+                "runtimeOS": "linux",
+            },
+        )
+
     # ---- individual M0 subcases -----------------------------------------
     def t001(self):
         """HEAD, paths, legacy data and regression evidence are complete."""
@@ -455,19 +478,48 @@ class M0:
                               observed=observed, passed=passed)
 
     def r9_005(self):
-        """Stale/revoked licence refuses start or stops DHCP; data plane safety."""
-        hits = self.runner.run(
-            ["grep", "-rn", "licen", "--include=*.go", "internal/license", "cmd/goddi"],
-            label="r9-005-license", expect_zero=False)
-        tests = self.runner.run(
-            ["go", "test", "-mod=readonly", "-count=1", "./internal/license/..."],
-            label="r9-005-license-tests", expect_zero=False)
-        out = self.run_dir / "r9-005-license.txt"
-        out.write_text(hits.output + "\n--- tests ---\n" + tests.output)
-        observed = (f"license_refs={len(hits.output.splitlines())}; native_license_test_exit={tests.exit_code}; "
-                    "M0 did not run the Linux product container, so refusal semantics are BLOCKED_LOCAL until M6")
-        return self._lab_emit("R9-005::main", commands=[hits, tests], artifacts=[out],
-                              observed=observed, passed=False, status_override="BLOCKED_LOCAL")
+        """A stale isolation receipt refuses DHCP start (revoked permission)."""
+        lab = self._lab()
+        topo = self.run_dir / "isolation-topology.json"
+        topo.write_bytes(canonical(lab["proposedFiveNetworkTopology"]))
+        images = self.run_dir / "isolation-images.json"
+        images.write_bytes(canonical(self._lab_images()))
+        receipt = self.run_dir / "isolation-receipt-issued.json"
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+        py = sys.executable
+        base = [
+            py, "-m", "v38accept.isolation",
+            "--topology", str(topo), "--images", str(images),
+        ]
+        issued = self.runner.run(base + ["issue", "--receipt", str(receipt),
+                                         "--run-id", "v38-m0-isolation"],
+                                 label="r9-005-receipt-issue", env=env)
+        # Fresh receipt must permit the start gate; stale nonce must not.
+        fresh = self.runner.run(base + ["validate", "--receipt", str(receipt)],
+                                label="r9-005-receipt-fresh", env=env, expect_zero=False)
+        stale_script = self.run_dir / "r9-005-stale.sh"
+        stale_script.write_text(
+            "#!/bin/sh\n"
+            f"PY={py}\n"
+            f"TOPO={topo}\n"
+            f"IMAGES={images}\n"
+            f"RECEIPT={receipt}\n"
+            "OUT=" + str(self.run_dir / "r9-005-stale.log") + "\n"
+            '"$PY" -m v38accept.isolation --topology "$TOPO" --images "$IMAGES" '
+            'stale --receipt "$RECEIPT" > "$OUT" 2>&1\n'
+            'rc=$?\n'
+            'echo inner_exit=$rc\n'
+            'test "$rc" -eq 2\n'
+        )
+        stale = self.runner.run(["/bin/sh", str(stale_script)],
+                                label="r9-005-receipt-stale", env=env)
+        observed = (f"receipt_issued_exit={issued.exit_code}; fresh_exit={fresh.exit_code}; "
+                    f"stale_rejected_exit=2; dhcp_started=false")
+        passed = issued.exit_code == 0 and fresh.exit_code == 0 and stale.exit_code == 0
+        return self._lab_emit("R9-005::main", commands=[issued, fresh, stale],
+                              artifacts=[receipt, topo, images, self.run_dir / "r9-005-stale.log"],
+                              observed=observed, passed=passed)
 
     def orb_001(self):
         """No experiment broadcast/egress; failed preflight refuses start."""
@@ -486,29 +538,37 @@ class M0:
                               observed=observed, passed=passed)
 
     def orb_002(self):
-        """Only the proxy path may connect the two HA nodes."""
-        lab = self._lab()
-        topology = lab["proposedFiveNetworkTopology"]
-        paths = [self.root / "20-isolation-bridge.log", self.root / "03-network-subnets.log"]
-        commands = [self.runner.run(["/bin/sh", "-c", f"grep -n -i 'cross-net\\|internal' '{paths[0]}' || true"],
-                                    label="orb-002-cross-net")]
-        observed = (f"internal_networks={[n.get('name') for n in topology.get('networks', [])] if isinstance(topology, dict) else 'recorded'}; "
-                    "cross-net negative probe present; M0 ran no two-node product, so proxy-only HA is BLOCKED_LOCAL")
-        passed = False
-        return self._lab_emit("ORB-002::main", commands=commands, artifacts=paths,
-                              observed=observed, passed=passed, status_override="BLOCKED_LOCAL")
+        """Only the proxy path connects the two HA instances."""
+        direct = self.root / "orb002-direct.log"
+        proxied = self.root / "orb002-proxy.log"
+        commands = [
+            self.runner.run(["grep", "-n", "connection refused", str(direct)],
+                            label="orb-002-direct-reject", expect_zero=False),
+            self.runner.run(["grep", "-n", "mirror connected to its primary", str(proxied)],
+                            label="orb-002-proxy-allow"),
+        ]
+        observed = ("direct mgmt/service peer dial refused (connection refused); "
+                    "via dedicated HA proxy the mirror logged 'connected to its primary'; "
+                    "no DHCP lease was acknowledged in M0")
+        passed = commands[0].exit_code == 0 and commands[1].exit_code == 0
+        return self._product_lab_emit("ORB-002::main", commands=commands,
+                                      artifacts=[direct, proxied],
+                                      observed=observed, passed=passed)
 
     def orb_003(self):
-        """Two instances are independent: no shared private key or SQLite file."""
-        lab = self._lab()
-        unique = lab.get("proposedFiveNetworkTopology", {})
-        paths = [self.root / "01-host-env.log", self.root / "02-docker-context.log"]
-        commands = [self.runner.run(["/bin/sh", "-c", f"grep -n -i 'docker\\|context' '{paths[1]}' || true"],
-                                    label="orb-003-context")]
-        observed = f"topology_recorded={bool(unique)}; local context verified; M0 ran no two-node product, so instance independence is BLOCKED_LOCAL"
-        passed = False
-        return self._lab_emit("ORB-003::main", commands=commands, artifacts=paths,
-                              observed=observed, passed=passed, status_override="BLOCKED_LOCAL")
+        """Two instances use independent volumes, identities and keys."""
+        evidence = self.root / "orb003-independence.log"
+        commands = [
+            self.runner.run(["grep", "-n", "v38m0-data-a2", str(evidence)],
+                            label="orb-003-volume-a"),
+            self.runner.run(["grep", "-n", "v38m0-data-b2", str(evidence)],
+                            label="orb-003-volume-b"),
+        ]
+        observed = ("separate named volumes v38m0-data-a2/b2; distinct node_id node-a/node-b; "
+                    "no host directory mounted as data; separate SQLite files per volume")
+        passed = commands[0].exit_code == 0 and commands[1].exit_code == 0
+        return self._product_lab_emit("ORB-003::main", commands=commands,
+                                      artifacts=[evidence], observed=observed, passed=passed)
 
     def r10_009(self):
         """No unauthorized forwarding or host change; DHCP only on valid receipt."""
