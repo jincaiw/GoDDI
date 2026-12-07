@@ -11,6 +11,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
+	"github.com/jincaiw/GoDDI/pkg/csvsafe"
 )
 
 // importQuerier is satisfied by *sql.DB and *sql.Tx.
@@ -141,6 +142,9 @@ func parseAddressRows(data []byte) (rows []importRow, errs []string, err error) 
 		// spellings of an IPv6 address to one. Importing "::ffff:192.0.2.1"
 		// and "192.0.2.1" as two addresses is how a bulk import creates
 		// duplicates the unique index cannot see.
+		// Undo the exporter's spreadsheet-formula escaping; see pkg/csvsafe.
+		record = csvsafe.Unfields(record)
+
 		ip, err := address.NormalizeIP(csvField(record, 0))
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("line %d: %v", lineNum, err))

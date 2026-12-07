@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"errors"
+	"github.com/jincaiw/GoDDI/pkg/csvsafe"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -104,14 +105,14 @@ func ExportDNSQueryLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := dnsquerylog.StreamQueryLogsContext(ctx, DNSServices.DB, filters, maxExportRows, func(e dnsquerylog.QueryLogEntry) error {
-		if err := cw.Write([]string{
+		if err := cw.Write(csvsafe.Fields([]string{
 			e.CreatedAt, e.ClientIP, strconv.Itoa(e.ClientPort), e.Protocol,
 			e.QueryName, e.QueryType, e.ResponseCode,
 			strconv.FormatFloat(e.ResponseTimeMs, 'f', -1, 64),
 			e.Upstream,
 			strconv.FormatBool(e.Cached),
 			strconv.FormatBool(e.Blocked),
-		}); err != nil {
+		})); err != nil {
 			return err
 		}
 		cw.Flush()

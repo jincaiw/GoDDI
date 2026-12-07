@@ -3,6 +3,7 @@ package zone
 import (
 	"encoding/csv"
 	"fmt"
+	"github.com/jincaiw/GoDDI/pkg/csvsafe"
 	"io"
 	"sort"
 	"strconv"
@@ -518,6 +519,11 @@ func (m *RecordManager) importRecordsCSV(zoneID string, csvData []byte, dryRun b
 			return fmt.Errorf("CSV record has %d columns; at most 9 are supported", len(record))
 		}
 
+		// The exporter escapes spreadsheet formula prefixes, so the importer has
+		// to undo that or a round trip through CSV changes the record it was
+		// meant to carry (an owner "@" would come back as "'@").
+		record = csvsafe.Unfields(record)
+
 		name := normalizeRecordName(record[0], zone.Name)
 		if !recordNameInZone(name, zone.Name) {
 			return fmt.Errorf("CSV record owner %q is outside zone %q", record[0], zone.Name)
@@ -818,8 +824,8 @@ func (m *RecordManager) ExportRecordsCSV(zoneID string) ([]byte, error) {
 		if !ok {
 			return nil, fmt.Errorf("record owner %q is outside zone %q", r.Name, zone.Name)
 		}
-		if err := w.Write([]string{name, r.Type, r.Value, strconv.Itoa(r.TTL), strconv.Itoa(r.Priority),
-			strconv.Itoa(r.Weight), strconv.Itoa(r.Port), strconv.Itoa(r.Flag), r.Tag}); err != nil {
+		if err := w.Write(csvsafe.Fields([]string{name, r.Type, r.Value, strconv.Itoa(r.TTL), strconv.Itoa(r.Priority),
+			strconv.Itoa(r.Weight), strconv.Itoa(r.Port), strconv.Itoa(r.Flag), r.Tag})); err != nil {
 			return nil, err
 		}
 	}

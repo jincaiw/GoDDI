@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"fmt"
+	"github.com/jincaiw/GoDDI/pkg/csvsafe"
 	"log/slog"
 
 	"github.com/google/uuid"
@@ -130,7 +131,7 @@ func (ie *ImportExport) ExportAddressesCSV(subnetID string) ([]byte, error) {
 			slog.Warn("ipam: failed to scan address row during export", "error", err)
 			continue
 		}
-		writer.Write([]string{ip, status, mac, hostname, owner, device, location, description})
+		writer.Write(csvsafe.Fields([]string{ip, status, mac, hostname, owner, device, location, description}))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating addresses for export: %w", err)
@@ -170,7 +171,7 @@ func (ie *ImportExport) ExportSubnetsCSV(spaceID string) ([]byte, error) {
 			slog.Warn("ipam: failed to scan subnet row during export", "error", err)
 			continue
 		}
-		writer.Write([]string{name, cidr, vlanID, location, description})
+		writer.Write(csvsafe.Fields([]string{name, cidr, vlanID, location, description}))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating subnets for export: %w", err)
