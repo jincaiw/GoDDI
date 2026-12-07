@@ -2020,3 +2020,19 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **M1 状态**：**28/28 PASS_LOCAL**。`MAC-003` 由真实 failpoint 矩阵补齐：4 个阶段（before_commit / after_commit_before_ack / before_send / after_send_before_receipt）各 20 次固定 seed kill，加 100 次随机 kill，共 180 次；每个子进程都被 SIGKILL 终止（harness 断言 everyChildKilled=true）；重开真实文件后 `integrity_check=ok`、已记录承诺 missing=0、未尝试行 unattempted=0、重复地址 0。
 - **候选**：`candidateSha256` 见 `.agents/v38/evidence/gate-status.json`；浏览器 24 套件 `TOTAL_FAILS=0`、e2e 4+8 全绿均在新候选上复跑。
 - **边界**：真实硬件掉电/介质耐久仍属 PROD；实验室容器与卷已清理。
+
+## 1bu. V3.8 M2 DHCP wire（2026-12-07，任务 task/v38-local-complete）
+
+- **发现并修复的真实缺陷 1（严重）**：DHCP 回复从通配套接字发出，Linux 上 `255.255.255.255` 无路由，实测 `sendto: network is unreachable`，**任何客户端都拿不到地址**；同时单套接字 + 每接口一个读协程无法判断报文到达接口，而接口决定可用 scope。修复：收发两个方向都携带 IPv4 control message（接口 + 源地址），非 IPv4 连接保持原路径（单元测试的回环套接字不受影响）。新增 5 个测试固定该契约。
+- **发现并修复的真实缺陷 2**：仅用 CIDR 创建的 scope 不写 `subnet_mask`，回复缺 option 1，客户端把地址配成 `/0`（整个 IPv4 空间都当 on-link）。修复：mask 由创建时的 CIDR 推导，显式 mask 仍优先；新增 2 个测试。
+- **真实 wire 证据（Linux 容器，独立客户端，非服务端代码）**：
+  - DORA：OFFER → ACK，`yiaddr=10.77.3.100`、`lease=600s`、`option1=ffffff00`、`server=10.77.3.2`。
+  - 同 MAC 重发：同一地址，无第二行租约。
+  - 池外 REQUEST → **NAK**；子网外 REQUEST → **NAK**。
+  - 中继 DISCOVER（giaddr 10.77.3.9）→ OFFER 回中继。
+  - 真实 `udhcpc`：`lease of 10.77.3.102 obtained`，`inet 10.77.3.102/24`。
+  - 租约表：active 地址无重复。
+- **M2 状态（诚实）**：**14/71 PASS_LOCAL**，57 BLOCKED_LOCAL。已通过的是 DORA/续租/负例/中继/租约一致性/标准字段/无重复分配等可直接观测项；DHCPv6(IA_NA/IA_PD)、Option 82 伪造、优先级矩阵、冲突探测、hold 与审计链、R6/R8/R11/R12 的细分场景尚未在本轮构造，全部如实记 BLOCKED_LOCAL。
+- **MAC-005（native）**：在 macOS 原生 `:67` 上真实启动并服务 lo0，但 macOS `lo0` 无广播地址且本账号无免密 sudo 可添加接口，回复 `network is unreachable`。字段值由容器 wire 证明，**原生投递未证明**，记 BLOCKED_LOCAL，不冒充。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4420 通过 / 0 失败 / 1 个 race-only 跳过**；候选已重建双架构 Linux ELF。
+- **边界**：实验室容器/网络/卷已清理；未 push、未合并 main。
