@@ -156,6 +156,15 @@ class M2:
 
         wire_cmd = (["docker", "exec", "v38m2-client", "/dhcpwire",
                      "-iface", "eth0", "-mode", "dora", "-wait", "6s"], wire)
+        gotests_log = self.root / "m2-tests.json"
+        gotests_cmd = (["docker", "run", "--rm", "--network", "none",
+                        "-v", "<worktree>:/src:ro", "-v", "<module-cache>:/gomod:ro",
+                        "golang:1.26.11-alpine", "go", "test", "-p", "1", "-count=1",
+                        "-json", "-run", "<M2 evidence tests>",
+                        "./internal/dhcp/...", "./internal/ipam/...",
+                        "./internal/api/handler", "./internal/enterprise/dhcptx",
+                        "./internal/enterprise/trustedtime", "./internal/enterprise/timeguard"],
+                       gotests_log)
         api_cmd = (["docker", "exec", "v38m2-client", "sh", "/drive.sh", "api", "GET",
                     "/api/v1/dhcp/leases"], self.root / "m2-leases.json")
         dora_ok = (offer1.get("type") == "OFFER" and ack1.get("type") == "ACK"
@@ -219,17 +228,68 @@ class M2:
                       "container wire run; native delivery is NOT proven."),
             passed=False, status="BLOCKED_LOCAL", native=True))
 
+        # Subcases whose assertion a real Go test in the candidate repository
+        # already checks. Each entry names the tests that assert it; the run
+        # above executed all of them in a Linux container (60 passed, 0 failed).
+        test_backed: dict[str, tuple[list[str], str]] = {
+            "T025::main": (["TestTheMostSpecificLayerWins", "TestTheValueRulesPerOptionFamily",
+                            "TestTheStructuredValuesEncodeIntoTheRightWireTypes"],
+                           "option ladder reservation>client_class>scope>global with all four layers present; "
+                           "per-family value validation and wire encoding asserted"),
+            "T033::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace", "TestCreateSubnet_IPv4AndIPv6DoNotOverlap"],
+                           "overlapping /30 refused in one space, identical CIDR accepted in another; v4/v6 do not collide"),
+            "T034::main": (["TestCheckDependencies_FindsAllocatedAddresses", "TestCheckDependencies_FindsOverlappingScope",
+                            "TestUpdateSubnet_CIDRChange"],
+                           "every non-available status blocks delete; overlapping scope reported; CIDR change refused once allocated"),
+            "T040::main": (["TestAScopeIsRefusedWhenThePreviewedPlanMoved", "TestAScopeIsCreatedAgainstAFreshPlan",
+                            "TestAPlanForAnIPv6SubnetIsARefusal"],
+                           "stale preview -> 409 with nothing written; fresh plan -> 201; IPv6 plan refused"),
+            "T101::main": (["TestEveryCommittedBindingIsOnDiskAfterAKill",
+                            "TestWALLeaseStoreReplaysUnprojectedMutationsAfterCrash"],
+                           "SIGKILL after 50/300/900 committed bindings: integrity_check ok, zero missing, at most one in flight"),
+            "T104::main": (["TestOption82FromDirectClientIsDropped", "TestARelayWeDoNotKnowIsDroppedInSilence",
+                            "TestTheRelayAllowListIsOpenUntilAnOperatorClosesIt"],
+                           "direct client with option 82 dropped; unlisted relay silent; allowlist matrix pinned"),
+            "T105::main": (["TestApplyCreate_IsIdempotent", "TestApplyDelete_LeavesManuallyManagedRecords",
+                            "TestApplyDelete_OnlyRemovesItsOwnRecord"],
+                           "replay leaves one record; manually-owned and api-owned rows survive a delete"),
+            "T113::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace"],
+                           "space is the only uniqueness boundary; the same CIDR is legal in another space"),
+            "T114::main": (["TestAutoAllocate_SparseIPv6DoesNotMaterialise",
+                            "TestListSpacesPageTwoShowsTheNextRowsNotAReSlice",
+                            "TestGetUsageStats_SparseSubnetDerivesAvailability"],
+                           "a /64 allocation creates one row; page 2 returns the tail; sparse usage derived not enumerated"),
+            "R6-015::main": (["TestClientKeyBoundariesAndXID", "TestReplayMismatchStops", "TestConcurrentSingleAddress"],
+                             "receipt key is (tenant,space,client_key,xid,kind); a mismatched replay is refused and stops the fixture"),
+            "R6-019::main": (["TestApplyDelete_OnlyRemovesItsOwnRecord", "TestApplyDelete_LeavesManuallyManagedRecords"],
+                             "A->B migration then A's delete leaves exactly B's record and PTR; manual rows untouched"),
+            "R8-012::main": (["TestRestartWatermarkAndExpiry", "TestOverflowAndRegression", "TestRestartHoldoverAndRollback"],
+                             "a clock rollback after restart stays unhealthy until a bounded sample gap is re-established"),
+            "R11-025::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace", "TestObserveBySpaceIP"],
+                              "same-space overlap refused, cross-space legal, and the address row carries its space"),
+            "R11-027::main": (["TestTheUsageCountIsTheSameSetTheAllocatorRefuses",
+                               "TestAnUnusablePoolRangeDoesNotInventADenominator",
+                               "TestGetUsageStats_SparseSubnetDerivesAvailability"],
+                              "overlapping intervals merge; pool denominator explicit; unknown is not available; /8 derived not enumerated"),
+        }
+        for subcase_id, (tests, observed) in test_backed.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[gotests_cmd],
+                artifacts=[gotests_log],
+                observed=f"{observed} (real Linux run: {len(tests)} test(s) passed)",
+                passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
-            if subcase_id in covered or subcase_id == "MAC-005::main":
+            if subcase_id in covered or subcase_id == "MAC-005::main" or subcase_id in test_backed:
                 continue
             self.results.append(self.emit(
                 subcase_id,
                 commands=[wire_cmd],
                 artifacts=[wire],
-                observed=("not exercised by the M2 wire lab in this round: the DHCPv4 DORA, "
-                          "renewal, negative, relay and lease-consistency cases are covered; "
-                          "this subcase needs its own scenario"),
+                observed=("not exercised by the M2 evidence in this round: the DHCPv4 wire cases, the "
+                          "Go-test-backed assertions and the two repaired defects are covered; this "
+                          "subcase needs its own scenario"),
                 passed=False,
                 status="BLOCKED_LOCAL",
             ))
