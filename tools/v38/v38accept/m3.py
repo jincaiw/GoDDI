@@ -212,6 +212,26 @@ PROVEN: dict[str, tuple[str, str]] = {
         "with CD=0 a bogus answer is SERVFAIL; with CD=1 the data is served but AD stays clear, so "
         "a debugging request cannot become a security assertion",
         "./internal/dns/dnssecvalidate"),
+    "T018::main": (
+        "two views holding the same name with different data do not share a cache entry: an entry "
+        "cached for one view is not served to the other, and both views keep their own address for "
+        "the same name",
+        "./internal/dns/dnsview ./internal/dns/cache"),
+    "T106::main": (
+        "the cache key carries the view, so a cached answer cannot leak across contexts; the "
+        "separator cannot appear in a name, so a crafted view name cannot collide with a crafted "
+        "query name",
+        "./internal/dns/dnsview ./internal/dns/cache"),
+    "R8-022::main": (
+        "an unknown view is refused rather than silently replaced by a default, and a query that "
+        "names no view uses the default only when one is configured; a server that has never been "
+        "told about views answers everything in the one implicit context",
+        "./internal/dns/dnsview"),
+    "R11-015::main": (
+        "a view sees only its own zones and a lookalike zone name does not slip in, so one view's "
+        "data cannot pollute another's answer; the view exposes visibility and nothing a caller "
+        "could present as a credential, because a view name is a selector rather than an identity",
+        "./internal/dns/dnsview"),
     "R12-003::main": (
         "a query with RD=0 triggers no upstream recursion and is not answered with a fabricated "
         "NXDOMAIN: it is served from the cache when possible and refused otherwise",
@@ -285,6 +305,7 @@ class M3:
         draft_log = self.root / "m3-draft-tests.json"
         partial_log = self.root / "m3-partial-tests.json"
         dnssec_log = self.root / "m3-dnssec-tests.json"
+        view_log = self.root / "m3-view-tests.json"
         for subcase_id, (observed, packages) in PROVEN.items():
             out = log
             if packages == "./internal/configdraft":
@@ -293,6 +314,8 @@ class M3:
                 out = partial_log
             elif packages == "./internal/dns/dnssecvalidate":
                 out = dnssec_log
+            elif packages == "./internal/dns/dnsview ./internal/dns/cache":
+                out = view_log
             cmd = (["docker", "run", "--rm", "--network", "none",
                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
