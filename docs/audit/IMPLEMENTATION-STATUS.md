@@ -2346,3 +2346,16 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   3. `xid` 为 NULL 时扫描到 `string` 失败——**整个快照对普通已承诺租约失败**（错误日志 `converting NULL to string is unsupported`）。
 - **真实 Linux 测试**：456 个测试 pass、0 失败（`m2-v6-selection-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4575 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ck. V3.8 RFC 状态矩阵与发送许可（2026-12-07，任务 task/v38-local-complete）
+
+- **R8-016 非法组合**：RFC 2131 §4.3.2 规定每个状态携带哪些字段。原分类器接受混合字段的消息，并按它先读到的字段作答。现对三种矛盾组合**静默**：
+  - server-id + ciaddr（SELECTING 禁止 ciaddr）
+  - ciaddr + requested-ip（RENEWING/REBINDING 禁止 option 50）
+  - server-id 但无 requested-ip
+  - NAK 会让客户端丢弃可能有效的绑定，ACK 会基于自相矛盾的消息承诺地址；三种良构状态仍正常服务。
+- **R6-016 发送许可**：原授权守卫只在写入前**检查一次**，无法表达「handler 已持有许可时围栏启动」。
+  - `SendPermitGate`：围栏后新许可被拒且**不授予任何东西**；已持有的许可在 socket 检查点被撤销；**排空 receipt 仅在所有许可释放后**才到达。
+  - **开发中修正的真实缺陷**：围栏生效时 `Acquire` 拒绝返回 nil，被当成「无许可模型」而走旧路径，**围栏节点仍会发包**。现区分「无 gate」与「gate 拒绝」，拒绝即静默。
+- **真实 Linux 测试**：179 个测试 pass、0 失败（`m2-v6-state-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4585 通过 / 0 失败 / 1 个 race-only 跳过**。
