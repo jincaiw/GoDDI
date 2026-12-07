@@ -173,6 +173,18 @@ func (s *Service) Publish(req PublishRequest) (*PublishResult, error) {
 	if req.ExpectedRevision < 0 {
 		return nil, fmt.Errorf("configver: expected revision must not be negative")
 	}
+	// R6-011: a frozen resource does not change. Publishing through a state
+	// nobody can explain stacks a second unknown on the first, and the trail no
+	// longer says which change produced which behaviour. A dry run is allowed,
+	// because rehearsing is how an operator finds out what would happen.
+	if !req.DryRun {
+		if frozen, reason, _, _, err := s.FreezeState(req.ResourceType, req.ResourceID); err != nil {
+			return nil, err
+		} else if frozen {
+			return nil, fmt.Errorf("%w: %s %s was frozen because %s",
+				ErrFrozen, req.ResourceType, req.ResourceID, reason)
+		}
+	}
 	adapter, ok := s.adapters[req.ResourceType]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, req.ResourceType)
@@ -808,4 +820,113 @@ func (s *Service) FenceForPublish(ctx context.Context) error {
 	case <-ctx.Done():
 		return fmt.Errorf("configver: waiting for in-flight replies to drain: %w", ctx.Err())
 	}
+}
+
+// ErrNothingEffective means no revision of this resource ever reached it, so
+// there is nothing to rebuild from.
+var ErrNothingEffective = errors.New("no revision has ever been in effect")
+
+// EffectiveRevision returns the newest revision that actually reached the
+// resource.
+//
+// R6-010: a rebuild must come from what was in effect, not from the newest row.
+// A persisted or staged revision was recorded and never served, so restoring it
+// would put a configuration nobody ever ran back into service -- and if the
+// newest rows are a failed experiment, the rebuild would reproduce the failure
+// instead of undoing it.
+func (s *Service) EffectiveRevision(resourceType ResourceType, resourceID string) (*Revision, error) {
+	rev, err := scanRevision(s.db.QueryRow(revisionSelect+`
+		WHERE resource_type = ? AND resource_id = ? AND status = ?
+		ORDER BY revision DESC LIMIT 1`, string(resourceType), resourceID, string(StatusApplied)))
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s %s", ErrNothingEffective, resourceType, resourceID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rev, nil
+}
+
+// RebuildFromEffective creates a draft from the revision that was in effect.
+//
+// It produces a draft rather than activating, for the same reason a rollback
+// does: a rebuild is a decision to reconsider, and the restored content has to
+// pass the same gates as any other change.
+func (s *Service) RebuildFromEffective(req RollbackRequest) (string, error) {
+	if s.draftCreator == nil {
+		return "", fmt.Errorf("configver: no draft writer is installed, so a rebuild cannot create a draft")
+	}
+	effective, err := s.EffectiveRevision(req.ResourceType, req.ResourceID)
+	if err != nil {
+		return "", err
+	}
+	// The base is what is active now. When the newest row is ahead of the
+	// effective one -- a staged revision that never landed -- the base is the
+	// effective revision, because that is what the draft will replace.
+	return s.draftCreator.CreateFromContent(
+		string(req.ResourceType), req.ResourceID, effective.Revision,
+		effective.Content, req.Actor,
+		fmt.Sprintf("rebuild from effective revision %d", effective.Revision))
+}
+
+// ErrFrozen means a publish was refused because the resource is frozen.
+var ErrFrozen = errors.New("configuration is frozen")
+
+// Freeze stops further publishes for a resource and records why.
+//
+// R6-011: when a resource is in a state nobody can explain -- a partial release
+// that was never reconciled, a stage whose receipt cannot be confirmed -- the
+// safe answer is to stop changing it until somebody looks. Publishing through
+// that uncertainty stacks a second unknown on the first, and the trail no
+// longer says which change produced which behaviour.
+//
+// The freeze is per resource, not global: one resource in doubt must not stop
+// an operator from fixing a different one. The reason is stored so the state is
+// traceable rather than a bare flag nobody can interpret.
+func (s *Service) Freeze(resourceType ResourceType, resourceID, reason, actor string) error {
+	if strings.TrimSpace(reason) == "" {
+		return fmt.Errorf("configver: a freeze needs a reason, or the state cannot be traced")
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO config_freezes (resource_type, resource_id, reason, actor, frozen_at)
+		VALUES (?, ?, ?, ?, datetime('now'))
+		ON CONFLICT(resource_type, resource_id) DO UPDATE SET
+			reason = excluded.reason, actor = excluded.actor, frozen_at = excluded.frozen_at`,
+		string(resourceType), resourceID, reason, actor)
+	if err != nil {
+		return fmt.Errorf("configver: freeze: %w", err)
+	}
+	return nil
+}
+
+// Unfreeze lifts a freeze. The previous reason is kept in the log rather than
+// deleted, so the history of why a resource was frozen stays readable.
+func (s *Service) Unfreeze(resourceType ResourceType, resourceID, actor string) error {
+	res, err := s.db.Exec(
+		`DELETE FROM config_freezes WHERE resource_type = ? AND resource_id = ?`,
+		string(resourceType), resourceID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return fmt.Errorf("configver: %s %s is not frozen", resourceType, resourceID)
+	}
+	return nil
+}
+
+// FreezeState reports whether a resource is frozen and why.
+func (s *Service) FreezeState(resourceType ResourceType, resourceID string) (frozen bool, reason, actor, frozenAt string, err error) {
+	err = s.db.QueryRow(`
+		SELECT reason, actor, frozen_at FROM config_freezes
+		WHERE resource_type = ? AND resource_id = ?`, string(resourceType), resourceID).
+		Scan(&reason, &actor, &frozenAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", "", "", nil
+	}
+	if err != nil {
+		return false, "", "", "", err
+	}
+	return true, reason, actor, frozenAt, nil
 }

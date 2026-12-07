@@ -1499,3 +1499,183 @@ func TestNoFenceMeansNoWaiting(t *testing.T) {
 		t.Fatalf("an unfenced publish waited: %v", err)
 	}
 }
+
+// R6-010: a rebuild must come from what was in effect, not from the newest row.
+// A persisted or staged revision was recorded and never served, so restoring it
+// would put a configuration nobody ever ran back into service.
+func TestARebuildUsesTheEffectiveRevisionNotTheNewest(t *testing.T) {
+	db := newTestDB(t)
+	svc, adapter := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	drafts := &recordingDrafts{}
+	svc.SetDraftCreator(drafts)
+
+	// Revision 1 lands.
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	forceDue(t, db)
+	if _, err := svc.DrainOutbox(10); err != nil {
+		t.Fatal(err)
+	}
+
+	// Revision 2 is recorded but never reaches the resource.
+	adapter.failApply(errors.New("database is read-only"))
+	publishScope(t, svc, "scope-1", 1,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.250" }))
+	for i := 0; i < ReleaseMaxAttempts; i++ {
+		forceDue(t, db)
+		if _, err := svc.DrainOutbox(10); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	effective, err := svc.EffectiveRevision(ResourceDHCPScope, "scope-1")
+	if err != nil {
+		t.Fatalf("effective revision: %v", err)
+	}
+	if effective.Revision != 1 {
+		t.Fatalf("effective revision = %d, want 1 (revision 2 never served)", effective.Revision)
+	}
+
+	if _, err := svc.RebuildFromEffective(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+	}); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	if len(drafts.calls) != 1 {
+		t.Fatalf("draft calls = %d, want 1", len(drafts.calls))
+	}
+	if drafts.calls[0].base != 1 {
+		t.Fatalf("rebuild base = %d, want the effective revision 1", drafts.calls[0].base)
+	}
+	if !strings.Contains(drafts.calls[0].content, "192.0.2.200") {
+		t.Fatalf("the rebuild did not carry the effective content: %s", drafts.calls[0].content)
+	}
+}
+
+// A resource that never reached its target has nothing to rebuild from, and
+// saying so is better than restoring a configuration nobody ran.
+func TestARebuildWithNothingEffectiveSaysSo(t *testing.T) {
+	db := newTestDB(t)
+	svc, adapter := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	svc.SetDraftCreator(&recordingDrafts{})
+	adapter.failApply(errors.New("database is read-only"))
+
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	for i := 0; i < ReleaseMaxAttempts; i++ {
+		forceDue(t, db)
+		if _, err := svc.DrainOutbox(10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.RebuildFromEffective(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+	}); !errors.Is(err, ErrNothingEffective) {
+		t.Fatalf("err = %v, want ErrNothingEffective", err)
+	}
+}
+
+// R6-011: a frozen resource does not change, and the freeze carries a reason so
+// the state is traceable rather than a bare flag nobody can interpret.
+func TestAFrozenResourceRefusesAPublishAndSaysWhy(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+
+	if err := svc.Freeze(ResourceDHCPScope, "scope-1", "partial release never reconciled", "alice"); err != nil {
+		t.Fatalf("freeze: %v", err)
+	}
+	frozen, reason, actor, at, err := svc.FreezeState(ResourceDHCPScope, "scope-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !frozen || reason == "" || actor != "alice" || at == "" {
+		t.Fatalf("freeze state = (%v, %q, %q, %q)", frozen, reason, actor, at)
+	}
+
+	_, err = svc.Publish(PublishRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+		Content:          scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }),
+		ExpectedRevision: 0, Actor: "alice",
+	})
+	if !errors.Is(err, ErrFrozen) {
+		t.Fatalf("publish on a frozen resource err = %v, want ErrFrozen", err)
+	}
+	// The reason has to reach the caller, or the operator cannot act on it.
+	if !strings.Contains(err.Error(), "partial release never reconciled") {
+		t.Fatalf("the refusal does not carry the reason: %v", err)
+	}
+}
+
+// A freeze needs a reason, or it is a state nobody can trace.
+func TestAFreezeWithoutAReasonIsRefused(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	if err := svc.Freeze(ResourceDHCPScope, "scope-1", "   ", "alice"); err == nil {
+		t.Fatal("a freeze without a reason was accepted")
+	}
+}
+
+// The freeze is per resource: one resource in doubt must not stop an operator
+// from fixing a different one.
+func TestAFreezeDoesNotStopAnotherResource(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	seedScope(t, db, "scope-2")
+	if err := svc.Freeze(ResourceDHCPScope, "scope-1", "under investigation", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(PublishRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-2",
+		Content:          scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }),
+		ExpectedRevision: 0, Actor: "alice",
+	}); err != nil {
+		t.Fatalf("a freeze on one resource stopped another: %v", err)
+	}
+}
+
+// A dry run is allowed while frozen: rehearsing is how an operator finds out
+// what would happen before lifting the freeze.
+func TestADryRunIsAllowedWhileFrozen(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	if err := svc.Freeze(ResourceDHCPScope, "scope-1", "under investigation", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Publish(PublishRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+		Content:          scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }),
+		ExpectedRevision: 0, Actor: "alice", DryRun: true,
+	}); err != nil {
+		t.Fatalf("a dry run was refused while frozen: %v", err)
+	}
+}
+
+// Lifting the freeze restores publishing, and lifting one that is not in place
+// says so rather than pretending.
+func TestUnfreezingRestoresPublishing(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	if err := svc.Freeze(ResourceDHCPScope, "scope-1", "under investigation", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Unfreeze(ResourceDHCPScope, "scope-1", "alice"); err != nil {
+		t.Fatalf("unfreeze: %v", err)
+	}
+	if _, err := svc.Publish(PublishRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+		Content:          scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }),
+		ExpectedRevision: 0, Actor: "alice",
+	}); err != nil {
+		t.Fatalf("publishing did not resume after unfreeze: %v", err)
+	}
+	if err := svc.Unfreeze(ResourceDHCPScope, "scope-1", "alice"); err == nil {
+		t.Fatal("unfreezing a resource that is not frozen was accepted")
+	}
+}
