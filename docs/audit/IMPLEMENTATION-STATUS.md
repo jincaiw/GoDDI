@@ -2979,3 +2979,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `POST /api/v2/dns/forwarders`（累计 63 个操作），走 `CreateInDraft`；在线表在 validate/publish 前**不受影响**。
 - 契约 transport 枚举与产品支持集合**完全一致**，含 `doq`，故五个值全部接受。测试**逐个覆盖**——拒绝 doq 会静默移除产品已有的加密传输。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4822 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1em. V3.8 草案内创建 subnet（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/ipam/subnets`（累计 64 个操作），走 `CreateInDraft`；在线 subnet 表在 validate/publish 前**不受影响**。
+- 非法 CIDR **写入时拒绝**：前缀无效的子网无法从中分配，否则只会在运营以为已成功起草后、于 publish 时才暴露。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4824 通过 / 0 失败 / 1 个 race-only 跳过**。
