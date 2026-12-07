@@ -2874,3 +2874,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - `state` 映射存储 status 到契约枚举。**`conflict` 被排除**——它不是稳定可见状态，而是**需要运营决策的情况**，契约无对应值；标成其他状态会掩盖需要处理的冲突。
 - `version` 来自 lease 的 `generation`。**`epoch` 是经注入 reader 从租约面 store 读取的真实 HA owner epoch**。从控制面库读会永远得到 0（因为 `dataplane_meta` 在另一 plane），把该 0 报成真实 epoch 是**虚假声明**。未安装 reader 时端点拒绝，而非编造 epoch。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4796 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1e8. V3.8 四个 v2 详情读（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/security/users/{id}`、`security/roles/{id}`、`audit/events/{id}`、`dhcp/leases/{id}`（累计 48 个操作）。
+- 每个都在契约要求而产品无法诚实提供的字段处**拒绝而非编造**：
+  - 链建立前的审计事件**无记录的完整性链接** → 404，而非重算 hash 返回；
+  - `conflict` 租约**需运营决策**且无契约状态 → 404，而非误标。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4800 通过 / 0 失败 / 1 个 race-only 跳过**。
