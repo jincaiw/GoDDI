@@ -232,6 +232,16 @@ PROVEN: dict[str, tuple[str, str]] = {
         "data cannot pollute another's answer; the view exposes visibility and nothing a caller "
         "could present as a credential, because a view name is a selector rather than an identity",
         "./internal/dns/dnsview"),
+    "R8-007::main": (
+        "a rollback creates a draft bound to the currently active revision and activates nothing: "
+        "the live resource keeps its value and the release queue stays empty, because a rollback is "
+        "a decision to reconsider rather than a decision to activate",
+        "./internal/configver ./internal/configdraft"),
+    "R8-010::main": (
+        "a publish fences new replies and waits for the ones already in flight, and the wait is "
+        "bounded by the caller's context so a handler that never releases its permit cannot hold a "
+        "publish open forever; without a fence installed the caller pays nothing",
+        "./internal/configver ./internal/configdraft"),
     "R12-003::main": (
         "a query with RD=0 triggers no upstream recursion and is not answered with a fabricated "
         "NXDOMAIN: it is served from the cache when possible and refused otherwise",
@@ -306,6 +316,7 @@ class M3:
         partial_log = self.root / "m3-partial-tests.json"
         dnssec_log = self.root / "m3-dnssec-tests.json"
         view_log = self.root / "m3-view-tests.json"
+        rollback_log = self.root / "m3-rollback-tests.json"
         for subcase_id, (observed, packages) in PROVEN.items():
             out = log
             if packages == "./internal/configdraft":
@@ -316,6 +327,8 @@ class M3:
                 out = dnssec_log
             elif packages == "./internal/dns/dnsview ./internal/dns/cache":
                 out = view_log
+            elif packages == "./internal/configver ./internal/configdraft":
+                out = rollback_log
             cmd = (["docker", "run", "--rm", "--network", "none",
                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
