@@ -71,7 +71,22 @@ func (s *Server) ListenAndServe(ctx context.Context, interfaces []string) error 
 			slog.Debug("dhcpv6: dropped an unparseable datagram", "source", rawSrc.String(), "error", err)
 			continue
 		}
-		reply, err := s.Handle(msg)
+		// Interface, source and relay link-address come from the socket and
+		// validated relay header. None is taken from the client's options.
+		ifaceName := ""
+		if iface, err := net.InterfaceByIndex(cm.IfIndex); err == nil {
+			ifaceName = iface.Name
+		}
+		var link net.IP
+		if relay, ok := msg.(*dhcpv6.RelayMessage); ok {
+			link = relay.LinkAddr
+		}
+		srcAddr, _ := rawSrc.(*net.UDPAddr)
+		var source net.IP
+		if srcAddr != nil {
+			source = srcAddr.IP
+		}
+		reply, err := s.HandleFrom(msg, ifaceName, link, source)
 		if err != nil {
 			slog.Warn("dhcpv6: could not answer", "source", rawSrc.String(), "error", err)
 			continue

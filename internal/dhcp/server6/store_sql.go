@@ -91,6 +91,19 @@ func commonPrefix(a, b netip.Addr) netip.Prefix {
 	return netip.PrefixFrom(a, 128)
 }
 
+// Scoped returns a view that can only allocate from one named pool. It is the
+// product-side enforcement of a unique ingress match: a client cannot use an
+// option to reach another scope's pool.
+func (s *SQLStore) Scoped(poolID string) Store {
+	var matched []v6pool.Pool
+	for _, p := range s.pools {
+		if p.ID == poolID {
+			matched = append(matched, p)
+		}
+	}
+	return &SQLStore{DB: s.DB, pools: matched}
+}
+
 // NextAddress selects an address from the first address pool that has room.
 func (s *SQLStore) NextAddress(duid []byte, iaid [4]byte, hint net.IP) (net.IP, error) {
 	taken, err := s.takenRanges()

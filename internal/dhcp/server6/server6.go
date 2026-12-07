@@ -25,6 +25,8 @@ import (
 
 	"github.com/insomniacslk/dhcp/dhcpv6"
 	"github.com/insomniacslk/dhcp/iana"
+	"github.com/jincaiw/GoDDI/internal/dhcp/v6ingress"
+	"net/netip"
 )
 
 // Errors returned by the handler.
@@ -69,6 +71,9 @@ type Store interface {
 	Held(duid []byte, iaid [4]byte, kind string) (*Binding, error)
 	// Release gives the binding back.
 	Release(duid []byte, iaid [4]byte, kind string) error
+	// Scoped returns a view restricted to one pool. Scope selection is an
+	// ingress decision, not something a client-supplied option may influence.
+	Scoped(poolID string) Store
 }
 
 // Lifetimes carries the two v6 lease timers a reply must state.
@@ -111,6 +116,9 @@ type Server struct {
 	// DNS is the recursive resolver list sent to clients that ask for it. It is
 	// configuration, not an allocation, so it never affects a lease.
 	DNS []net.IP
+	// Ingress maps externally verified socket/relay facts to one pool. When
+	// nil, the server serves every configured pool (used only by legacy tests).
+	Ingress *v6ingress.Table
 }
 
 // Handle answers one DHCPv6 message.
@@ -124,12 +132,41 @@ type Server struct {
 // correct answer to a message addressed elsewhere, and inventing an error reply
 // would let an off-path attacker use the server to reflect traffic.
 func (s *Server) Handle(raw dhcpv6.DHCPv6) (dhcpv6.DHCPv6, error) {
+	return s.HandleFrom(raw, "", net.IP{}, net.IP{})
+}
+
+// HandleFrom is the real ingress path: the interface and source come from the
+// socket, and the link address comes from a verified relay header. None of them
+// may be supplied by the client.
+func (s *Server) HandleFrom(raw dhcpv6.DHCPv6, iface string, link net.IP, source net.IP) (dhcpv6.DHCPv6, error) {
 	relay, inner := unwrap(raw)
 	if inner == nil {
 		return nil, ErrUnsupportedMessage
 	}
 
-	reply, err := s.answer(inner)
+	server := s
+	if s.Ingress != nil {
+		linkAddr := v6ingress.Addr(link)
+		if !linkAddr.IsValid() && relay != nil {
+			linkAddr = v6ingress.Addr(relay.LinkAddr)
+		}
+		if !linkAddr.IsValid() {
+			linkAddr = netip.IPv6Unspecified()
+		}
+		poolID, err := s.Ingress.Match(v6ingress.Packet{
+			Interface: iface, LinkAddress: linkAddr, Source: v6ingress.Addr(source),
+		})
+		if err != nil {
+			// Ambiguous, untrusted or unknown ingress is silence, never a
+			// default pool and never an error reply a client can learn from.
+			return nil, nil
+		}
+		copyOf := *s
+		copyOf.Store = s.Store.Scoped(poolID)
+		server = &copyOf
+	}
+
+	reply, err := server.answer(inner)
 	if err != nil {
 		if errors.Is(err, ErrNotForUs) {
 			return nil, nil

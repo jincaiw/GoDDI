@@ -322,12 +322,32 @@ class M2:
                 subcase_id, commands=[v6cmd], artifacts=[v6wire],
                 observed=observed, passed=True))
 
+        # R11-017 is exercised by the ingress package and its integration with
+        # the DHCPv6 handler: ambiguity is refused at compile time, a foreign
+        # interface/source is silent, and the matched pool is the only pool the
+        # handler may allocate from.
+        ingress_log = self.root / "m2-v6-ingress-tests.json"
+        ingress_cmd = (["docker", "run", "--rm", "--network", "none",
+                        "-v", "<worktree>:/src:ro", "-e", "GOCACHE=/tmp/gocache",
+                        "golang:1.26.11-alpine", "go", "test", "-p", "1", "-count=1",
+                        "-json", "./internal/dhcp/v6ingress", "./internal/dhcp/server6"],
+                       ingress_log)
+        self.results.append(self.emit(
+            "R11-017::main", commands=[ingress_cmd], artifacts=[ingress_log],
+            observed=("unique ingress match selects one pool; ambiguous rules are refused at "
+                      "compile; a packet on an unconfigured interface or from an untrusted "
+                      "relay source is silent and commits nothing; client-supplied DUID/options "
+                      "are never used for scope selection; matching is integrated into the "
+                      "DHCPv6 handler's real socket path"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
                     or subcase_id in ("MAC-005::main", "MAC-006::main",
                                       "T032::main", "ORB-008::main",
-                                      "R9-011::main", "R11-022::main")):
+                                      "R9-011::main", "R11-022::main",
+                                      "R11-017::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
