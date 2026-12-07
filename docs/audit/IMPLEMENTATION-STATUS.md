@@ -2320,3 +2320,16 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   - 该端点返回**裸 payload**，不带 `{code,data}` 信封；用 `get()` 会解包 `data.data` 得到 `undefined`，页面报 `Cannot read properties of undefined (reading 'status')`。改用 `getRaw()`。
   - `details` 可选（无 runner 的平面省略），`over_quota` 是**数组**而非布尔。类型已按实际契约修正。
 - **验证**：`pnpm lint` / `pnpm typecheck` / `pnpm build` 通过；`go test ./...` **4561 通过 / 0 失败 / 1 跳过**。
+
+## 1ci. V3.8 durable attempt 与发送期限（2026-12-07，任务 task/v38-local-complete）
+
+- **缺口**：租约 commit 与实际 socket 写入之间**没有时间上界**——socket 阻塞时仍会发出迟到 ACK，而该地址可能已被服务器开始分配给他人。
+- **实现 `internal/dhcp/ackattempt`**：
+  - `latest_send_ms`：超过即不得再发任何回复。
+  - `safe_reuse_ms` = 最后可能发送时刻 + **完整租期** + 网络余量，是地址可给他人的最早时刻。
+  - 契约不等式在代码与 DDL **两处**强制：`safe_reuse - latest_send >= duration + margin`。
+  - 历史无界租期（0xffffffff）**无法**成为 attempt——它根本没有安全复用时刻。
+- **迁移 `024_dhcp_ack_attempt.sql`**：attempt 在**发送前**落库，崩溃不会留下无记录的承诺；`UNIQUE(lease_id, lease_version)` 阻止重传为同一承诺铸造更晚的窗口。
+- **接入**：ACK 提交时记录 attempt 并把期限传给 socket；超期则**扣留回复**，已承诺记录保持承诺。期限是 **take 而非 read**——同一 transaction 的重传不能继承首次 attempt 的窗口。
+- **真实 Linux 测试**：401 个测试 pass、0 失败（`m2-v6-ackbound-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4573 通过 / 0 失败 / 1 个 race-only 跳过**。
