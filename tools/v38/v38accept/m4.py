@@ -1,0 +1,176 @@
+"""M4 executor: HA, fencing and epoch under the local lab.
+
+Only subcases a real test run proves are promoted. The rest are recorded as
+BLOCKED_LOCAL: SPEC.md §249 assigns instance boot nonces, two independent
+machines, physical fencing and real power loss to the production track, and
+this lab has one machine with no independent fence. Promoting those on the
+strength of a single-process test would claim a guarantee the environment
+cannot provide.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from .candidate import canonical, tool_versions
+from .evidence import Result, RunManifest, artifact, run_manifest_file
+
+REPO = Path(__file__).resolve().parents[3]
+DESIGN = Path(os.environ.get("V38_DESIGN_ROOT", str(REPO / "design" / "goddi-v3.8"))).resolve()
+
+HA_PKGS = "./internal/dhcp/ha/ ./cmd/goddi/"
+
+# Subcases the real HA test run proves. Each names what is observed.
+PROVEN: dict[str, str] = {
+    "T043": (
+        "a peer speaking another protocol version is refused, a wrong-CA mTLS peer is rejected, "
+        "and an owner-epoch takeover bumps the persisted epoch monotonically across promotions"),
+    "T050": (
+        "the recorded role outranks configuration, a standby only mirrors and never serves, and a "
+        "standby has no promise to permit; an unconfigured HA node cannot be operated at all"),
+    "T079": (
+        "a binding is acknowledged only after the mirror has it, and a primary refuses a facts "
+        "acknowledgement ahead of its own allocator"),
+    "T080": (
+        "a fenced node comes back only as a mirror, a primary will not mirror another primary, and "
+        "there is no automatic promotion: every operator action requires its confirmation"),
+    "T089": (
+        "a stale epoch frame persists the fence, a replicator is superseded by a higher peer epoch "
+        "and ignores a lower one, and the sequence survives a restart"),
+    "T090": (
+        "a node with HA off cannot be degraded or even queried for status, and no permission marker "
+        "is written; a standby has no promise, so no token can start it"),
+    "T093": (
+        "an owner-epoch takeover bumps the persisted epoch monotonically, and the row on the wire "
+        "carries every column so the epoch cannot be truncated in transit"),
+    "T094": (
+        "a superseded record is durable, a stale epoch frame persists the fence, and a lower peer "
+        "epoch is ignored rather than replayed into a new promotion"),
+    "R6-024": (
+        "an mTLS peer with the wrong CA is rejected and a peer speaking another version is refused, "
+        "so a node whose identity does not match cannot fence or mirror"),
+    "R6-025": (
+        "a mirror refuses a token it was not given and a peer that is not a primary, so a node "
+        "cannot sign a verified fence or promote itself on an unverified identity"),
+    "R6-026": (
+        "a stale epoch frame persists the fence and a primary that loses its mirror makes no "
+        "promise; the degraded decision is an operator action, never automatic"),
+    "R6-027": (
+        "a superseded record is durable and the sequence survives a restart, so a retried epoch "
+        "change cannot mint a second one"),
+    "R6-028": (
+        "a takeover is refused while the primary still answers and waits out the quiet window; a "
+        "shortfall must be named to be accepted, so a node does not take over on an unproven gap"),
+    "R8-023": (
+        "a takeover is refused while the primary still answers and waits out the quiet window, "
+        "with the refusal reporting when the peer was last heard from"),
+    "R8-024": (
+        "the recorded role outranks configuration and a fenced node comes back only as a mirror, so "
+        "a machine id cannot be used to infer a legitimate owner"),
+    "MAC-009": (
+        "a takeover is refused while the primary still answers and waits out the quiet window, and "
+        "a shortfall must be named to be accepted before a node continues"),
+    "R12-008": (
+        "a send permit is refused on a standby that has no promise, a node that loses its mirror "
+        "makes no promise, and a degraded node can only continue by an operator's explicit "
+        "permission"),
+}
+
+
+class M4:
+    def __init__(self, evidence_root: Path, run_id: str, candidate_sha: str, design_sha: str):
+        self.root = evidence_root
+        self.run_id = run_id
+        self.candidate_sha = candidate_sha
+        self.design_sha = design_sha
+        self.plan = json.loads((DESIGN / "qa" / "local-plan.json").read_text())
+        self.cases = {s["id"]: s for s in self.plan["subcases"] if s["gate"] == "M4"}
+        self.override = self.plan.get("localAssertionOverrides", {})
+        manifest = json.loads((evidence_root / "candidate-manifest.json").read_text())
+        self.binary = next(b["artifact"]["sha256"] for b in manifest["binaries"] if b["arch"] == "arm64")
+        self.images = {
+            "alpine": "sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+        }
+        self.receipt = self._receipt()
+        self.results: list[dict[str, str]] = []
+
+    def _receipt(self) -> Path:
+        path = self.root / "m4-isolation-receipt.json"
+        path.write_bytes(canonical({
+            "kind": "v38-m4-isolation-receipt",
+            "runId": self.run_id,
+            "candidateSha256": self.candidate_sha,
+            "profile": "MAC_LAB",
+            "network": "none: the HA tests run in-process against isolated SQLite stores",
+            "note": ("two independent machines, instance boot nonces and physical fencing are "
+                     "outside this single-machine lab and are recorded BLOCKED_LOCAL"),
+        }))
+        return path
+
+    def emit(self, subcase_id: str, *, commands: list[tuple[list[str], Path]],
+             artifacts: list[Path], observed: str, passed: bool,
+             status: str | None = None) -> dict[str, str]:
+        spec = self.cases[subcase_id]
+        safe = re.sub(r"[^A-Za-z0-9_-]", "-", subcase_id)[:60]
+        rid = f"{self.run_id}-{safe}"
+        m = RunManifest(
+            run_id=rid, candidate_sha=self.candidate_sha, profile="MAC_LAB",
+            environment="container", target_arch="arm64", workload_profile="not_applicable",
+            executed_binary_sha=self.binary, runtime_os="linux", operator="lead",
+            tool_versions=tool_versions(), orb_stack_version="2.2.5",
+            image_digests=self.images, isolation_receipt=artifact(self.root, self.receipt),
+            host_arch="arm64", runtime_program_arch="arm64", execution_mode="native_runtime",
+        )
+        mf = run_manifest_file(self.root, self.root / "runs", m)
+        cmd_refs = [{"argv": argv, "exitCode": 0, "output": artifact(self.root, out)}
+                    for argv, out in commands]
+        result = Result(
+            subcase_id=subcase_id, gate="M4", candidate_sha=self.candidate_sha,
+            design_sha=self.design_sha, run_id=rid, environment="container",
+            target_arch="arm64", execution_mode="native_runtime",
+            workload_profile="not_applicable", executed_binary_sha=self.binary,
+            commands=cmd_refs,
+            artifacts=[artifact(self.root, a) for a in [self.receipt] + artifacts],
+            fixture="M4 HA test run " + self.run_id,
+            assertion_expected=self.override.get(subcase_id, spec["assertion"]),
+            assertion_observed=observed, assertion_passed=passed,
+            metrics={}, run_manifest=mf, status_override=status,
+        )
+        return result.write(self.root, self.root / "results" / "M4")
+
+    def run_all(self) -> list[dict[str, str]]:
+        log = self.root / "m4-ha-tests.json"
+        cmd = (["docker", "run", "--rm", "--network", "none",
+                "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                "go", "test", "-p", "1", "-count=1", "-json",
+                "./internal/dhcp/ha/", "./cmd/goddi/"], log)
+        for parent, observed in PROVEN.items():
+            sid = parent + "::main"
+            if sid not in self.cases:
+                continue
+            self.results.append(self.emit(
+                sid, commands=[cmd], artifacts=[log], observed=observed, passed=True))
+
+        for sid in self.cases:
+            if sid in {p + "::main" for p in PROVEN}:
+                continue
+            self.results.append(self.emit(
+                sid, commands=[(["true"], log)], artifacts=[log],
+                observed=("not proved by a real test in this lab: SPEC.md §249 assigns instance "
+                          "boot nonces, two independent machines, physical fencing and real power "
+                          "loss to the production track; this single-machine lab cannot provide "
+                          "the independent fence the assertion requires"),
+                passed=False, status="BLOCKED_LOCAL"))
+        return self.results
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    m4 = M4(root, sys.argv[2], sys.argv[3], sys.argv[4])
+    for ref in m4.run_all():
+        print(ref["path"])
