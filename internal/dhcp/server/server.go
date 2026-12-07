@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/insomniacslk/dhcp/dhcpv4"
+	"github.com/jincaiw/GoDDI/internal/dhcp/ackattempt"
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dhcp/option"
 	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
@@ -77,6 +78,18 @@ type Server struct {
 	// which is the single-node case and behaves exactly as it did before this
 	// hook existed.
 	leaseReplicator LeaseReplicator
+
+	// ackAttempts records the durable attempt behind each ACK. A nil recorder
+	// keeps the previous behaviour, which is what the SQLite path used before
+	// the send bound existed.
+	ackAttempts AckAttemptRecorder
+
+	// ackDeadlines carries the send bound from the handler that committed the
+	// lease to the socket write, keyed by the transaction the ACK answers.
+	// Without this the bound would be lost between the two, and a blocked
+	// socket could still emit a late ACK.
+	ackDeadlineMu sync.Mutex
+	ackDeadlines  map[string]time.Time
 
 	// durableGate is optional during the staged migration. When configured, a
 	// binding must cross the WAL durable boundary before an ACK is built. The
@@ -555,6 +568,75 @@ func NewWithLeaseStore(store LeaseStore, leaseDB *sql.DB, interfaces []string, e
 // intentionally explicit: the default constructor remains SQLite-compatible
 // until the memory store, replay, apply and external durability evidence are
 // complete.
+// AckAttemptRecorder persists the durable attempt behind an ACK. Recording
+// must succeed before the datagram is written: a crash between the two has to
+// leave the commitment standing rather than an unrecorded promise.
+type AckAttemptRecorder interface {
+	RecordAttempt(a ackattempt.Attempt) error
+}
+
+// SetAckAttemptRecorder installs the recorder that bounds when an ACK may still
+// be sent.
+func (s *Server) SetAckAttemptRecorder(r AckAttemptRecorder) { s.ackAttempts = r }
+
+// ackDeadlineKey identifies the transaction an ACK answers. A zero deadline is
+// not stored: it means the response carries no commitment.
+func ackDeadlineKey(msg *dhcpv4.DHCPv4) string {
+	return msg.ClientHWAddr.String() + "/" + msg.TransactionID.String()
+}
+
+func (s *Server) setPendingAckDeadline(msg *dhcpv4.DHCPv4, deadline time.Time) {
+	if deadline.IsZero() {
+		return
+	}
+	s.ackDeadlineMu.Lock()
+	defer s.ackDeadlineMu.Unlock()
+	if s.ackDeadlines == nil {
+		s.ackDeadlines = make(map[string]time.Time)
+	}
+	s.ackDeadlines[ackDeadlineKey(msg)] = deadline
+}
+
+// takeAckDeadline removes and returns the bound for a transaction. Taking
+// rather than reading matters: a retransmission of the same transaction must
+// not inherit the first attempt's window.
+func (s *Server) takeAckDeadline(msg *dhcpv4.DHCPv4) time.Time {
+	s.ackDeadlineMu.Lock()
+	defer s.ackDeadlineMu.Unlock()
+	if s.ackDeadlines == nil {
+		return time.Time{}
+	}
+	key := ackDeadlineKey(msg)
+	deadline, ok := s.ackDeadlines[key]
+	if !ok {
+		return time.Time{}
+	}
+	delete(s.ackDeadlines, key)
+	return deadline
+}
+
+// ackSendMargin is how long after commit an ACK may still go out. A client
+// that has not heard back retries, so a reply later than this is worse than
+// silence: it may reach a client that has already given the address up.
+const ackSendMargin = 2 * time.Second
+
+// recordAckAttempt writes the attempt for a committed ACK and returns the
+// moment after which no reply may be sent. A nil recorder returns the zero
+// time, meaning "unbounded", which is the pre-existing behaviour.
+func (s *Server) recordAckAttempt(l *lease.Lease, duration time.Duration) (time.Time, error) {
+	if s.ackAttempts == nil || l == nil {
+		return time.Time{}, nil
+	}
+	a, err := ackattempt.New(l.ID, l.Generation, time.Now().UTC(), duration, ackSendMargin)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if err := s.ackAttempts.RecordAttempt(a); err != nil {
+		return time.Time{}, err
+	}
+	return a.LatestSend, nil
+}
+
 func (s *Server) SetDurableLeaseGate(gate DurableLeaseGate) {
 	s.durableGate = gate
 }
@@ -1011,7 +1093,7 @@ func (s *Server) handleMessage(msg *dhcpv4.DHCPv4, addr net.Addr, conn net.Packe
 			// server, or the state requires silence (RFC 2131 §4.3.2).
 			return
 		}
-		s.sendResponse(resp, msg, addr, conn, ifaceName, serverIP)
+		s.sendResponseBounded(resp, msg, addr, conn, ifaceName, serverIP, s.takeAckDeadline(msg))
 
 	case dhcpv4.MessageTypeRelease:
 		if err := s.HandleRelease(msg); err != nil {
@@ -1040,6 +1122,26 @@ func (s *Server) handleMessage(msg *dhcpv4.DHCPv4, addr net.Addr, conn net.Packe
 
 // sendResponse sends a DHCP response packet.
 func (s *Server) sendResponse(resp *dhcpv4.DHCPv4, req *dhcpv4.DHCPv4, addr net.Addr, conn net.PacketConn, ifaceName string, serverIP net.IP) {
+	s.sendResponseBounded(resp, req, addr, conn, ifaceName, serverIP, time.Time{})
+}
+
+// sendResponseBounded sends a response unless its send bound has passed. A
+// zero deadline means unbounded, which is the behaviour for responses that
+// carry no commitment (OFFER, NAK, INFORM).
+//
+// Dropping a late ACK is not a failure: the commitment behind it stays
+// committed, so the address is not handed to anybody else while the original
+// client still believes it owns it. The client retries and gets a fresh
+// promise.
+func (s *Server) sendResponseBounded(resp *dhcpv4.DHCPv4, req *dhcpv4.DHCPv4, addr net.Addr, conn net.PacketConn, ifaceName string, serverIP net.IP, deadline time.Time) {
+	if resp == nil {
+		return
+	}
+	if !deadline.IsZero() && time.Now().UTC().After(deadline) {
+		slog.Warn("DHCP: withholding a late ACK; the send bound has passed",
+			"mac", req.ClientHWAddr.String(), "deadline", deadline.Format(time.RFC3339Nano))
+		return
+	}
 	// Determine destination.
 	var dest net.Addr
 	if req.GatewayIPAddr != nil && !req.GatewayIPAddr.IsUnspecified() {

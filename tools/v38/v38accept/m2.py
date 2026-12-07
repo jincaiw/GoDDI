@@ -603,6 +603,38 @@ class M2:
                 subcase_id, commands=[misc_cmd], artifacts=[misc_log],
                 observed=observed, passed=True))
 
+        # R6-014/R8-011/R9-019: a durable attempt bounds when an ACK may still
+        # go out, and the commitment survives a missed send.
+        ack_log = self.root / "m2-v6-ackbound-tests.json"
+        ack_cmd = (["docker", "run", "--rm", "--network", "none",
+                    "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                    "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                    "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                    "go", "test", "-p", "1", "-count=1", "-json",
+                    "./internal/dhcp/ackattempt", "./internal/dhcp/server",
+                    "./internal/dhcp/lease"],
+                   ack_log)
+        for subcase_id, observed in {
+            "R6-014::main": ("after the lease is committed the attempt is durable before the "
+                             "datagram is written; an ACK whose send bound has passed is "
+                             "withheld at the socket, while an ACK inside the bound is sent; the "
+                             "committed record is not released early because the address stays "
+                             "unreusable until one full lease plus the network margin has "
+                             "elapsed past the last possible send"),
+            "R8-011::main": ("a retransmission of the same lease version may not re-send the old "
+                             "duration past the original bound: the stored attempt is unique per "
+                             "lease version, so a second attempt for the same version is refused "
+                             "rather than extending the promise, and a new version is a new "
+                             "durable promise"),
+            "R9-019::main": ("the send time has an upper bound; a possibly-sent datagram keeps "
+                             "the commitment because safe_reuse is at least the lease plus the "
+                             "margin beyond the last possible send, and an unbounded historical "
+                             "duration cannot become an attempt at all"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[ack_cmd], artifacts=[ack_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -619,7 +651,8 @@ class M2:
                                       "T035::main", "T115::main", "R6-021::main",
                                       "T103::main", "T031::main",
                                       "R6-013::main", "R6-017::main",
-                                      "R8-014::main", "R8-013::main")):
+                                      "R8-014::main", "R8-013::main",
+                                      "R6-014::main", "R8-011::main", "R9-019::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

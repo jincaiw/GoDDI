@@ -717,6 +717,18 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 	// and DHCPACK. WithServerIP only sets siaddr (the next-server field).
 	applyServerIdentifier(resp, serverIP)
 
+	// The commitment is durable here, before the datagram is written. Record
+	// the attempt so a crash or a blocked socket cannot leave a promise the
+	// server has no record of making. A recorder that refuses means the ACK
+	// must not go out at all: an unrecorded promise is not a promise.
+	ackDeadline, err := s.recordAckAttempt(bound, leaseDuration)
+	if err != nil {
+		slog.Warn("DHCP: withholding the ACK; the attempt could not be recorded",
+			"mac", mac, "ip", requestedIP, "lease_id", bound.ID, "error", err)
+		return nil, nil
+	}
+	s.setPendingAckDeadline(msg, ackDeadline)
+
 	// Report the binding to IPAM. Like the DNS queue above, this must not fail
 	// the request: the client is entitled to its ACK, and the reconciler
 	// replays any observation that was missed.
