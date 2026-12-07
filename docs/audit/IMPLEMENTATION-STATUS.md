@@ -2639,3 +2639,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **测试**：A 与 MX 的 rdata 呈现（MX preference 被折叠回）、枚举内类型不带 code、字段完整性。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4733 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **边界**：169 个操作中已完成 2 个。
+
+## 1dg. V3.8 v2 错误文档曾违反自身 schema（2026-12-08，任务 task/v38-local-complete）
+
+- **真实缺陷（由并行契约分析发现）**：契约 `Problem` 要求 `title/status/code/requestId` 且 `additionalProperties: false`。我先前实现含 `instance`/`field`（**契约禁止**）且缺 `code`/`requestId`（**契约必需**）。**每一个错误响应都不符合它所引用的 schema**——而这是最不该不合法的位置：客户端正在处理失败，却拿不到格式正确的文档。
+- **修复**：字段级失败改经 `Params`（契约的公共安全插值处，键模式允许标识符）；每种拒绝带稳定机器码（`DRAFT_REQUIRED`/`CAS_REQUIRED`/`CAS_FAILED`/`INVALID_IDEMPOTENCY_KEY`/`INVALID_DRAFT`）。
+- **测试双向断言**：必需属性存在**且**禁止属性缺席。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4733 通过 / 0 失败 / 1 个 race-only 跳过**。
