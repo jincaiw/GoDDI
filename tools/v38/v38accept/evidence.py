@@ -38,7 +38,7 @@ class RunManifest:
     # Linux-only fields
     orb_stack_version: str | None = None
     image_digests: dict[str, str] = field(default_factory=dict)
-    isolation_receipt: Path | None = None
+    isolation_receipt: dict[str, str] | None = None
     host_arch: str | None = None
     runtime_program_arch: str | None = None
     execution_mode: str | None = None
@@ -61,6 +61,7 @@ class RunManifest:
             "toolVersions": self.tool_versions,
         }
         for key, value in {
+            "isolationReceipt": self.isolation_receipt,
             "orbStackVersion": self.orb_stack_version,
             "imageDigests": self.image_digests or None,
             "hostArch": self.host_arch,

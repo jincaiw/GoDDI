@@ -206,7 +206,7 @@ def tool_versions() -> dict:
         "pnpm": run(["pnpm", "--version"]),
         "python": run(["python3", "--version"]),
         "docker": run(["docker", "--version"]),
-        "orbstack": run(["orb", "--version"]),
+        "orbstack": run(["orb", "version"]),
         "os": f"{platform.system()} {platform.release()} {platform.machine()}",
     }
 
