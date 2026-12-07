@@ -1,6 +1,7 @@
 package v2handler_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/v2handler"
 	"github.com/jincaiw/GoDDI/internal/config"
+	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/dataplane"
 	"github.com/jincaiw/GoDDI/internal/dns/zone"
 )
@@ -270,5 +272,149 @@ func TestAnUnnamedRrtypeIsReportedAsOTHER(t *testing.T) {
 	}
 	if it.RrtypeCode != nil {
 		t.Fatalf("rrtypeCode = %v, must be absent for a named type", *it.RrtypeCode)
+	}
+}
+
+// newIPAMDB opens the control-plane schema. The data-plane store used for the
+// DNS tests does not carry the IPAM tables, so a subnet test needs its own
+// database with the full migration set.
+func newIPAMDB(t *testing.T) *sql.DB {
+	t.Helper()
+	dbh, err := database.New(config.DatabaseConfig{
+		Driver: "sqlite",
+		DSN:    filepath.Join(t.TempDir(), "control.db"),
+	})
+	if err != nil {
+		t.Fatalf("opening the control database: %v", err)
+	}
+	t.Cleanup(func() { _ = dbh.Close() })
+	if err := dbh.RunMigrations(filepath.Join("..", "..", "..", "migrations")); err != nil {
+		t.Fatalf("applying migrations: %v", err)
+	}
+	previous := handler.IPAMServices
+	handler.IPAMServices = &handler.IPAMServiceContainer{DB: dbh.DB}
+	t.Cleanup(func() { handler.IPAMServices = previous })
+	return dbh.DB
+}
+
+// seedSpace inserts the parent a subnet's foreign key requires.
+func seedSpace(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	id := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, ?)`,
+		id, "space-"+id[:8]); err != nil {
+		t.Fatalf("seeding space: %v", err)
+	}
+	return id
+}
+
+func seedSubnet(t *testing.T, db *sql.DB, spaceID, cidr, kind string, rev int) string {
+	t.Helper()
+	id := uuid.New().String()
+	if _, err := db.Exec(`
+		INSERT INTO ipam_subnets (id, space_id, name, cidr, kind, topology_revision)
+		VALUES (?, ?, ?, ?, ?, ?)`, id, spaceID, "s-"+cidr, cidr, kind, rev); err != nil {
+		t.Fatalf("seeding subnet %s: %v", cidr, err)
+	}
+	return id
+}
+
+// The item carries the contract's six required properties and no others, and
+// container is derived from the stored kind rather than emitted as a string.
+func TestListSubnetsReturnsTheContractShape(t *testing.T) {
+	db := newIPAMDB(t)
+	spaceID := seedSpace(t, db)
+	seedSubnet(t, db, spaceID, "10.0.0.0/24", "SUBNET", 3)
+	seedSubnet(t, db, spaceID, "10.1.0.0/16", "CONTAINER", 5)
+
+	rec := httptest.NewRecorder()
+	v2handler.ListSubnets(rec, httptest.NewRequest(http.MethodGet, "/api/v2/ipam/subnets", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Items      []v2handler.Subnet `json:"items"`
+		NextCursor *string            `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 2 {
+		t.Fatalf("items = %d, want 2", len(body.Items))
+	}
+	byCIDR := map[string]v2handler.Subnet{}
+	for _, it := range body.Items {
+		byCIDR[it.CIDR] = it
+	}
+	if byCIDR["10.0.0.0/24"].Container {
+		t.Fatal("a SUBNET was reported as a container")
+	}
+	if !byCIDR["10.1.0.0/16"].Container {
+		t.Fatal("a CONTAINER was not reported as one")
+	}
+	if got := byCIDR["10.0.0.0/24"].Revision; got != "3" {
+		t.Fatalf("revision = %q, want the stored topology revision", got)
+	}
+
+	// Exactly the six required properties, no more.
+	var raw struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range raw.Items {
+		if len(it) != 6 {
+			t.Fatalf("item has %d properties, want the 6 the contract declares: %v", len(it), it)
+		}
+	}
+}
+
+// A stored id that is not a UUID cannot be emitted: the response would fail its
+// own schema and a validating client would reject the whole page.
+func TestANonUUIDSubnetIsLeftOutRatherThanEmitted(t *testing.T) {
+	db := newIPAMDB(t)
+	spaceID := seedSpace(t, db)
+	seedSubnet(t, db, spaceID, "10.2.0.0/24", "SUBNET", 1)
+	if _, err := db.Exec(`
+		INSERT INTO ipam_subnets (id, space_id, name, cidr, kind, topology_revision)
+		VALUES ('not-a-uuid', ?, 'legacy', '10.3.0.0/24', 'SUBNET', 1)`, spaceID); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	v2handler.ListSubnets(rec, httptest.NewRequest(http.MethodGet, "/api/v2/ipam/subnets", nil))
+	var body struct {
+		Items []v2handler.Subnet `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %d, want the one UUID row", len(body.Items))
+	}
+	for _, it := range body.Items {
+		if _, err := uuid.Parse(it.ID); err != nil {
+			t.Fatalf("a non-UUID id was emitted: %q", it.ID)
+		}
+		if _, err := uuid.Parse(it.SpaceID); err != nil {
+			t.Fatalf("a non-UUID spaceId was emitted: %q", it.SpaceID)
+		}
+	}
+}
+
+// An uninitialised service is a problem document.
+func TestListSubnetsWithoutServicesReturnsAProblem(t *testing.T) {
+	previous := handler.IPAMServices
+	handler.IPAMServices = nil
+	t.Cleanup(func() { handler.IPAMServices = previous })
+
+	rec := httptest.NewRecorder()
+	v2handler.ListSubnets(rec, httptest.NewRequest(http.MethodGet, "/api/v2/ipam/subnets", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("content type = %q", ct)
 	}
 }
