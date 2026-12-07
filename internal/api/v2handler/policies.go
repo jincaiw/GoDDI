@@ -1,6 +1,7 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -118,4 +119,47 @@ func GetDNSPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listDNSPolicies(w, r, id)
+}
+
+// CreateDNSPolicy handles POST /api/v2/dns/policies.
+//
+// It appends a policy to a draft's change set; it does not create a live
+// policy. The product's client-policy actions are allow, block and apply_lists;
+// apply_lists has no contract value, so it is refused at write time rather
+// than stored and later hidden from the v2 read path.
+func CreateDNSPolicy(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name     string `json:"name"`
+		Pattern  string `json:"pattern"`
+		Action   string `json:"action"`
+		Priority int    `json:"priority"`
+		Enabled  bool   `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "name must be 1-4096 characters")
+		return
+	}
+	if strings.TrimSpace(body.Pattern) == "" || len(body.Pattern) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "pattern must be 1-4096 characters")
+		return
+	}
+	if v2PolicyAction(body.Action) == "" {
+		writeV2Error(w, http.StatusBadRequest,
+			"action must be allow or block; apply_lists has no v2 representation")
+		return
+	}
+	if body.Priority < 0 || body.Priority > 2147483647 {
+		writeV2Error(w, http.StatusBadRequest, "priority is out of range")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "name": body.Name, "pattern": body.Pattern,
+		"action": body.Action, "priority": body.Priority, "enabled": body.Enabled,
+		"revision": "1",
+	}
+	CreateInDraft(w, r, "dns_policy", func() (map[string]any, error) { return obj, nil })
 }
