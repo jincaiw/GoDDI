@@ -700,6 +700,66 @@ func (s *Store) NameExists(zoneName, qname string) bool {
 	return hasDescendant(zd, zone, fqdn)
 }
 
+// Delegation returns the referral for a name delegated out of a zone: the NS
+// RRset at the closest enclosing delegation point, plus the glue the zone holds
+// for those name servers.
+//
+// R6-001: a name below a child NS is not this zone's to answer. Returning the
+// local NXDOMAIN for it would tell a resolver the child zone does not exist,
+// and the resolver would then stop walking and never reach the real servers.
+//
+// The delegation point is the longest ancestor of qname that owns an NS RRset
+// and is not the zone apex: the apex NS describes this zone, not a child.
+func (s *Store) Delegation(zoneName, qname string) (ns []dns.RR, glue []dns.RR, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	zd, found := s.zones[zoneName]
+	if !found {
+		return nil, nil, false
+	}
+	zone := dns.Fqdn(strings.ToLower(zoneName))
+	qname = dns.Fqdn(strings.ToLower(qname))
+	if !dns.IsSubDomain(zone, qname) || qname == zone {
+		return nil, nil, false
+	}
+
+	labels := dns.SplitDomainName(qname)
+	for i := 0; i < len(labels); i++ {
+		candidate := dns.Fqdn(strings.Join(labels[i:], "."))
+		if candidate == zone || !dns.IsSubDomain(zone, candidate) {
+			break
+		}
+		rrs, exists := zd.records[candidate]
+		if !exists {
+			continue
+		}
+		var nsSet []dns.RR
+		var targets []string
+		for _, rr := range rrs {
+			if n, isNS := rr.(*dns.NS); isNS {
+				nsSet = append(nsSet, n)
+				targets = append(targets, dns.Fqdn(strings.ToLower(n.Ns)))
+			}
+		}
+		if len(nsSet) == 0 {
+			continue
+		}
+		// Glue: address records this zone holds for the name servers, so a
+		// resolver can reach the child without a chicken-and-egg lookup.
+		var glueSet []dns.RR
+		for _, target := range targets {
+			for _, rr := range zd.records[target] {
+				switch rr.(type) {
+				case *dns.A, *dns.AAAA:
+					glueSet = append(glueSet, rr)
+				}
+			}
+		}
+		return nsSet, glueSet, true
+	}
+	return nil, nil, false
+}
+
 // hasDescendant reports whether any record exists strictly below qname inside
 // the zone. That is the whole definition of an empty non-terminal: the name
 // itself owns nothing, but something beneath it does.

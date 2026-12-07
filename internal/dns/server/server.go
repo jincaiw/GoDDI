@@ -1191,6 +1191,23 @@ func (s *Server) lookupAuthoritative(qname string, qtype uint16, clientIP string
 			}
 		}
 
+		// R6-001: a name delegated to a child zone is not this zone's to
+		// answer. Checked before the local lookup so the child's NS RRset and
+		// glue are returned instead of this zone's NXDOMAIN, which would tell
+		// a resolver the child does not exist and stop it walking.
+		if zoneName != "" {
+			if ns, glue, delegated := s.zoneStore.Delegation(zoneName, qname); delegated {
+				resp := new(dns.Msg)
+				resp.Ns = ns
+				resp.Extra = glue
+				// A referral is not an authoritative answer: the data belongs
+				// to the child, and AA must not be set or a resolver will cache
+				// the referral as this zone's own data.
+				resp.Authoritative = false
+				return resp, false, true
+			}
+		}
+
 		_, answers, found := s.zoneStore.Lookup(qname, qtype)
 		if found && len(answers) > 0 {
 			if signed && dnssecOK {
