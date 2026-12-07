@@ -2224,3 +2224,16 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **真实 Linux 测试**：50 个测试 pass、0 失败（`m2-v6-option-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4524 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **剩余阻塞项已分类**（子代理产出，11 个簇）：最便宜的是绑定**已存在但从未被引用**的证据（`m2-renew-noshorten.log` 对应 R6-018），以及 IPAM CSV 导入簇；最大真实缺口是 `ack_attempt`/发送期限/许可-排空、IPAM 容器层级、IPAM 租约守卫。
+
+## 1ca. V3.8 DDNS 归属与旧证据绑定（2026-12-07，任务 task/v38-local-complete）
+
+- **绑定已存在但从未被引用的真实证据**：`m2-renew-noshorten.log` 本身就是 R6-018 的真实 wire 记录——先 ACK 7200s，运营把 scope 上限降到 600s，同一客户端再获 **7194s**，新客户端得 600s。旧承诺与新短上限隔离。
+- **实现 `internal/dhcp/ddns`**：三态 `disabled/server/negotiated`。
+  - `disabled` 不发布任何记录。
+  - `server` 由服务器承担 A 与 PTR。
+  - `negotiated` 依据客户端 FQDN，但**只允许落在运营批准的后缀内**，且按**标签边界**匹配——`notexample.test` 不会被 `example.test` 接受；缺后缀是拒绝而不是默认到某个区。
+  - PTR 始终由服务器承担，避免谁最后发包谁占反向名。
+- **迁移**：`044_dhcp_ddns_mode.sql`（控制面）新增 `ddns_mode`（默认 `disabled`）与 `ddns_allowed_suffixes`；`021_dhcp_ddns_mode.sql`（数据面副本）同步。
+- **开发中修正的真实回归**：新增 scope 列后 `TestReplicaTablesMatchTheControlSchema` 失败——副本缺列会**静默丢弃配置**。已按既有复制契约同步副本。
+- **真实 Linux 测试**：28 个测试 pass、0 失败（`m2-v6-ddns-tests.json`），含真实 SQL 的幂等重试、旧 generation 删除不误删续租记录、手工记录不被覆盖。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4534 通过 / 0 失败 / 1 个 race-only 跳过**。
