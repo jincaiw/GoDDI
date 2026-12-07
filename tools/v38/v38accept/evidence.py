@@ -94,13 +94,14 @@ class Result:
     assertion_passed: bool
     metrics: dict[str, float]
     run_manifest: dict[str, str]
+    status_override: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = {
             "subcaseId": self.subcase_id,
             "gate": self.gate,
             "scope": "LOCAL_ONLY",
-            "status": "PASS_LOCAL" if self.assertion_passed else "FAIL",
+            "status": self.status_override or ("PASS_LOCAL" if self.assertion_passed else "FAIL"),
             "candidateSha256": self.candidate_sha,
             "designSha256": self.design_sha,
             "runId": self.run_id,
