@@ -360,3 +360,23 @@ func (s *Service) ValidationsFor(draftID string) ([]Validation, error) {
 // (such as the v2 idempotency key) in the same database. It is read-only in
 // the sense that it hands out the handle; callers must not close it.
 func (s *Service) DB() *sql.DB { return s.db }
+
+// ErrCutMoved means the validation request named a version or content hash
+// that no longer describes the draft. A validation is a statement about an
+// immutable cut; validating a cut that has since changed would attach a
+// verdict to content nobody checked.
+var ErrCutMoved = errors.New("config draft: the named cut is no longer current")
+
+// ValidateCut validates a specific immutable cut. It refuses if the draft's
+// current version or content hash differs from what the caller named.
+func (s *Service) ValidateCut(id string, version int64, contentHash string, valid bool, errs, actor string) (*Validation, error) {
+	d, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if d.Version != version || d.ContentHash != contentHash {
+		return nil, fmt.Errorf("%w: draft is at version %d hash %s, the caller named %d %s",
+			ErrCutMoved, d.Version, d.ContentHash, version, contentHash)
+	}
+	return s.Validate(id, valid, errs, actor)
+}

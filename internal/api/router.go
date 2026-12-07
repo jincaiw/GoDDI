@@ -706,6 +706,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups/{id}", v2handler.GetBackup)
 			})
 			r.Route("/config", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/validate", v2handler.ValidateDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/drafts", v2handler.CreateDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts", v2handler.ListDrafts)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}", v2handler.GetDraft)
