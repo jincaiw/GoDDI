@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -34,6 +35,13 @@ func NewFactsMutationWriter(manager *Manager, allocator *facts.SequenceAllocator
 	}
 	if allocator == nil {
 		return nil, errors.New("lease facts mutation: nil sequence allocator")
+	}
+	// The writer mutates through this manager, so the manager has to carry the
+	// hold store too. A writer built on a manager without one would confirm
+	// bindings that are never fenced -- which is the exact gap the hold model
+	// exists to close.
+	if manager.holds == nil {
+		manager.SetHoldStore(NewHoldStore(manager.db))
 	}
 	if outbox == nil || outbox.Database() == nil {
 		return nil, errors.New("lease facts mutation: nil observation outbox")
@@ -181,10 +189,33 @@ func (w *FactsMutationWriter) ActivateLeaseTx(ctx context.Context, tx *sql.Tx, e
 		}
 		return nil, nil, fmt.Errorf("lease facts mutation: read activated %s: %w", id, err)
 	}
+	// The hold belongs in this transaction, not beside it: the fact, the
+	// binding and the fence that stops the address going to a second client
+	// have to become visible together.
+	if err := w.acquireHoldTx(ctx, tx, after, spaceID, now.Add(duration)); err != nil {
+		return nil, nil, err
+	}
 	if err := w.enqueueMutationFact(ctx, tx, MutationCommand{Kind: MutationActivate, Before: before, After: after}, eventID, source, spaceID); err != nil {
 		return nil, nil, err
 	}
 	return before, after, nil
+}
+
+// acquireHoldTx fences the address of a confirmed binding inside the caller's
+// transaction. This is the production path: the facts writer, not the plain
+// Manager, is what a served REQUEST goes through.
+func (w *FactsMutationWriter) acquireHoldTx(ctx context.Context, tx *sql.Tx, l *Lease, spaceID string, safeReuse time.Time) error {
+	if !w.manager.holds.AvailableTx(tx) || spaceID == "" || l == nil {
+		return nil
+	}
+	ip := net.ParseIP(l.IPAddress)
+	if ip == nil {
+		return fmt.Errorf("hold: lease %s has an unparsable address %q", l.ID, l.IPAddress)
+	}
+	if _, err := w.manager.holds.Acquire(tx, spaceID, l.ID, ip, safeReuse); err != nil {
+		return err
+	}
+	return nil
 }
 
 // RenewLease performs the active -> active transition and commits its fact in
@@ -242,6 +273,10 @@ func (w *FactsMutationWriter) RenewLeaseTx(ctx context.Context, tx *sql.Tx, even
 			err = errors.New("lease disappeared after renew")
 		}
 		return nil, nil, fmt.Errorf("lease facts mutation: read renewed %s: %w", id, err)
+	}
+	// A renewal extends the promise, so the fence has to be extended with it.
+	if err := w.acquireHoldTx(ctx, tx, after, spaceID, after.LeaseEndTime()); err != nil {
+		return nil, nil, err
 	}
 	if err := w.enqueueMutationFact(ctx, tx, MutationCommand{Kind: MutationRenew, Before: before, After: after}, eventID, source, spaceID); err != nil {
 		return nil, nil, err

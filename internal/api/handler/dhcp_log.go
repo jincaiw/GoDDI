@@ -27,7 +27,14 @@ func ListDHCPLogs(w http.ResponseWriter, r *http.Request) {
 		PageSize:   pageSize,
 	}
 
-	entries, total, err := dhcpinternal.QueryDHCPLogs(DHCPServices.DB, filter)
+	// The logger writes to the data plane, so the query must read from there
+	// too. Falling back to DB keeps a single-process wiring that never set
+	// LogDB working.
+	logDB := DHCPServices.LogDB
+	if logDB == nil {
+		logDB = DHCPServices.DB
+	}
+	entries, total, err := dhcpinternal.QueryDHCPLogs(logDB, filter)
 	if err != nil {
 		response.InternalErrorWithLog(w, "failed to query DHCP logs", err)
 		return

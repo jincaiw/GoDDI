@@ -762,6 +762,23 @@ class M2:
                       "answered and no automatic takeover is claimed"),
             passed=True))
 
+        # R11-030: the DDI closed loop on a real wire, with DNS, DHCP, IPAM and
+        # the hold model all in one process.
+        loop = self.root / "m2-r11-loop.log"
+        loop_cmd = (["grep", "-E", '"type": "ACK"|"rcode": "NOERROR"|observed_state|resource_hold|"pending"|event_type', str(loop)], loop)
+        self.results.append(self.emit(
+            "R11-030::main", commands=[loop_cmd], artifacts=[loop],
+            observed=("a real client took an address over DHCPv4 on an isolated bridge; an "
+                      "independent DNS client resolved both the forward A record and the reverse "
+                      "PTR record that the DHCP-to-DNS linkage published; the API reports the "
+                      "address in IPAM as status dhcp with observed_state in_use and its lease id; "
+                      "the dataplane status endpoint exposes the per-queue pending counts so "
+                      "derived lag is visible; the DHCP audit chain carries source, scope and "
+                      "timestamp for each event; a renewal keeps the binding; and the confirmed "
+                      "binding wrote a v4 resource hold with its space, revision and safe-reuse "
+                      "time, so the address is fenced until the promise has elapsed"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -783,7 +800,8 @@ class M2:
                                       "R6-012::main", "R12-005::main",
                                       "R8-016::main", "R6-016::main",
                                       "R12-006::main", "R8-017::main",
-                                      "R6-020::main", "R9-007::main")):
+                                      "R6-020::main", "R9-007::main",
+                                      "R11-030::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

@@ -135,7 +135,18 @@ func (m *Manager) SetHoldStore(h *HoldStore) { m.holds = h }
 
 // CreateLease creates a new, confirmed DHCP lease.
 func (m *Manager) CreateLease(scopeID, ip, mac, hostname string, duration time.Duration) (*Lease, error) {
-	return m.createLeaseWithStatus(scopeID, ip, mac, hostname, duration, LeaseStatusActive)
+	created, err := m.createLeaseWithStatus(scopeID, ip, mac, hostname, duration, LeaseStatusActive)
+	if err != nil {
+		return nil, err
+	}
+	// A directly created binding is a promise the moment it exists, so it is
+	// fenced exactly like a promoted offer.
+	if m.holds.Available() {
+		if err := m.acquireHoldFor(created, time.Now().UTC().Add(duration)); err != nil {
+			return nil, err
+		}
+	}
+	return created, nil
 }
 
 // createLeaseWithStatus inserts a lease row with the given status and end time.
@@ -292,10 +303,12 @@ func (m *Manager) ActivateLease(id string, duration time.Duration) (*Lease, erro
 	// is configured the hold is written in the same transaction as the
 	// promotion, so a crash cannot leave a binding without the fence that
 	// stops the address being handed to a second client.
-	if m.holds != nil {
+	if avail := m.holds.Available(); avail {
 		if err := m.acquireHoldFor(activated, now.Add(duration)); err != nil {
 			return nil, err
 		}
+	} else {
+		slog.Debug("dhcp hold: store unavailable; binding left unfenced", "lease", activated.ID)
 	}
 	return activated, nil
 }
@@ -310,6 +323,7 @@ func (m *Manager) acquireHoldFor(l *Lease, safeReuse time.Time) error {
 	if err != nil {
 		return fmt.Errorf("hold: resolving space for %s: %w", l.IPAddress, err)
 	}
+	slog.Debug("dhcp hold: resolved space", "lease", l.ID, "scope", l.ScopeID, "space", spaceID)
 	if spaceID == "" {
 		// No IPAM projection for this scope. A hold with no space would fence
 		// the address globally, which is not what a per-space promise means.
@@ -598,7 +612,19 @@ func (m *Manager) RenewLease(id string, duration time.Duration) (*Lease, error) 
 		return nil, fmt.Errorf("lease %s not found or not active", id)
 	}
 
-	return m.GetLease(id)
+	renewed, err := m.GetLease(id)
+	if err != nil {
+		return nil, err
+	}
+	// A renewal is a promise too: the address is committed for a further
+	// lease. A hold written only at activation would leave a renewed binding
+	// unfenced for the whole extension.
+	if m.holds.Available() {
+		if err := m.acquireHoldFor(renewed, leaseEnd); err != nil {
+			return nil, err
+		}
+	}
+	return renewed, nil
 }
 
 // ReleaseLease releases a lease (marks it as released).

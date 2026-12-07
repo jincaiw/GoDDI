@@ -538,9 +538,13 @@ func writeResponse(conn net.PacketConn, b []byte, dest net.Addr, ifaceName strin
 // the other side applies it. A DHCP process with no DNS role therefore holds no
 // handle to a zone table it must not write to.
 func New(leaseDB *sql.DB, interfaces []string, eventLogger *dhcpinternal.EventLogger) *Server {
-	return NewWithLeaseStore(
-		lease.NewManager(leaseDB), leaseDB, interfaces, eventLogger,
-	)
+	mgr := lease.NewManager(leaseDB)
+	// The hold store writes an address-space fence whenever a binding is
+	// confirmed. It is wired here rather than left to the caller because a
+	// server that can confirm a binding without fencing the address would
+	// quietly hand the same address to a second client.
+	mgr.SetHoldStore(lease.NewHoldStore(leaseDB))
+	return NewWithLeaseStore(mgr, leaseDB, interfaces, eventLogger)
 }
 
 // NewWithLeaseStore constructs a DHCP server with an explicitly supplied

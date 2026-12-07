@@ -305,7 +305,10 @@ func QueryDHCPLogs(db *sql.DB, filter DHCPLogFilter) ([]DHCPLogEntry, int64, err
 	}
 
 	var total int64
-	countSQL := "SELECT COUNT(*) FROM dhcp_logs " + whereClause
+	// The conditions are written against the `l` alias the page query uses, so
+	// the count has to use the same alias. Without it a scope filter fails with
+	// "no such column: l.scope_id" and the whole endpoint answers 500.
+	countSQL := "SELECT COUNT(*) FROM dhcp_logs l " + whereClause
 	if err := db.QueryRow(countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}

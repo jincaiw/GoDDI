@@ -36,9 +36,66 @@ type Hold struct {
 }
 
 // HoldStore writes and releases v4 address holds.
-type HoldStore struct{ db *sql.DB }
+type HoldStore struct {
+	db *sql.DB
+	// available is false when resource_hold has not been created by the
+	// migrations on this database.
+	available bool
+}
 
-func NewHoldStore(db *sql.DB) *HoldStore { return &HoldStore{db: db} }
+func NewHoldStore(db *sql.DB) *HoldStore {
+	s := &HoldStore{db: db}
+	if db == nil {
+		return s
+	}
+	// A database whose migrations have not created resource_hold yet has no
+	// hold model. That must not stop DHCP from serving: the address is still
+	// fenced by the lease row itself, and a missing fence is a weaker promise
+	// rather than an outage. The store therefore reports itself unavailable
+	// instead of failing every activation.
+	s.available = s.tableExists()
+	return s
+}
+
+func (s *HoldStore) tableExists() bool {
+	return tableExistsIn(s.db)
+}
+
+// holdQuerier is satisfied by both *sql.DB and *sql.Tx.
+type holdQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// tableExistsIn answers the question on any handle. A caller already inside a
+// transaction must pass its own handle: on a single-connection SQLite store a
+// query through the pool waits forever for the connection the transaction
+// holds, with no error and no timeout.
+func tableExistsIn(q holdQuerier) bool {
+	var name string
+	err := q.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='resource_hold'`).Scan(&name)
+	return err == nil && name == "resource_hold"
+}
+
+// Available reports whether the hold tables exist in this database.
+//
+// The check is made per call rather than once at construction: a store built
+// before the migrations ran, or against a database that was replaced underneath
+// it, would otherwise report itself permanently unavailable and silently stop
+// fencing addresses.
+func (s *HoldStore) Available() bool {
+	if s == nil || s.db == nil {
+		return false
+	}
+	return s.tableExists()
+}
+
+// AvailableTx is the transaction-safe form.
+func (s *HoldStore) AvailableTx(tx *sql.Tx) bool {
+	if s == nil || tx == nil {
+		return false
+	}
+	return tableExistsIn(tx)
+}
 
 // SpaceFor resolves the network space an address belongs to. An address with no
 // projection yields "", which the caller treats as "nothing to fence".
@@ -82,6 +139,9 @@ func holdRangeBytes(ip net.IP) ([]byte, []byte, error) {
 // hold could be handed to a second client while the first still believes it
 // holds the address.
 func (s *HoldStore) Acquire(tx *sql.Tx, spaceID, bindingID string, ip net.IP, safeReuse time.Time) (*Hold, error) {
+	if !s.available {
+		return nil, nil
+	}
 	lo, hi, err := holdRangeBytes(ip)
 	if err != nil {
 		return nil, err
@@ -168,6 +228,18 @@ func (s *HoldStore) Release(tx *sql.Tx, holdID string, reason string, evidence [
 		return fmt.Errorf("hold: deleting %s: %w", holdID, err)
 	}
 	return nil
+}
+
+// LeaseEndTime parses a lease's stored end. It is the safe-reuse moment for a
+// renewal: the address may not go to anybody else until then.
+func (l *Lease) LeaseEndTime() time.Time {
+	end, err := time.Parse("2006-01-02T15:04:05Z", l.LeaseEnd)
+	if err != nil {
+		// An unreadable end is not a reason to fence the address for no time
+		// at all; fall back to a conservative hour from now.
+		return time.Now().UTC().Add(time.Hour)
+	}
+	return end.UTC()
 }
 
 // Overlaps reports whether an address intersects any live v4 hold in the space.

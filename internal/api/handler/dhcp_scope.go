@@ -29,7 +29,12 @@ var dhcpInitOnce sync.Once
 
 // DHCPServiceContainer holds references to all DHCP service components.
 type DHCPServiceContainer struct {
-	DB            *sql.DB
+	DB *sql.DB
+	// LogDB is the database the DHCP event logger writes to. It is the data
+	// plane's lease store, not the control plane: the request path logs there,
+	// so a query against the control database reads a table that was never
+	// written and fails with "no such column" rather than returning nothing.
+	LogDB         *sql.DB
 	ScopeMgr      *scope.Manager
 	LeaseMgr      dhcpserver.LeaseReader
 	MutationOwner dhcpserver.LeaseMutationOwner
