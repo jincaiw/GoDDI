@@ -2860,3 +2860,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **跨 plane 列守卫两次捕获副本漂移**：数据面审计镜像需 hash 两列、`dns_zones` 副本需 `view_id`，均已恢复。副本**不计算 view 归属**，只保持列一致。
 - **新增迁移**：054 dns_views、055 zone view 绑定、数据面 026 审计镜像、027 zone view_id。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4795 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1e6. V3.8 view store 运行时接线（2026-12-08，任务 task/v38-local-complete）
+
+- **补全上一轮的死代码**：server 已有 view-aware zone 过滤与 v2 读路径，但 `serve.go` 从未调用 `SetViewStore`——`viewStore` 恒为 nil，**split-horizon view 对应答毫无影响**。
+- 现在启动时加载 view store，并在已发布的 DNS 变更应用到数据面时一并 reload——view 编辑经与 zone 编辑相同路径到达解析器。
+- **加载失败记日志并无 view 限制地继续应答**，比因 view 表读不到而拒绝提供 DNS 更安全。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4795 通过 / 0 失败 / 1 个 race-only 跳过**。
