@@ -249,10 +249,16 @@ func (m *Manager) ListSettings() ([]Setting, error) {
 	settings := make([]Setting, 0)
 	for rows.Next() {
 		var s Setting
-		if err := rows.Scan(&s.Key, &s.Value, &s.Description, &s.UpdatedAt); err != nil {
+		// description is nullable: a setting inserted by a migration or by a
+		// caller that only supplies a key and value has none. Scanning NULL
+		// into a string skipped the row, so the setting vanished from the UI
+		// and could not be edited.
+		var description sql.NullString
+		if err := rows.Scan(&s.Key, &s.Value, &description, &s.UpdatedAt); err != nil {
 			slog.Warn("failed to scan setting row", "error", err)
 			continue
 		}
+		s.Description = description.String
 		// Annotate each row with its declared type so the UI can pick the
 		// right input control. Defaults are also annotated in EnsureDefaults
 		// once they get inserted into the DB.

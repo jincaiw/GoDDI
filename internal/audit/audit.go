@@ -253,7 +253,12 @@ func (am *AuditManager) QueryLoginHistory(userID string, page, pageSize int) ([]
 
 	var history []map[string]interface{}
 	for rows.Next() {
-		var id, username, authType, sourceIP, userAgent, reason, createdAt string
+		var id, username, authType, createdAt string
+		// source_ip, user_agent and reason are nullable: a CLI login sends no
+		// user agent, a local login may have no address, and a successful
+		// login has no failure reason. Scanning NULL into a string failed the
+		// whole page, so one ordinary entry hid all the rest.
+		var sourceIP, userAgent, reason sql.NullString
 		var userID sql.NullString
 		var success bool
 
@@ -265,10 +270,10 @@ func (am *AuditManager) QueryLoginHistory(userID string, page, pageSize int) ([]
 			"id":         id,
 			"username":   username,
 			"auth_type":  authType,
-			"source_ip":  sourceIP,
-			"user_agent": userAgent,
+			"source_ip":  sourceIP.String,
+			"user_agent": userAgent.String,
 			"success":    success,
-			"reason":     reason,
+			"reason":     reason.String,
 			"created_at": createdAt,
 		}
 		if userID.Valid {
