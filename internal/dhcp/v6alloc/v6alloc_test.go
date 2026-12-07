@@ -208,3 +208,43 @@ func TestAnIPv4PoolIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNotIPv6", err)
 	}
 }
+
+// An excluded address is never a candidate. The exclusion is part of the pool,
+// so a caller that forgets to pass it still cannot be handed one.
+func TestAnExcludedAddressIsNeverHandedOut(t *testing.T) {
+	pool := addressPool(t, "2001:db8:1::10", "2001:db8:1::20")
+	pool.Exclusions = []v6pool.Range{{
+		Lo: addr(t, "2001:db8:1::10"), Hi: addr(t, "2001:db8:1::14"),
+	}}
+
+	got, err := NextAddress(pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != addr(t, "2001:db8:1::15") {
+		t.Fatalf("address = %s, want the first address after the exclusion", got)
+	}
+
+	// Excluding the whole pool exhausts it rather than escaping the range.
+	pool.Exclusions = []v6pool.Range{{
+		Lo: addr(t, "2001:db8:1::10"), Hi: addr(t, "2001:db8:1::20"),
+	}}
+	if _, err := NextAddress(pool, nil); !errors.Is(err, ErrExhausted) {
+		t.Fatalf("err = %v, want ErrExhausted", err)
+	}
+}
+
+// An excluded delegated prefix is skipped as a whole.
+func TestAnExcludedPrefixIsNeverHandedOut(t *testing.T) {
+	pool := pdPool(t, "2001:db8:1:100::", "2001:db8:1:300::", 56)
+	pool.Exclusions = []v6pool.Range{{
+		Lo: addr(t, "2001:db8:1:100::"), Hi: addr(t, "2001:db8:1:100::"),
+	}}
+	got, err := NextPrefix(pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Addr() != addr(t, "2001:db8:1:200::") {
+		t.Fatalf("prefix = %s, want 2001:db8:1:200::/56", got)
+	}
+}

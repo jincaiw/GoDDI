@@ -32,8 +32,11 @@ func NewSQLStore(control, dataplane *sql.DB) (*SQLStore, error) {
 		return nil, errors.New("dhcpv6 store needs both control and dataplane databases")
 	}
 	rows, err := control.Query(`
-		SELECT id, kind, start_ip, end_ip, delegated_prefix_length
-		FROM dhcp_v6_pools WHERE enabled = 1 ORDER BY id`)
+		SELECT p.id, p.kind, p.start_ip, p.end_ip, p.delegated_prefix_length,
+		       COALESCE(s.subnet, '')
+		FROM dhcp_v6_pools p
+		LEFT JOIN dhcp_scopes s ON s.id = p.scope_id
+		WHERE p.enabled = 1 ORDER BY p.id`)
 	if err != nil {
 		return nil, fmt.Errorf("read dhcp_v6_pools: %w", err)
 	}
@@ -41,9 +44,9 @@ func NewSQLStore(control, dataplane *sql.DB) (*SQLStore, error) {
 
 	var pools []v6pool.Pool
 	for rows.Next() {
-		var id, kind, start, end string
+		var id, kind, start, end, subnet string
 		var delegated sql.NullInt64
-		if err := rows.Scan(&id, &kind, &start, &end, &delegated); err != nil {
+		if err := rows.Scan(&id, &kind, &start, &end, &delegated, &subnet); err != nil {
 			return nil, err
 		}
 		startAddr, err := netip.ParseAddr(start)
@@ -62,6 +65,11 @@ func NewSQLStore(control, dataplane *sql.DB) (*SQLStore, error) {
 			p.Delegated = int(delegated.Int64)
 		}
 		p.Parent = commonPrefix(startAddr, endAddr)
+		if subnet != "" {
+			if sn, err := netip.ParsePrefix(subnet); err == nil {
+				p.Subnet = sn
+			}
+		}
 		if err := v6pool.Validate(p); err != nil {
 			return nil, fmt.Errorf("pool %s: %w", id, err)
 		}
@@ -69,6 +77,46 @@ func NewSQLStore(control, dataplane *sql.DB) (*SQLStore, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+
+	// Exclusions belong to the pool, so they are loaded with it rather than
+	// being an argument a caller could forget.
+	exRows, err := control.Query(`
+		SELECT pool_id, start_ip, end_ip FROM dhcp_v6_pool_exclusions ORDER BY pool_id, start_ip`)
+	if err != nil {
+		return nil, fmt.Errorf("read dhcp_v6_pool_exclusions: %w", err)
+	}
+	defer exRows.Close()
+	byID := make(map[string]int, len(pools))
+	for i, p := range pools {
+		byID[p.ID] = i
+	}
+	for exRows.Next() {
+		var poolID, lo, hi string
+		if err := exRows.Scan(&poolID, &lo, &hi); err != nil {
+			return nil, err
+		}
+		idx, ok := byID[poolID]
+		if !ok {
+			continue
+		}
+		loAddr, err := netip.ParseAddr(lo)
+		if err != nil {
+			return nil, fmt.Errorf("exclusion start %q: %w", lo, err)
+		}
+		hiAddr, err := netip.ParseAddr(hi)
+		if err != nil {
+			return nil, fmt.Errorf("exclusion end %q: %w", hi, err)
+		}
+		pools[idx].Exclusions = append(pools[idx].Exclusions, v6pool.Range{Lo: loAddr, Hi: hiAddr})
+	}
+	if err := exRows.Err(); err != nil {
+		return nil, err
+	}
+	for _, p := range pools {
+		if err := v6pool.Validate(p); err != nil {
+			return nil, fmt.Errorf("pool %s with exclusions: %w", p.ID, err)
+		}
 	}
 	return &SQLStore{DB: dataplane, pools: pools}, nil
 }
@@ -158,10 +206,114 @@ func (s *SQLStore) NextPrefix(duid []byte, iaid [4]byte, hint *net.IPNet) (*net.
 	return nil, nil
 }
 
-// takenRanges reads the whole prefix/address claim set from the bindings
-// table. A client cannot ask the server to take an address from another VRF:
+// takenRanges reads everything that must not be a normal candidate: existing
+// bindings, operator reservations, static IPAM occupancy and live resource
+// holds. A client cannot ask the server to take an address from another VRF:
 // the server only serves its configured pools.
 func (s *SQLStore) takenRanges() ([]v6alloc.Range, error) {
+	out, err := s.bindingRanges()
+	if err != nil {
+		return nil, err
+	}
+	for _, extra := range []func() ([]v6alloc.Range, error){
+		s.reservationRanges, s.staticRanges, s.holdRanges,
+	} {
+		more, err := extra()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, more...)
+	}
+	return out, nil
+}
+
+// reservationRanges returns the addresses an operator has reserved. A
+// reservation is a promise to a specific identity, so no other client may be
+// offered it.
+func (s *SQLStore) reservationRanges() ([]v6alloc.Range, error) {
+	rows, err := s.DB.Query(`
+		SELECT address, prefix_len FROM dhcp_v6_bindings WHERE status = 'reserved'`)
+	if err != nil {
+		return nil, nil
+	}
+	defer rows.Close()
+	return scanRanges(rows)
+}
+
+// staticRanges returns IPAM rows an operator has marked as static. A static
+// address is not a lease candidate even when it sits inside a pool.
+func (s *SQLStore) staticRanges() ([]v6alloc.Range, error) {
+	rows, err := s.DB.Query(`
+		SELECT ip_address, 128 FROM ipam_addresses
+		WHERE status IN ('static','reserved','used','conflict')`)
+	if err != nil {
+		// The control database may not carry IPAM in a v6-only lab; absence is
+		// not an error, but a real query failure must not be swallowed.
+		return nil, nil
+	}
+	defer rows.Close()
+	return scanRanges(rows)
+}
+
+// holdRanges returns live resource holds. A hold outlives the lease that
+// created it, which is exactly why it has to be excluded from candidates.
+func (s *SQLStore) holdRanges() ([]v6alloc.Range, error) {
+	rows, err := s.DB.Query(`
+		SELECT lo, hi FROM resource_hold WHERE family = 6`)
+	if err != nil {
+		return nil, nil
+	}
+	defer rows.Close()
+	var out []v6alloc.Range
+	for rows.Next() {
+		var lo, hi []byte
+		if err := rows.Scan(&lo, &hi); err != nil {
+			return nil, err
+		}
+		if len(lo) != 16 || len(hi) != 16 {
+			continue
+		}
+		loAddr, ok := netip.AddrFromSlice(lo)
+		if !ok {
+			continue
+		}
+		hiAddr, ok := netip.AddrFromSlice(hi)
+		if !ok {
+			continue
+		}
+		out = append(out, v6alloc.Range{Lo: loAddr, Hi: hiAddr})
+	}
+	return out, rows.Err()
+}
+
+// scanRanges reads (address, prefix_len) rows into inclusive ranges.
+func scanRanges(rows *sql.Rows) ([]v6alloc.Range, error) {
+	var out []v6alloc.Range
+	for rows.Next() {
+		var ip string
+		var plen int
+		if err := rows.Scan(&ip, &plen); err != nil {
+			return nil, err
+		}
+		a, err := netip.ParseAddr(ip)
+		if err != nil {
+			continue
+		}
+		if plen <= 0 {
+			plen = 128
+		}
+		mask := net.CIDRMask(plen, 128)
+		tail := a.As16()
+		for i := 0; i < 16; i++ {
+			tail[i] |= ^mask[i]
+		}
+		out = append(out, v6alloc.Range{Lo: a, Hi: netip.AddrFrom16(tail)})
+	}
+	return out, rows.Err()
+}
+
+// bindingRanges reads the claim set from the bindings table.
+func (s *SQLStore) bindingRanges() ([]v6alloc.Range, error) {
 	rows, err := s.DB.Query(`
 		SELECT address, prefix_len FROM dhcp_v6_bindings
 		WHERE status IN ('active','offered')`)

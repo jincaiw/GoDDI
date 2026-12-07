@@ -94,6 +94,7 @@ func applyControlMigrations(t *testing.T, db *sql.DB) {
 	stmts := []string{
 		`CREATE TABLE dhcp_scopes (id TEXT PRIMARY KEY, name TEXT, subnet TEXT, start_ip TEXT, end_ip TEXT, lease_time INTEGER, enabled BOOLEAN)`,
 		`CREATE TABLE dhcp_v6_pools (id TEXT PRIMARY KEY, scope_id TEXT, kind TEXT, start_ip TEXT, end_ip TEXT, delegated_prefix_length INTEGER, enabled BOOLEAN)`,
+		`CREATE TABLE dhcp_v6_pool_exclusions (id TEXT PRIMARY KEY, pool_id TEXT, start_ip TEXT, end_ip TEXT)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -104,13 +105,18 @@ func applyControlMigrations(t *testing.T, db *sql.DB) {
 
 func applyDataplaneMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	_, err := db.Exec(`
-		CREATE TABLE dhcp_v6_bindings (
+	for _, stmt := range []string{
+		`CREATE TABLE dhcp_v6_bindings (
 			id TEXT PRIMARY KEY, scope_id TEXT, address TEXT, prefix_len INTEGER,
 			duid TEXT, iaid INTEGER, ia_kind TEXT, lease_start DATETIME,
-			valid_end DATETIME, preferred_end DATETIME, status TEXT, generation INTEGER)`)
-	if err != nil {
-		t.Fatal(err)
+			valid_end DATETIME, preferred_end DATETIME, status TEXT, generation INTEGER)`,
+		`CREATE TABLE resource_hold (hold_id TEXT PRIMARY KEY, space_id TEXT, family INTEGER,
+			lo BLOB, hi BLOB, binding_id TEXT, safe_reuse_ms INTEGER, revision INTEGER)`,
+		`CREATE TABLE ipam_addresses (id TEXT PRIMARY KEY, ip_address TEXT, status TEXT)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -164,5 +170,81 @@ func TestAWithdrawnAddressIsNotReoffered(t *testing.T) {
 	}
 	if held, err := store.Held(duid, iaid, "na"); err != nil || held == nil {
 		t.Fatalf("an in-pool binding was not offered: %+v %v", held, err)
+	}
+}
+
+// R11-018: an exclusion, a static IPAM row and a live hold must all keep an
+// address out of the normal candidate set. Each is a different reason to say
+// no, and the allocator must honour every one of them.
+func TestExclusionsStaticsAndHoldsAreNotCandidates(t *testing.T) {
+	control := newSQLTestDB(t, "control")
+	dataplane := newSQLTestDB(t, "dp")
+	applyControlMigrations(t, control)
+	applyDataplaneMigrations(t, dataplane)
+
+	if _, err := control.Exec(`
+		INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip, lease_time, enabled)
+		VALUES ('scope-v6', 'v6', '2001:db8:1::/48', '2001:db8:1::1', '2001:db8:1::2', 3600, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := control.Exec(`
+		INSERT INTO dhcp_v6_pools (id, scope_id, kind, start_ip, end_ip, delegated_prefix_length, enabled)
+		VALUES ('pool-na', 'scope-v6', 'address', '2001:db8:1::10', '2001:db8:1::20', NULL, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	// .10 and .11 excluded by the operator.
+	if _, err := control.Exec(`
+		INSERT INTO dhcp_v6_pool_exclusions (id, pool_id, start_ip, end_ip)
+		VALUES ('ex1', 'pool-na', '2001:db8:1::10', '2001:db8:1::11')`); err != nil {
+		t.Fatal(err)
+	}
+	// .12 is statically assigned in IPAM.
+	if _, err := dataplane.Exec(`
+		INSERT INTO ipam_addresses (id, ip_address, status)
+		VALUES ('a1', '2001:db8:1::12', 'static')`); err != nil {
+		t.Fatal(err)
+	}
+	// .13 is under a live resource hold.
+	lo := net.ParseIP("2001:db8:1::13").To16()
+	hi := net.ParseIP("2001:db8:1::13").To16()
+	if _, err := dataplane.Exec(`
+		INSERT INTO resource_hold (hold_id, space_id, family, lo, hi, binding_id, revision)
+		VALUES ('h1', 'sp', 6, ?, ?, 'b1', 1)`, lo, hi); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := NewSQLStore(control, dataplane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.NextAddress(clientDUID(t).ToBytes(), [4]byte{0, 0, 0, 7}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "2001:db8:1::14" {
+		t.Fatalf("first candidate = %s, want 2001:db8:1::14 (exclusions .10-.11, static .12, hold .13)", got)
+	}
+}
+
+// A pool whose endpoints leave its declared subnet is a wrong draft and must be
+// refused when the store loads it, not silently narrowed.
+func TestAPoolCrossingItsSubnetIsRefusedAtLoad(t *testing.T) {
+	control := newSQLTestDB(t, "control")
+	dataplane := newSQLTestDB(t, "dp")
+	applyControlMigrations(t, control)
+	applyDataplaneMigrations(t, dataplane)
+
+	if _, err := control.Exec(`
+		INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip, lease_time, enabled)
+		VALUES ('scope-v6', 'v6', '2001:db8:1:100::/64', '2001:db8:1::1', '2001:db8:1::2', 3600, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := control.Exec(`
+		INSERT INTO dhcp_v6_pools (id, scope_id, kind, start_ip, end_ip, delegated_prefix_length, enabled)
+		VALUES ('bad', 'scope-v6', 'address', '2001:db8:1::10', '2001:db8:1::20', NULL, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewSQLStore(control, dataplane); err == nil {
+		t.Fatal("a pool outside its subnet was accepted")
 	}
 }

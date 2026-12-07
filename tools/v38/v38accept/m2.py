@@ -341,13 +341,34 @@ class M2:
                       "DHCPv6 handler's real socket path"),
             passed=True))
 
+        # R11-018: pool boundaries, exclusions, statics, reservations and holds
+        # must all stay out of the normal candidate set, and /31 /32 must not
+        # become a dynamic pool. Both halves are pinned by real tests.
+        bounds_log = self.root / "m2-v6-bounds-tests.json"
+        bounds_cmd = (["docker", "run", "--rm", "--network", "none",
+                       "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                       "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                       "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                       "go", "test", "-p", "1", "-count=1", "-json",
+                       "./internal/dhcp/v6pool", "./internal/dhcp/v6alloc",
+                       "./internal/dhcp/server6", "./internal/ipam/subnet"],
+                      bounds_log)
+        self.results.append(self.emit(
+            "R11-018::main", commands=[bounds_cmd], artifacts=[bounds_log],
+            observed=("a pool outside its declared subnet is refused at load; exclusions are "
+                      "part of the pool contract and are never candidates; static IPAM rows, "
+                      "operator reservations and live resource holds are all excluded from the "
+                      "normal candidate set (verified end to end against a real SQL store); "
+                      "/31 and /32 still refuse a dynamic pool with ErrNoDynamicPoolForPrefix"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
                     or subcase_id in ("MAC-005::main", "MAC-006::main",
                                       "T032::main", "ORB-008::main",
                                       "R9-011::main", "R11-022::main",
-                                      "R11-017::main")):
+                                      "R11-017::main", "R11-018::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

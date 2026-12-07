@@ -254,3 +254,76 @@ func TestAnIPv4PoolIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNotIPv6", err)
 	}
 }
+
+// An exclusion is a hole in the pool. It must be inside the pool, ordered, and
+// aligned to the delegation unit when the pool delegates prefixes: an
+// exclusion expressed in the wrong unit would carve out one address of a /56
+// while still handing out the rest of it.
+func TestExclusionsMustBeInsideThePoolAndAligned(t *testing.T) {
+	parent := mustPrefix(t, "2001:db8:1::/48")
+	base := Pool{
+		ID: "na", Kind: KindAddress, Parent: parent,
+		Start: mustAddr(t, "2001:db8:1::10"), End: mustAddr(t, "2001:db8:1::20"),
+		ValidSecs: 3600,
+	}
+
+	ok := base
+	ok.Exclusions = []Range{{
+		Lo: mustAddr(t, "2001:db8:1::15"), Hi: mustAddr(t, "2001:db8:1::17"),
+	}}
+	if err := Validate(ok); err != nil {
+		t.Fatalf("an in-pool exclusion must be legal: %v", err)
+	}
+
+	outside := base
+	outside.Exclusions = []Range{{
+		Lo: mustAddr(t, "2001:db8:1::30"), Hi: mustAddr(t, "2001:db8:1::31"),
+	}}
+	if err := Validate(outside); !errors.Is(err, ErrOutsideParent) {
+		t.Errorf("an out-of-pool exclusion err = %v, want ErrOutsideParent", err)
+	}
+
+	reversed := base
+	reversed.Exclusions = []Range{{
+		Lo: mustAddr(t, "2001:db8:1::18"), Hi: mustAddr(t, "2001:db8:1::16"),
+	}}
+	if err := Validate(reversed); !errors.Is(err, ErrStartAfterEnd) {
+		t.Errorf("a reversed exclusion err = %v, want ErrStartAfterEnd", err)
+	}
+
+	overlapping := base
+	overlapping.Exclusions = []Range{
+		{Lo: mustAddr(t, "2001:db8:1::12"), Hi: mustAddr(t, "2001:db8:1::15")},
+		{Lo: mustAddr(t, "2001:db8:1::14"), Hi: mustAddr(t, "2001:db8:1::16")},
+	}
+	if err := Validate(overlapping); !errors.Is(err, ErrOverlap) {
+		t.Errorf("overlapping exclusions err = %v, want ErrOverlap", err)
+	}
+
+	// A PD exclusion must sit on the delegation boundary.
+	pd := Pool{
+		ID: "pd", Kind: KindPrefixDelegation, Parent: parent,
+		Start: mustAddr(t, "2001:db8:1:100::"), End: mustAddr(t, "2001:db8:1:200::"),
+		Delegated: 56, ValidSecs: 3600,
+		Exclusions: []Range{{
+			Lo: mustAddr(t, "2001:db8:1:100::1"), Hi: mustAddr(t, "2001:db8:1:100::2"),
+		}},
+	}
+	if err := Validate(pd); !errors.Is(err, ErrUnalignedPrefix) {
+		t.Errorf("an unaligned PD exclusion err = %v, want ErrUnalignedPrefix", err)
+	}
+}
+
+// A pool that reaches outside its declared subnet is a wrong draft.
+func TestAPoolOutsideItsSubnetIsRefused(t *testing.T) {
+	p := Pool{
+		ID: "na", Kind: KindAddress,
+		Parent: mustPrefix(t, "2001:db8:1::/48"),
+		Subnet: mustPrefix(t, "2001:db8:1:100::/64"),
+		Start:  mustAddr(t, "2001:db8:1::10"), End: mustAddr(t, "2001:db8:1::20"),
+		ValidSecs: 3600,
+	}
+	if err := Validate(p); !errors.Is(err, ErrOutsideParent) {
+		t.Fatalf("err = %v, want ErrOutsideParent", err)
+	}
+}

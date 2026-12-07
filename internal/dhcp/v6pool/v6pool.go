@@ -53,8 +53,18 @@ var (
 )
 
 // Pool is an IPv6 DHCP pool as the operator declares it.
+// Range is an inclusive address interval. For a delegated pool both ends are
+// aligned prefix bases and the claim covers the tail of the last prefix.
+type Range struct {
+	Lo netip.Addr
+	Hi netip.Addr
+}
+
+// Pool is an IPv6 DHCP pool as the operator declares it.
 type Pool struct {
 	ID         string
+	ScopeID    string
+	Subnet     netip.Prefix
 	Kind       Kind
 	Parent     netip.Prefix
 	Start      netip.Addr
@@ -62,6 +72,7 @@ type Pool struct {
 	Delegated  int
 	ValidSecs  int
 	PreferredS int
+	Exclusions []Range
 }
 
 // maxBits is the width of an IPv6 address.
@@ -99,6 +110,12 @@ func Validate(p Pool) error {
 		return fmt.Errorf("%w: %q", ErrUnknownKind, p.Kind)
 	}
 
+	// A pool that crosses the declared subnet is a wrong draft, not a pool
+	// the server may silently narrow to whatever fits.
+	if p.Subnet.IsValid() && (!p.Subnet.Contains(p.Start) || !p.Subnet.Contains(p.End)) {
+		return fmt.Errorf("%w: start %s end %s subnet %s",
+			ErrOutsideParent, p.Start, p.End, p.Subnet)
+	}
 	if !p.Parent.Contains(p.Start) || !p.Parent.Contains(p.End) {
 		return fmt.Errorf("%w: start %s end %s parent %s",
 			ErrOutsideParent, p.Start, p.End, p.Parent)
@@ -121,6 +138,30 @@ func Validate(p Pool) error {
 		if !p.Parent.Contains(last) {
 			return fmt.Errorf("%w: last prefix of %s/%d ends at %s, outside %s",
 				ErrRangeCrossesParentTail, p.End, p.Delegated, last, p.Parent)
+		}
+	}
+
+	for i, ex := range p.Exclusions {
+		if !ex.Lo.IsValid() || !ex.Hi.IsValid() {
+			return fmt.Errorf("%w: exclusion %d has no address", ErrUnalignedPrefix, i)
+		}
+		if !p.Parent.Contains(ex.Lo) || !p.Parent.Contains(ex.Hi) ||
+			compareAddr(ex.Lo, p.Start) < 0 || compareAddr(ex.Hi, p.End) > 0 {
+			return fmt.Errorf("%w: exclusion %d is outside pool %s", ErrOutsideParent, i, p.ID)
+		}
+		if compareAddr(ex.Lo, ex.Hi) > 0 {
+			return fmt.Errorf("%w: exclusion %d start is after its end", ErrStartAfterEnd, i)
+		}
+		if p.Kind == KindPrefixDelegation &&
+			(!aligned(ex.Lo, p.Delegated) || !aligned(ex.Hi, p.Delegated)) {
+			return fmt.Errorf("%w: exclusion %d is not aligned to delegated %d",
+				ErrUnalignedPrefix, i, p.Delegated)
+		}
+		for j := i + 1; j < len(p.Exclusions); j++ {
+			other := p.Exclusions[j]
+			if compareAddr(ex.Lo, other.Hi) <= 0 && compareAddr(other.Lo, ex.Hi) <= 0 {
+				return fmt.Errorf("%w: exclusions %d and %d overlap", ErrOverlap, i, j)
+			}
 		}
 	}
 
@@ -162,6 +203,13 @@ func ValidateAll(pools []Pool) error {
 	}
 	for i := 0; i < len(pools); i++ {
 		for j := i + 1; j < len(pools); j++ {
+			if pools[i].Subnet.IsValid() && pools[j].Subnet.IsValid() &&
+				pools[i].Subnet != pools[j].Subnet && Overlaps(pools[i], pools[j]) {
+				// A pool may not reach into another subnet, even when the
+				// address interval itself is disjoint from that subnet's pool.
+				return fmt.Errorf("pool %s and pool %s use different subnets but overlap",
+					pools[i].ID, pools[j].ID)
+			}
 			if Overlaps(pools[i], pools[j]) {
 				return fmt.Errorf("%w: pool %s and pool %s", ErrOverlap, pools[i].ID, pools[j].ID)
 			}

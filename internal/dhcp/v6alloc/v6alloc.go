@@ -39,6 +39,9 @@ type Range struct {
 // range, so the cost is proportional to the number of taken ranges rather than
 // to the size of the pool.
 func NextAddress(pool v6pool.Pool, taken []Range) (netip.Addr, error) {
+	// Exclusions are part of the pool contract, not an optional argument the
+	// caller may forget. Treat them exactly like already-taken ranges.
+	taken = withExclusions(pool, taken)
 	if pool.Kind != v6pool.KindAddress {
 		return netip.Addr{}, fmt.Errorf("%w: pool %s is %s, not an address pool",
 			ErrNotIPv6, pool.ID, pool.Kind)
@@ -82,6 +85,7 @@ func NextAddress(pool v6pool.Pool, taken []Range) (netip.Addr, error) {
 // that whole prefix unavailable, because handing out a prefix that overlaps an
 // existing claim would tell two clients they own the same address.
 func NextPrefix(pool v6pool.Pool, taken []Range) (netip.Prefix, error) {
+	taken = withExclusions(pool, taken)
 	if pool.Kind != v6pool.KindPrefixDelegation {
 		return netip.Prefix{}, fmt.Errorf("pool %s is %s, not a prefix_delegation pool",
 			pool.ID, pool.Kind)
@@ -219,4 +223,30 @@ func intAddr(v *big.Int) netip.Addr {
 
 func compare(a, b netip.Addr) int {
 	return addrInt(a).Cmp(addrInt(b))
+}
+
+// withExclusions appends the pool's declared exclusions to the taken ranges.
+// The caller's slice is not modified.
+func withExclusions(pool v6pool.Pool, taken []Range) []Range {
+	if len(pool.Exclusions) == 0 {
+		return taken
+	}
+	out := make([]Range, 0, len(taken)+len(pool.Exclusions))
+	out = append(out, taken...)
+	for _, ex := range pool.Exclusions {
+		if pool.Kind == v6pool.KindPrefixDelegation && pool.Delegated > 0 {
+			out = append(out, Range{Lo: ex.Lo, Hi: lastAddr(ex.Hi, pool.Delegated)})
+			continue
+		}
+		out = append(out, Range{Lo: ex.Lo, Hi: ex.Hi})
+	}
+	return out
+}
+
+// lastAddr returns the tail of the prefix whose base is addr.
+func lastAddr(addr netip.Addr, bits int) netip.Addr {
+	if bits <= 0 || bits > maxBits {
+		return addr
+	}
+	return prefixTail(addr, bits)
 }
