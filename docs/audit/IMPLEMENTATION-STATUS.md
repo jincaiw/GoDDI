@@ -2599,3 +2599,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **14 BLOCKED_LOCAL**：需两台独立 machine、物理围栏、真实控制面故障或真实掉电（SPEC.md §249 属生产轨）。
 - **结构校验**：`PARTIAL_OK: 2486 results`，`by gate={'M0': 2245, 'M1': 28, 'M2': 71, 'M3': 63, 'M4': 37, 'M5': 42}`。
 - **测试**：M5 相关 582 个测试在 Linux 容器内全通过。
+
+## 1dc. V3.8 M6 盘点：/api/v2 契约面完全缺失（2026-12-08，任务 task/v38-local-complete）
+
+- **M6 = 478 项，其中 406 项是 `/api/v2` 契约用例**（169 positive + 169 negative + 51 UI + 17 terminal），另有 72 项跨切面行为。
+- **真实缺口**：全仓**没有任何 `/api/v2` 实现**——无 handler、无路由、无测试。`design/goddi-v3.8/contracts/openapi.yaml` 定义 106 条路径，但本构建一条也不提供。
+- 契约用例要求「对隔离真实数据构造合法请求 + 校验响应 schema + 审计副作用」，没有该契约面就无法执行任何一项。**以 v1 handler 或 OpenAPI 文档冒充会宣称本构建并不提供的契约**。
+- **M6 全部 478 项记为 BLOCKED_LOCAL**，原因写明。执行器 `tools/v38/v38accept/m6.py` 保证每一项都有结果文件（不缺席），并按其 plan 声明的 environment 记录（含 1 项 native）。
+- **结构校验**：`PARTIAL_OK: 2964 results`，`by gate={'M0': 2245, 'M1': 28, 'M2': 71, 'M3': 63, 'M4': 37, 'M5': 42, 'M6': 478}`。
+- **累计**：PASS_LOCAL **212 / 834**；M0–M2 全绿，M3–M5 本地可证部分已完成，M6 待实现契约面。
