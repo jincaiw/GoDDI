@@ -2192,3 +2192,19 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **M2 从 36/71 提升到 37/71 PASS_LOCAL**：`R11-019::main` 由真实测试与重跑的 wire 证据支撑。
 - **工具缺陷（已修）**：M2 执行器的通用 BLOCKED 循环又一次覆盖了专用结果（`R11-019` 未加入排除列表），导致该子用例被写成 BLOCKED。这是同类缺陷第二次出现，已修正并复核。
 - **官方 `check_evidence.py` 位置前移**：现在停在 `R11-020`。
+
+## 1c8. V3.8 DHCP 客户端身份（2026-12-07，任务 task/v38-local-complete）
+
+- **解决长期未决冲突**：`dhcp_reservations.mac_address` 的全局 `UNIQUE` 与 `R11-020`「不以 MAC 全局唯一」冲突。本轮**不删除旧约束**（删除是破坏性动作），而是新增权威的 scope 身份表 `dhcp_reservation_identity`，让查找路径以 scope 身份优先。
+- **实现**：
+  - 同一 MAC 可在两个 scope 各自持有保留，互不可见（跨 VRF 边界）。
+  - 同一 MAC + 两个不同 `client-id` 是两个身份，不是一条保留。
+  - 同一 `client-id` 重传**幂等**，返回同一条保留而非新建。
+  - 不同 DUID+IAID 是不同身份。
+  - 身份已绑定某地址时不得静默改绑另一地址——**拒绝**，并写入只追加的 `dhcp_identity_conflict_audit`。
+  - 无效身份（如 DUID+IAID 不足 5 字节）拒绝并审计。
+  - 旧 MAC 保留行只在**其所属 scope**内生效，旧全局列不能跨 scope 发放地址。
+- **DHCPv6**：保留按 DUID+IAID 键控，不再依赖 MAC。
+- **测试**：205 个真实 Linux 测试 pass、0 失败（`m2-v6-identity-tests.json`），含真实 shipped migration 建库。
+- **开发中修正的真实回归**：旧测试用最小内存 schema，缺少新身份表导致 `TestRenewOutOfPoolStrictAllowsReservation` 失败（保留被 NAK）。选择补测试 schema 而非削弱生产回退逻辑。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4505 通过 / 0 失败 / 1 个 race-only 跳过**。
