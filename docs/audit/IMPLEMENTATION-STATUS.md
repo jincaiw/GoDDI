@@ -2749,3 +2749,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **同一排查发现 `GetUserPermissions` 死锁**：user-role 游标未关闭时启动 group-role 查询。单连接下第二次查询**永久等待——无错误、无超时**。这是授权路径，表现为**整个 API 卡死**。现先关闭游标再发第二次查询。
 - 两包均新增回归测试：插入 NULL 行并调用真实方法。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4764 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ds. V3.8 审计与设置路径的两处 NULL 扫描（2026-12-08，任务 task/v38-local-complete）
+
+系统性排查继续：
+- **`login_history.source_ip`/`user_agent`/`reason` 可为 NULL**（CLI 登录无 UA、本地登录无地址、成功登录无失败原因），扫描到 string 使**整页登录历史失败**。
+- **`system_settings.description` 可为 NULL**（迁移或仅提供 key/value 的调用方插入的设置无描述），扫描到 string 后**跳过该行**——设置在 UI 中消失，**运营既看不到也改不了**。
+- 两处均改用可空持有者，并新增插入 NULL 行调用真实方法的回归测试。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4766 通过 / 0 失败 / 1 个 race-only 跳过**。
