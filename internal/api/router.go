@@ -645,6 +645,12 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// handler never opens its own connection or keeps a second store.
 	v2handler.SetDraftService(configdraft.New(db.DB))
 	v2handler.SetConfigverService(configver.NewService(db.DB))
+	// The status endpoint reports the same enforcement decision the router
+	// uses to gate writes. A node with no verifiable licence has no bound
+	// nodes to report, so boundNodes is zero rather than an invented count.
+	v2handler.SetLicenseInfo(v2handler.LicenseInfo{
+		Status: string(licenseDecision(cfg).Status), BoundNodes: 0,
+	})
 
 	r.Route("/api/v2", func(r chi.Router) {
 		r.Use(handler.EnterpriseStaticProblems)
@@ -671,7 +677,9 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets", v2handler.ListSubnets)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets/{id}", v2handler.GetSubnet)
 			})
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/license/status", v2handler.GetLicenseStatus)
 			r.Route("/system", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/presentation", v2handler.GetPresentation)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups", v2handler.ListBackups)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups/{id}", v2handler.GetBackup)
 			})

@@ -1,0 +1,101 @@
+package v2handler
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/jincaiw/GoDDI/internal/api/handler"
+)
+
+// Presentation is the v2 presentation settings object.
+type Presentation struct {
+	Locale   string `json:"locale"`
+	TimeZone string `json:"timeZone"`
+}
+
+// GetPresentation handles GET /api/v2/system/presentation.
+//
+// The contract fixes the locale enum and a default time zone. The stored
+// server_language is the product's setting; a value outside the contract's
+// two locales is not emitted verbatim, because that would make the response
+// fail its own schema.
+func GetPresentation(w http.ResponseWriter, r *http.Request) {
+	if handler.SystemServices == nil || handler.SystemServices.SettingsMgr == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "system settings are not available")
+		return
+	}
+	locale := "zh-CN"
+	if raw, err := handler.SystemServices.SettingsMgr.GetSetting("server_language"); err == nil {
+		switch strings.TrimSpace(raw) {
+		case "en-US", "en", "en_US":
+			locale = "en-US"
+		case "zh-CN", "zh", "zh_CN":
+			locale = "zh-CN"
+		}
+	}
+	// The product has no persisted time-zone setting yet. The contract's
+	// default is reported rather than a zone guessed from the host, because a
+	// host's local zone is not the operator's chosen display zone.
+	writeV2JSON(w, http.StatusOK, Presentation{Locale: locale, TimeZone: "Asia/Shanghai"})
+}
+
+// LicenseInfo is the part of the licence decision the v2 status reports.
+// The router fills it once from the same verifier that gates writes, so the
+// status endpoint cannot disagree with enforcement.
+type LicenseInfo struct {
+	Edition    string
+	Status     string
+	BoundNodes int
+}
+
+var v2LicenseInfo LicenseInfo
+
+// SetLicenseInfo installs the licence view served by /api/v2/license/status.
+func SetLicenseInfo(info LicenseInfo) { v2LicenseInfo = info }
+
+// LicenseStatus is the v2 LicenseStatus object.
+type LicenseStatus struct {
+	Edition    string  `json:"edition"`
+	Status     string  `json:"status"`
+	ExpiresAt  *string `json:"expiresAt,omitempty"`
+	BoundNodes int     `json:"boundNodes"`
+}
+
+// v2LicenseEdition maps a stored edition onto the contract enum. A licence
+// with an unrecognised edition is reported as professional, the lower of the
+// two, rather than claiming enterprise from a value that does not say so.
+func v2LicenseEdition(e string) string {
+	if strings.EqualFold(strings.TrimSpace(e), "enterprise") {
+		return "enterprise"
+	}
+	return "professional"
+}
+
+// v2LicenseStatus maps a license status onto the contract enum.
+func v2LicenseStatus(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "active", "valid":
+		return "active"
+	case "grace":
+		return "grace"
+	case "expired":
+		return "expired"
+	default:
+		return "invalid"
+	}
+}
+
+// GetLicenseStatus handles GET /api/v2/license/status.
+//
+// When licence enforcement is not configured, status is unlicensed internally
+// but the contract has no "unlicensed" value: it is reported as invalid, the
+// state that actually describes a node with no verifiable licence. Claiming
+// "active" for an unlicensed node would hide the missing licence.
+func GetLicenseStatus(w http.ResponseWriter, r *http.Request) {
+	decision := v2LicenseInfo
+	writeV2JSON(w, http.StatusOK, LicenseStatus{
+		Edition:    v2LicenseEdition(decision.Edition),
+		Status:     v2LicenseStatus(decision.Status),
+		BoundNodes: decision.BoundNodes,
+	})
+}
