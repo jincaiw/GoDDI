@@ -2272,3 +2272,6 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **真实 Linux 测试**：307 个测试 pass、0 失败（`m2-v6-csv-tests.json`）。
 - **环境注意**：容器以 root 运行，`TestInstallLicenseReportsAReadOnlyDirectory` 的只读目录前提不成立；证据命令用 `-skip` 显式排除这一与 CSV 无关的测试，未修改产品代码。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4550 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+- **工具缺陷（同类第三次）**：CSV 专用结果再次被通用 BLOCKED 循环覆盖，因为排除列表漏了三个新 ID。已修正并复核；M2 达到 **49/71 PASS_LOCAL**。
+- **官方 `check_evidence.py` 位置前移**：现在停在 `R11-030`（DDI 端到端闭环）。
