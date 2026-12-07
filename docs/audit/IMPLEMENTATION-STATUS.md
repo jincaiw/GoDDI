@@ -2788,3 +2788,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 契约 `plan` 是 5 值枚举，产品的 `status` 词汇不同。**映射遵循 plan 的语义而非字面**：static/reserved 各自映射；dhcp/used 归为 pool（动态分配）；gateway/excluded 归为 excluded（结构性不分配）；available/unknown 归为 unassigned。
 - **该映射不可逆**，v2 读结果不能回写存储——对只读视图可接受，两套词汇不应被静默当作同一字段。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4771 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dx. V3.8 DHCP options 接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/dhcp/options`、`{id}`（累计 32 个操作）。
+- **`encoding` 是契约必需但 `dhcp_options` 无该列**。用 codec 对 code+family 的定义作为权威来源；family 从 scope 的 subnet CIDR 推断。**codec 未定义的 code、或契约枚举无对应值的 kind，均排除而非编造 encoding**。
+- 产品的 `client_class` priority 映射到契约的 `class` level——同一决策，较短名称。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4773 通过 / 0 失败 / 1 个 race-only 跳过**。
