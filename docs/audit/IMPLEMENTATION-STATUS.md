@@ -2076,3 +2076,18 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **官方 `check_evidence.py` 位置前移**：已越过全部 MAC/ORB 前置项，现在停在 `ORB-008`（DHCPv6 真实 IPv6 结果）——这正是下一个必须解决的能力缺口。
 - **工具缺陷（已修）**：M2 执行器在重构时丢失了「测试支撑项」的发射循环，且通用循环会覆盖 MAC 专用结果，导致结果数异常（57 而非 71）。已修复并复核：71 个子用例各一条结果。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4429 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1bz. V3.8 DHCPv6 R3 可行性与 v6 池校验模型（2026-12-07，任务 task/v38-local-complete）
+
+- **可行性已实测（子代理在本机 OrbStack 验证后清理全部资源）**：隔离 netns + veth + 私有 bridge 上，标准端口 546/547 的 IPv6 多播可达；真实 `udhcpc6`（busybox 1.37.0）发出携带 IA_NA(3)/IA_PD(25)/ORO(6)/Client-ID(1) 的真实 SOLICIT；`radvd` 2.21 产生真实 SLAAC 地址与 RA 默认路由；`isc-dhcp-relay 4.4.3-P1` 提供 `dhcrelay -6`；`tcpdump` 可用。**未改宿主网卡、未用 macvlan**。
+- **依赖无需新增**：`go.mod` 已直接依赖 `github.com/insomniacslk/dhcp`，模块缓存内含完整 `dhcpv6` 树。该库仍带 RFC 8415 的 IA_TA 与 `StatusUseMulticast`，**RFC 9915 已废弃，实现时不得发出**。
+- **真实决策门（不是技术问题）**：
+  1. 既有断言「IPv6 必须拒绝」（`TestAnIPv6SubnetHasNoDHCPPlan`、`TestAPlanForAnIPv6SubnetIsARefusal`、utilization 的 ipv6 pool=0），且 `T040::main` 已绑定其中之一；AGENTS.md §5 与 SPEC §8 禁止删除/改写既有断言。
+  2. `dhcp_reservations.mac_address` 全局 UNIQUE 与 `R11-020` 冲突；v6 身份是 DUID+IAID，直接相关。
+  3. 生产代码**没有** hold/ack-attempt 实现（只有参考 SQL 与 M1 POC）；若 v6 只基于普通租约行实现，必须显式声明这是较弱的承诺模型。
+  4. `lease_store=wal` 与 `MemoryIndex` 当前拒绝非 IPv4。
+  5. v6 relay 的 interface-ID/link-address 匹配细节仍欠 ADR（SPEC L133）。
+- **本轮决策**：新增 [ADR-0015](../adr/0015-dhcpv6-r3-scope-and-ipv6-refusal-assertions.md)，**保持既有 IPv6 拒绝断言与 `T040` 绑定不变**，把 IPv6 池作为独立资源；生产默认关闭；明确不做 Rapid Commit / Reconfigure / v6 HA / DDNS AAAA / 任何默认路由选项。
+- **本轮实现**：`internal/dhcp/v6pool`（纯校验层，零依赖既有路径）——`kind=address`→IA_NA、`kind=prefix_delegation`→IA_PD；`delegatedPrefixLength` 必须大于父前缀且 ≤128；起止必须对齐到委派长度；必须落在父前缀内且末前缀尾部不越界；地址池不得带委派长度；`0 ≤ preferred ≤ valid` 且默认 `preferred = floor(valid*0.8)`；重叠检测把 IA_PD 声明扩展到末前缀尾部，因此落在委派前缀内的地址同样算冲突。**9 组测试全部通过**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4444 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。v6 校验模型是实现的基础，**不是**把 DHCPv6 子用例改成通过；`T032`/`ORB-008`/`R9-011`/`R11-022` 仍需真实 v6 服务端与 wire 证据。
