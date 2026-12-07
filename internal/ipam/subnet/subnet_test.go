@@ -646,8 +646,6 @@ func TestGenerateDHCPScope(t *testing.T) {
 	}{
 		{"192.0.2.0/24", "192.0.2.1", "192.0.2.254"},
 		{"198.51.100.0/30", "198.51.100.1", "198.51.100.2"},
-		{"203.0.113.0/31", "203.0.113.1", "203.0.113.1"}, // both usable; start is the second address
-		{"203.0.113.7/32", "203.0.113.7", "203.0.113.7"},
 	}
 	for i, c := range cases {
 		s, err := m.CreateSubnet("sp1", "s"+itoa(i), c.cidr, SubnetOptions{})
@@ -663,6 +661,20 @@ func TestGenerateDHCPScope(t *testing.T) {
 		}
 		if opts.Subnet != c.cidr {
 			t.Errorf("%s scope subnet = %s", c.cidr, opts.Subnet)
+		}
+	}
+
+	// A /31 or /32 names addresses the operator has already assigned (RFC 3021
+	// point-to-point, or a single host). A dynamic pool built from one would
+	// fight that assignment, so it is refused rather than turned into a
+	// one-address pool -- the subnet itself stays plannable.
+	for _, cidr := range []string{"203.0.113.0/31", "203.0.113.7/32"} {
+		s, err := m.CreateSubnet("sp1", "small-"+strings.ReplaceAll(cidr, "/", "-"), cidr, SubnetOptions{})
+		if err != nil {
+			t.Fatalf("create %s: %v", cidr, err)
+		}
+		if _, err := m.GenerateDHCPScope(s.ID); !errors.Is(err, ErrNoDynamicPoolForPrefix) {
+			t.Errorf("generate for %s err = %v, want ErrNoDynamicPoolForPrefix", cidr, err)
 		}
 	}
 

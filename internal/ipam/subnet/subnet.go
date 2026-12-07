@@ -30,6 +30,11 @@ var ErrSubnetNotFound = address.ErrSubnetNotFound
 // like a bug.
 var ErrDHCPv6Unsupported = errors.New("DHCPv6 is not supported")
 
+// ErrNoDynamicPoolForPrefix means the prefix is too small to hand addresses
+// out of. A /31 or /32 names addresses the operator has already assigned, so a
+// dynamic pool built from one would fight that assignment.
+var ErrNoDynamicPoolForPrefix = errors.New("prefix has no usable dynamic pool")
+
 // ErrSubnetRetired means an active-only operation was aimed at a retired subnet.
 var ErrSubnetRetired = errors.New("subnet is retired")
 
@@ -721,20 +726,20 @@ func UsableHostRange(cidr string) (string, string, error) {
 		return "", "", fmt.Errorf("invalid CIDR")
 	}
 
-	switch {
-	case ones >= 32:
-		// /32: a single host; start and end are the same address.
-	case ones == 31:
-		// /31 point-to-point (RFC 3021). Both addresses on a /31 are usable,
-		// but the lower one is skipped so the pool does not include the
-		// network address; a one-address pool is the conservative answer.
-		incIP(startIP)
-	default:
-		// Skip the network address and the broadcast address, which are the
-		// first and last addresses of the range.
-		incIP(startIP)
-		decIP(endIP)
+	// A /31 or /32 has no usable dynamic pool. RFC 3021 makes both addresses of
+	// a /31 usable on a point-to-point link and a /32 is a single host, but in
+	// both cases the operator has already decided which address each end holds;
+	// handing one of them out by DHCP would fight that decision. Such subnets
+	// stay plannable (IPAM can still record them) -- they just cannot become a
+	// dynamic DHCP pool.
+	if ones >= 31 {
+		return "", "", fmt.Errorf("cannot generate a dynamic DHCP pool from %s: %w", cidr, ErrNoDynamicPoolForPrefix)
 	}
+
+	// Skip the network address and the broadcast address, which are the first
+	// and last addresses of the range.
+	incIP(startIP)
+	decIP(endIP)
 	return startIP.String(), endIP.String(), nil
 }
 
