@@ -418,3 +418,143 @@ func TestListSubnetsWithoutServicesReturnsAProblem(t *testing.T) {
 		t.Fatalf("content type = %q", ct)
 	}
 }
+
+// newControlServices wires a control-plane database with the full migration
+// set, which is where the DHCP reservation and DNS forwarder tables live.
+func newControlServices(t *testing.T) *sql.DB {
+	t.Helper()
+	dbh, err := database.New(config.DatabaseConfig{
+		Driver: "sqlite",
+		DSN:    filepath.Join(t.TempDir(), "control.db"),
+	})
+	if err != nil {
+		t.Fatalf("opening the control database: %v", err)
+	}
+	t.Cleanup(func() { _ = dbh.Close() })
+	if err := dbh.RunMigrations(filepath.Join("..", "..", "..", "migrations")); err != nil {
+		t.Fatalf("applying migrations: %v", err)
+	}
+	previous := handler.DNSServices
+	handler.DNSServices = &handler.DNSServiceContainer{DB: dbh.DB, Config: &config.Config{}}
+	t.Cleanup(func() { handler.DNSServices = previous })
+	return dbh.DB
+}
+
+func seedReservation(t *testing.T, db *sql.DB, scopeID, ip string) string {
+	t.Helper()
+	id := uuid.New().String()
+	if _, err := db.Exec(`
+		INSERT INTO dhcp_reservations (id, scope_id, ip_address, mac_address, hostname)
+		VALUES (?, ?, ?, ?, 'host-' || ?)`, id, scopeID, ip, "aa:bb:cc:00:00:"+ip[len(ip)-2:], ip); err != nil {
+		t.Fatalf("seeding reservation: %v", err)
+	}
+	return id
+}
+
+// The clientKey comes from the identity table, not from the legacy mac column,
+// and a client_id reservation keeps its real key rather than a placeholder MAC.
+func TestListReservationsUsesTheIdentityKey(t *testing.T) {
+	db := newControlServices(t)
+	scopeID := uuid.New().String()
+	// The foreign key needs a scope row. Insert one directly; its columns are
+	// not the subject of this test.
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, ?, ?, ?, ?)`, scopeID, "scope-1", "192.0.2.0/24", "192.0.2.10", "192.0.2.20"); err != nil {
+		t.Fatalf("seeding scope: %v", err)
+	}
+	rid := seedReservation(t, db, scopeID, "192.0.2.10")
+	if _, err := db.Exec(`
+		INSERT INTO dhcp_reservation_identity (reservation_id, scope_id, identity_type, client_key, ip_address)
+		VALUES (?, ?, 'client_id', ?, ?)`, rid, scopeID, "real-client-key", "192.0.2.10"); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	v2handler.ListReservations(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dhcp/reservations", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Items []v2handler.Reservation `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(body.Items))
+	}
+	it := body.Items[0]
+	if it.ClientKey != "real-client-key" {
+		t.Fatalf("clientKey = %q, want the identity table's key", it.ClientKey)
+	}
+	if it.IdentityType != "client_id" {
+		t.Fatalf("identityType = %q", it.IdentityType)
+	}
+	if it.Address != "192.0.2.10" || it.Revision != "0" {
+		t.Fatalf("reservation = %+v", it)
+	}
+}
+
+// A stored forwarder is one address; the contract's upstreams is an array.
+// suffix is required but a global forwarder has none, so the empty string is
+// reported rather than a fabricated suffix.
+func TestListForwardersWrapsTheAddressAndKeepsSuffixEmpty(t *testing.T) {
+	db := newControlServices(t)
+	id := uuid.New().String()
+	if _, err := db.Exec(`
+		INSERT INTO dns_forwarders (id, name, protocol, address, enabled)
+		VALUES (?, 'upstream-1', 'dot', 'dns.example.test.', 1)`, id); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	v2handler.ListForwarders(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dns/forwarders", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Items []v2handler.Forwarder `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(body.Items))
+	}
+	it := body.Items[0]
+	if len(it.Upstreams) != 1 || it.Upstreams[0] != "dns.example.test." {
+		t.Fatalf("upstreams = %v", it.Upstreams)
+	}
+	if it.Transport != "dot" {
+		t.Fatalf("transport = %q", it.Transport)
+	}
+	if it.Suffix != "" {
+		t.Fatalf("suffix = %q, want the empty string for a global forwarder", it.Suffix)
+	}
+	if it.Revision != "0" || it.ID != id {
+		t.Fatalf("forwarder = %+v", it)
+	}
+}
+
+// An unexpected stored protocol must not be emitted as a contract-illegal
+// transport enum value.
+func TestAnUnknownTransportFallsBackToUDP(t *testing.T) {
+	db := newControlServices(t)
+	id := uuid.New().String()
+	if _, err := db.Exec(`
+		INSERT INTO dns_forwarders (id, name, protocol, address, enabled)
+		VALUES (?, 'weird', 'carrier-pigeon', 'x.test.', 1)`, id); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	v2handler.ListForwarders(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dns/forwarders", nil))
+	var body struct {
+		Items []v2handler.Forwarder `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 1 || body.Items[0].Transport != "udp" {
+		t.Fatalf("an unknown protocol was not mapped into the enum: %+v", body.Items)
+	}
+}
