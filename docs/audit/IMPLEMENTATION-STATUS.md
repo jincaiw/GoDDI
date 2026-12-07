@@ -2973,3 +2973,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **测试捕获真实 bug**：我最初用 `v2OptionEncoding` 校验 encoding，但它是**从 codec Kind 映射到契约枚举**，方向反了——合法的契约值 `ipv4_list` 被拒绝。已改为**直接的枚举成员检查**，这才是写校验需要的。
 - 产品的 `client_class` level 写入时拒绝（契约名为 `class`），避免产出违反自身枚举的响应。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4820 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1el. V3.8 草案内创建 forwarder（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dns/forwarders`（累计 63 个操作），走 `CreateInDraft`；在线表在 validate/publish 前**不受影响**。
+- 契约 transport 枚举与产品支持集合**完全一致**，含 `doq`，故五个值全部接受。测试**逐个覆盖**——拒绝 doq 会静默移除产品已有的加密传输。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4822 通过 / 0 失败 / 1 个 race-only 跳过**。
