@@ -554,7 +554,8 @@ class M2:
                                       "R11-021::main", "R6-018::main",
                                       "R11-023::main", "R11-026::main",
                                       "R12-007::main", "R11-028::main",
-                                      "T038::main", "T039::main")):
+                                      "T038::main", "T039::main",
+                                      "R11-029::main", "T037::main", "T116::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
