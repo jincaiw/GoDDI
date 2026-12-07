@@ -3,6 +3,7 @@ package v2handler
 import (
 	"encoding/json"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -103,4 +104,46 @@ func GetDNSView(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Revision = strconv.FormatInt(revision, 10)
 	writeV2JSON(w, http.StatusOK, v)
+}
+
+// CreateDNSView handles POST /api/v2/dns/views.
+//
+// A view is created inside a draft's change set; it is not live until the
+// draft is validated and published. The source CIDRs are parsed here so an
+// unusable rule is refused at write time rather than silently ignored by the
+// resolver after publish.
+func CreateDNSView(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name        string   `json:"name"`
+		SourceCIDRs []string `json:"sourceCidrs"`
+		Priority    int      `json:"priority"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "name must be 1-4096 characters")
+		return
+	}
+	if len(body.SourceCIDRs) == 0 || len(body.SourceCIDRs) > 1000 {
+		writeV2Error(w, http.StatusBadRequest, "sourceCidrs must have 1-1000 entries")
+		return
+	}
+	for _, cidr := range body.SourceCIDRs {
+		if _, err := netip.ParsePrefix(cidr); err != nil {
+			writeV2Error(w, http.StatusBadRequest,
+				"each source CIDR must be a canonical IP prefix")
+			return
+		}
+	}
+	if body.Priority < 0 || body.Priority > 2147483647 {
+		writeV2Error(w, http.StatusBadRequest, "priority is out of range")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "name": body.Name,
+		"sourceCidrs": body.SourceCIDRs, "priority": body.Priority, "revision": "1",
+	}
+	CreateInDraft(w, r, "dns_view", func() (map[string]any, error) { return obj, nil })
 }

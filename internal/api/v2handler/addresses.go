@@ -2,6 +2,7 @@ package v2handler
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -129,4 +130,56 @@ func GetIPAMAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listIPAMAddresses(w, r, id)
+}
+
+// CreateIPAMAddress handles POST /api/v2/ipam/addresses.
+//
+// The plan vocabulary is the contract's, not the product's status vocabulary;
+// a write keeps plan as the caller supplied it and the read path maps the
+// stored status back to plan. An assetId that is not a UUID is refused rather
+// than stored as a dangling reference.
+func CreateIPAMAddress(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SubnetID string `json:"subnetId"`
+		Address  string `json:"address"`
+		Plan     string `json:"plan"`
+		Hostname string `json:"hostname"`
+		AssetID  string `json:"assetId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	sid, err := uuid.Parse(body.SubnetID)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "subnetId must be a UUID")
+		return
+	}
+	if strings.TrimSpace(body.Address) == "" || len(body.Address) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "address must be 1-4096 characters")
+		return
+	}
+	switch v2AddressPlan(body.Plan) {
+	case body.Plan:
+		// plan is already a contract value; keep it verbatim.
+	default:
+		writeV2Error(w, http.StatusBadRequest, "plan is not a contract enum value")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "subnetId": sid.String(),
+		"address": body.Address, "plan": body.Plan, "revision": "1",
+	}
+	if body.Hostname != "" {
+		obj["hostname"] = body.Hostname
+	}
+	if body.AssetID != "" {
+		aid, err := uuid.Parse(body.AssetID)
+		if err != nil {
+			writeV2Error(w, http.StatusBadRequest, "assetId must be a UUID")
+			return
+		}
+		obj["assetId"] = aid.String()
+	}
+	CreateInDraft(w, r, "ipam_address", func() (map[string]any, error) { return obj, nil })
 }
