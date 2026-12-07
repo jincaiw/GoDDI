@@ -2757,3 +2757,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **`system_settings.description` 可为 NULL**（迁移或仅提供 key/value 的调用方插入的设置无描述），扫描到 string 后**跳过该行**——设置在 UI 中消失，**运营既看不到也改不了**。
 - 两处均改用可空持有者，并新增插入 NULL 行调用真实方法的回归测试。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4766 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dt. V3.8 单连接死锁的静态守卫（2026-12-08，任务 task/v38-local-complete）
+
+- **新增 `tools/sqlscan`**：AST 静态检查「`for rows.Next()` 循环体内发起 Query/QueryRow/Exec」。
+- **为什么启发式 grep 做不到**：`for rows.Next() {}` 是 **ForStmt 而非 RangeStmt**，最直观的模式会**漏掉每一处**——这正是该缺陷能通过评审存活的原因。
+- **全仓扫描结果**：internal 357 + cmd 10 + pkg 5 = **372 个文件，零剩余发现**，证明授权路径那处是唯一一处。
+- 工具保留为守卫，使下一处**在发布前而非请求挂起后**被发现。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4766 通过 / 0 失败 / 1 个 race-only 跳过**。
