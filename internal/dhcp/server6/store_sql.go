@@ -2,6 +2,8 @@ package server6
 
 import (
 	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -16,7 +18,8 @@ import (
 // migration 020. It uses the v6alloc and v6pool packages for every decision, so
 // allocation and validation cannot drift apart from the unit-tested behaviour.
 type SQLStore struct {
-	DB *sql.DB
+	DB      *sql.DB
+	control *sql.DB
 	// Pools are loaded by NewSQLStore. The pool is part of the server's config,
 	// not something a DHCP packet may choose.
 	pools []v6pool.Pool
@@ -118,7 +121,7 @@ func NewSQLStore(control, dataplane *sql.DB) (*SQLStore, error) {
 			return nil, fmt.Errorf("pool %s with exclusions: %w", p.ID, err)
 		}
 	}
-	return &SQLStore{DB: dataplane, pools: pools}, nil
+	return &SQLStore{DB: dataplane, control: control, pools: pools}, nil
 }
 
 // commonPrefix returns the largest prefix containing both addresses. This is a
@@ -149,7 +152,7 @@ func (s *SQLStore) Scoped(poolID string) Store {
 			matched = append(matched, p)
 		}
 	}
-	return &SQLStore{DB: s.DB, pools: matched}
+	return &SQLStore{DB: s.DB, control: s.control, pools: matched}
 }
 
 // NextAddress selects an address from the first address pool that has room.
@@ -231,13 +234,43 @@ func (s *SQLStore) takenRanges() ([]v6alloc.Range, error) {
 // reservation is a promise to a specific identity, so no other client may be
 // offered it.
 func (s *SQLStore) reservationRanges() ([]v6alloc.Range, error) {
+	var out []v6alloc.Range
 	rows, err := s.DB.Query(`
 		SELECT address, prefix_len FROM dhcp_v6_bindings WHERE status = 'reserved'`)
 	if err != nil {
-		return nil, nil
+		return nil, err
 	}
-	defer rows.Close()
-	return scanRanges(rows)
+	fromBindings, err := scanRanges(rows)
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, fromBindings...)
+
+	// Operator reservations live in the control database and are keyed by
+	// DUID+IAID, not by a globally unique MAC.
+	if s.control == nil {
+		return out, nil
+	}
+	identityRows, err := s.control.Query(`
+		SELECT ip_address FROM dhcp_reservation_identity
+		WHERE identity_type IN ('duid_iaid_na','duid_iaid_pd') AND enabled = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer identityRows.Close()
+	for identityRows.Next() {
+		var ip string
+		if err := identityRows.Scan(&ip); err != nil {
+			return nil, err
+		}
+		a, ok := netip.AddrFromSlice(net.ParseIP(ip).To16())
+		if !ok {
+			continue
+		}
+		out = append(out, v6alloc.Range{Lo: a, Hi: a})
+	}
+	return out, identityRows.Err()
 }
 
 // staticRanges returns IPAM rows an operator has marked as static. A static
@@ -376,6 +409,32 @@ func (s *SQLStore) Commit(b Binding) error {
 
 // Lookup returns the binding the client already holds for this IA.
 func (s *SQLStore) Lookup(duid []byte, iaid [4]byte, kind string) (*Binding, error) {
+	if s.control != nil {
+		identityType := "duid_iaid_na"
+		if kind == "pd" {
+			identityType = "duid_iaid_pd"
+		}
+		key := fmt.Sprintf("%s%08x", strings.ToLower(hex.EncodeToString(duid)), binary.BigEndian.Uint32(iaid[:]))
+		for _, p := range s.pools {
+			if (kind == "na") != (p.Kind == v6pool.KindAddress) {
+				continue
+			}
+			var ip string
+			err := s.control.QueryRow(`
+				SELECT ip_address FROM dhcp_reservation_identity
+				WHERE scope_id = ? AND identity_type = ? AND client_key = ? AND enabled = 1`,
+				p.ScopeID, identityType, key).Scan(&ip)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("lookup scoped v6 reservation: %w", err)
+			}
+			return &Binding{
+				Address: net.ParseIP(ip), PrefixLen: 128, DUID: duid, IAID: iaid, Kind: kind,
+			}, nil
+		}
+	}
 	var ip string
 	var plen int
 	var valid, preferred string

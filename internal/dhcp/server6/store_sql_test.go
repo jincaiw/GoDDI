@@ -95,6 +95,8 @@ func applyControlMigrations(t *testing.T, db *sql.DB) {
 		`CREATE TABLE dhcp_scopes (id TEXT PRIMARY KEY, name TEXT, subnet TEXT, start_ip TEXT, end_ip TEXT, lease_time INTEGER, enabled BOOLEAN)`,
 		`CREATE TABLE dhcp_v6_pools (id TEXT PRIMARY KEY, scope_id TEXT, kind TEXT, start_ip TEXT, end_ip TEXT, delegated_prefix_length INTEGER, enabled BOOLEAN)`,
 		`CREATE TABLE dhcp_v6_pool_exclusions (id TEXT PRIMARY KEY, pool_id TEXT, start_ip TEXT, end_ip TEXT)`,
+		`CREATE TABLE dhcp_reservation_identity (reservation_id TEXT PRIMARY KEY, scope_id TEXT,
+			identity_type TEXT, client_key TEXT, ip_address TEXT, enabled BOOLEAN)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {

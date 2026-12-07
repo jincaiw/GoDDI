@@ -15,6 +15,7 @@ import (
 	"github.com/insomniacslk/dhcp/dhcpv4"
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dhcp/option"
+	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
 	"github.com/jincaiw/GoDDI/internal/dhcp/scope"
 
 	dhcpinternal "github.com/jincaiw/GoDDI/internal/dhcp"
@@ -103,6 +104,38 @@ func extractHostname(msg *dhcpv4.DHCPv4) string {
 //
 // DNS is not touched from DISCOVER for the same reason: the name must follow
 // the confirmed binding, not a proposal.
+// findScopedReservation resolves a client identity *inside the selected
+// scope*. A MAC alone is not an identity: the same hardware may be legitimate
+// in two scopes, and a DHCP client-id option can distinguish two clients that
+// happen to share a MAC. The global-UNIQUE legacy column may only be used as a
+// compatibility fallback when its row belongs to this scope.
+func (s *Server) findScopedReservation(sc *scope.Scope, msg *dhcpv4.DHCPv4, mac string) (*reservation.Reservation, error) {
+	if sc == nil || s.reservMgr == nil {
+		return nil, nil
+	}
+	ident, err := reservation.NewIdentity(reservation.IdentityMAC, mac)
+	if err != nil {
+		return nil, err
+	}
+	if raw := msg.Options.Get(dhcpv4.OptionClientIdentifier); len(raw) > 0 {
+		if len(raw) > 0 {
+			ident, err = reservation.NewIdentity(reservation.IdentityClientID,
+				hex.EncodeToString(raw))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	found, err := s.reservMgr.GetScopedReservation(sc.ID, ident)
+	if err != nil || found != nil {
+		return found, err
+	}
+	if ident.Type == reservation.IdentityMAC {
+		return s.reservMgr.GetLegacyReservationByScopeMAC(sc.ID, mac)
+	}
+	return nil, nil
+}
+
 func (s *Server) HandleDiscover(msg *dhcpv4.DHCPv4, ifaceName string, serverIP net.IP) (*dhcpv4.DHCPv4, error) {
 	mac := msg.ClientHWAddr.String()
 	hostname := extractHostname(msg)
@@ -116,7 +149,7 @@ func (s *Server) HandleDiscover(msg *dhcpv4.DHCPv4, ifaceName string, serverIP n
 	// Step 2: Check for existing reservation.
 	var targetIP string
 	var reservID string
-	reserv, err := s.reservMgr.GetReservationByMAC(mac)
+	reserv, err := s.findScopedReservation(sc, msg, mac)
 	if err == nil && reserv != nil && reserv.Enabled {
 		targetIP = reserv.IPAddress
 		reservID = reserv.ID
@@ -393,7 +426,7 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 
 	// Check for reservation.
 	var reservID string
-	reserv, err := s.reservMgr.GetReservationByMAC(mac)
+	reserv, err := s.findScopedReservation(sc, msg, mac)
 	if err == nil && reserv != nil && reserv.Enabled {
 		reservID = reserv.ID
 		// If reservation IP doesn't match requested IP, NAK.

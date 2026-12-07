@@ -384,6 +384,28 @@ class M2:
                       "a reusable address; T1/T2 are emitted from the valid lifetime"),
             passed=True))
 
+        # R11-020: MAC is not a global identity. A scoped identity map resolves
+        # the same MAC in different scopes, distinguishes client-ids and IAIDs,
+        # is idempotent for retries, refuses conflicting or invalid identities,
+        # and records those refusals in an audit table.
+        ident_log = self.root / "m2-v6-identity-tests.json"
+        ident_cmd = (["docker", "run", "--rm", "--network", "none",
+                      "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                      "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                      "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                      "go", "test", "-p", "1", "-count=1", "-json",
+                      "./internal/dhcp/reservation", "./internal/dhcp/server",
+                      "./internal/dhcp/server6"],
+                     ident_log)
+        self.results.append(self.emit(
+            "R11-020::main", commands=[ident_cmd], artifacts=[ident_log],
+            observed=("the same MAC holds reservations in two scopes; the same MAC with two "
+                      "client-ids resolves to two identities; a repeated client-id is idempotent; "
+                      "different DUID+IAID pairs are distinct; an identity already bound to one "
+                      "address cannot silently claim another and both conflict and invalid-identity "
+                      "refusals are audited; legacy MAC rows are only honoured inside their own scope"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -391,7 +413,7 @@ class M2:
                                       "T032::main", "ORB-008::main",
                                       "R9-011::main", "R11-022::main",
                                       "R11-017::main", "R11-018::main",
-                                      "R11-019::main")):
+                                      "R11-019::main", "R11-020::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

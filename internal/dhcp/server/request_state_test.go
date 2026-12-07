@@ -31,6 +31,15 @@ func newDHCPTestServer(t *testing.T) (*Server, *sql.DB) {
 	t.Helper()
 
 	store := newLeaseStore(t)
+	// The scoped identity map is part of the shipped control schema. Tests
+	// that use a minimal in-memory schema must include it or a legacy
+	// reservation would not be found by the scoped lookup.
+	if _, err := store.Exec(`
+		CREATE TABLE IF NOT EXISTS dhcp_reservation_identity (
+			reservation_id TEXT PRIMARY KEY, scope_id TEXT, identity_type TEXT,
+			client_key TEXT, ip_address TEXT, enabled BOOLEAN)`); err != nil {
+		t.Fatalf("seed identity table: %v", err)
+	}
 	if _, err := store.Exec(`
 		INSERT INTO dhcp_scopes (id, name, interface, subnet, start_ip, end_ip, subnet_mask,
 			router, dns_servers, domain_name, lease_time, enabled, ping_check_enabled, dns_updates)
