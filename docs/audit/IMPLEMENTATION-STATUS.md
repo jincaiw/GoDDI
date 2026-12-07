@@ -2959,3 +2959,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - `apply_lists` **写入时即拒绝**：契约无对应 action 值，存下它会造成一个 v2 读路径必须隐藏的策略。
 - 草案 content 非数组时拒绝，不猜测结构把新对象放到运营看不见的地方。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4813 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ej. V3.8 草案内创建 view/address（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dns/views`、`POST /api/v2/ipam/addresses`（累计 60 个操作），均走 `CreateInDraft`：向草案变更集追加元素，**不写数据面**。
+- 不可用的 source CIDR **写入时拒绝**。放它过关会存下一条解析器在发布后**静默忽略**的规则——看起来是生效的 view，实际谁也没保护。
+- `plan` 是契约词汇而非产品 status 词汇。产品状态如 `dhcp` **写入时拒绝**，而非存下后在 v2 读路径隐藏。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4817 通过 / 0 失败 / 1 个 race-only 跳过**。
