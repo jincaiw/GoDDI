@@ -2284,3 +2284,11 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **开发中修正的真实缺陷**：数据面迁移编号出现空号（023 被删后直接写 024），`TestMigrationNumberingIsContiguousAcrossAllSets` 正确拒绝；已重排为连续编号。
 - **真实 Linux 测试**：228 个测试 pass、0 失败（`m2-v6-authority-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4553 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cf. V3.8 非承诺回复、管理释放与无界租期（2026-12-07，任务 task/v38-local-complete）
+
+- **R6-013 INFORM**：新增测试证明 DHCPINFORM ACK **仅返回配置**——无租期选项、yiaddr 未指定、零租约行写入。
+- **R6-017/R8-014 管理释放**：修正真实缺陷——管理端释放**仍有效**的租约原先直接置为 `released`，地址立刻回到候选池，而客户端仍认为它持有到 `lease_end`。现在改为通过既有冲突隔离保留地址；已过期承诺仍正常释放。
+- **R8-013 无界租期**：`internal/dhcp/leasepolicy` 判定 0xffffffff（三种历史写法）为不可回收；缺失或不可解析的期限保持隔离而非猜测已过期。过期清扫 SQL 显式排除全部哨兵写法。真实测试证明无界租约不被清扫、其地址不会被分配给其他客户端。
+- **真实 Linux 测试**：393 个测试 pass、0 失败（`m2-v6-noncommit-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4561 通过 / 0 失败 / 1 个 race-only 跳过**。
