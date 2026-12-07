@@ -2255,3 +2255,11 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
   3. 循环检测方向写反，把正常移动判成包含失败；hold 重叠条件写成了「完全覆盖」而非「任意相交」。
 - **测试**：7 组测试全部通过，且**跑真实 shipped migration 建库**——正是这一点捕获了上面的家族位宽错误。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4541 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cc. V3.8 IPAM 观测可信度与探测语义（2026-12-07，任务 task/v38-local-complete）
+
+- **实现 `internal/ipam/observation`**：显示状态与分配决策分离。不可信的 free 观测保持 unknown；冲突保持独立状态；过期观测显示为 expired；原始来源与时间必须存在，缺失即拒绝。
+- **迁移 `046_ipam_observation_trust.sql`**：存储 `trust_level`、`raw_source`、`raw_observed_at`、`expires_at`。
+- **修正真实缺陷**：`PingCheck` 过去返回裸 bool——`false` 同时表示「空闲」与「探测失败」。现改为三态 `ProbeAddress`，DHCP 候选选择在 `ProbeFailed` 时**跳过候选**，不再把探测失败当空闲。当前 raw-socket 实现即便连接成功也不代表真实 ICMP 往返，因此同样返回 failed，避免误隔离健康地址。
+- **真实 Linux 测试**：280 个测试 pass、0 失败（`m2-v6-observation-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4548 通过 / 0 失败 / 1 个 race-only 跳过**。
