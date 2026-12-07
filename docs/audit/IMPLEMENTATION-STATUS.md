@@ -2629,3 +2629,13 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **测试**：契约形状（无 v1 字段泄漏）、8 种存储类型全部映射到枚举内、未初始化返回 problem 文档、`nextCursor` 仅在还有下一页时出现。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4731 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **边界**：169 个操作中已完成 1 个。不声称其余存在。
+
+## 1df. V3.8 第二个 /api/v2 操作（2026-12-08，任务 task/v38-local-complete）
+
+- **`GET /api/v2/dns/records` 落地**，读真实记录表。
+- **两处契约细节是承重的**：
+  - **rdata 是呈现形式而非 value 列**：MX/SRV/CAA 的 preference/weight/port/flag/tag 存于独立列，value 只存目标。只输出 value 会丢掉解析器实际使用的字段——邮件服务器会读到 preference 0。
+  - **rrtype 是带逃生口的枚举**：枚举外的类型报为 `OTHER` + RFC 1035 码，而非照抄（照抄会让响应违反自身 schema）；枚举内类型**不带 rrtypeCode**，因为 schema 的条件约束禁止在那里出现。
+- **测试**：A 与 MX 的 rdata 呈现（MX preference 被折叠回）、枚举内类型不带 code、字段完整性。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4733 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **边界**：169 个操作中已完成 2 个。
