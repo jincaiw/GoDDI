@@ -2404,3 +2404,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   - DDL 触发器强制同样规则；store 先拒以便调用方得到原因而非裸约束错误。
 - **测试对真实 DDL**：重叠 hold 被拒、过早释放被拒、独立证据可释放、过期可释放、确认绑定自动写 hold 且地址被围栏。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4594 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cp. V3.8 hold 在生产 facts 路径生效 + DDI 闭环（2026-12-07，任务 task/v38-local-complete）
+
+- **真实缺口（由 lab 实测暴露）**：hold 接入 `Manager` 后，lab 中 5 条 active 租约对应 **0 条 hold**。原因是服务过的 REQUEST 走 `FactsMutationWriter`，它自建 manager 且**未装 hold store**——生产绑定全部未被围栏。
+- **修复**：writer 为其 manager 安装 hold store，并在**变更事务内**写 hold，使绑定、fact 与围栏同时可见；续租同步延长围栏；`CreateLease` 直接确认的绑定同样围栏。
+- **另一个真实缺陷**：`Available()` 在事务内经连接池查询 → 单连接 SQLite **死锁**（首次实现导致测试挂起）。现提供 `AvailableTx(tx)` 用调用方句柄。
+- **修正的第三个真实缺陷**：`/api/v1/logs/dhcp` 返回 **500**——COUNT 查询用 `FROM dhcp_logs`（无别名）而 WHERE 引用 `l.scope_id`；且查询读控制面库而日志写在数据面库。两者均已修正，审计链现可追溯（scope 名、MAC、IP、事件、来源、时间）。
+- **R11-030 闭环实测**：真实客户端取址 → 独立 DNS 客户端解析正向 A 与反向 PTR → API 显示 IPAM `dhcp`/`in_use` + lease id → dataplane pending 队列可见派生滞后 → DHCP 审计链含来源与时间 → 续租保持绑定 → **resource_hold 写入 space/family=4/binding/revision/safe_reuse**。
+- **全仓回归**：`go test ./...` **4594 通过 / 0 失败 / 1 个 race-only 跳过**。
