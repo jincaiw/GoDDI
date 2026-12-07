@@ -2115,3 +2115,19 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **真实迁移测试**：`internal/database/v6_migration_test.go` 用**实际嵌入迁移**跑文件型 WAL/FULL 库，验证重叠拒绝、无证明释放拒绝、hold id 不可复用、v4 行保持。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4459 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。迁移是结构基础件，不是 DHCPv6 wire 通过。
+
+## 1c2. V3.8 DHCPv6 消息处理器（2026-12-07，任务 task/v38-local-complete）
+
+- **本轮实现**：`internal/dhcp/server6`——DHCPv6 消息处理，范围严格按 ADR-0015：
+  - Solicit→Advertise、Request/Renew/Rebind→Reply、Release/Decline→Reply、stateless Information-request→Reply
+  - relay-forward 解封装、relay-reply 封装（链路/对端地址原样带回）
+  - **ADVERTISE 不写任何绑定**；**REPLY 先提交再发送**——提交失败则不发回复，否则客户端会把回复当成权威
+  - 池耗尽时回 `NoAddrsAvail`/`NoPrefixAvail`，不发放无法兑现的租约
+  - 指名其他 server 的报文**静默**（不是错误回复，否则可被用于反射）
+  - 续租返回客户端已持有的地址，不迁移
+- **明确不做**：Rapid Commit、Reconfigure、v6 HA、DDNS AAAA、**任何默认路由**——默认网关来自 RA，把路由塞进 DHCPv6 回复等于假装自己是路由器。
+- **RFC 9915 合规**：该规范废弃 IA_TA 与 Server Unicast 选项；固定版本的库仍带两者，测试断言**永不发出**。
+- **测试**：13 组全部通过，全部走真实字节编解码（`ToBytes`→`MessageFromBytes`），不是只测内部函数。
+- **开发中修正**：库 API 与我最初的假设不同（`AddOption` 而非 `Add`、`MessageOptions` 访问器、`DUID.ToBytes()`、`OptRequestedOption(...)`、`OptionUnicast`），以及一个 `iana` 变量遮蔽包名的编译错误。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4472 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。处理器已就绪，但**尚未**在隔离 netns 中用真实 `udhcpc6` 取证，因此 `T032`/`ORB-008`/`R9-011`/`R11-022` 仍是 BLOCKED。
