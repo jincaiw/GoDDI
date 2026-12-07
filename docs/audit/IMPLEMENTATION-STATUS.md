@@ -2140,3 +2140,18 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **启动接线**：仅在角色 DHCP + 显式 lab 开关时构造并启动；日志明确警告「不是生产放行」。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4474 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。代码路径已就绪但**尚未**在隔离 netns 中用真实 `udhcpc6` 取证，因此四个 DHCPv6 子用例仍为 BLOCKED。
+
+## 1c4. V3.8 DHCPv6 真 wire 取证（2026-12-07，任务 task/v38-local-complete）
+
+- **真实 wire 证据**：隔离 OrbStack IPv6 bridge（`fd00:77::/64`），候选二进制绑定标准 UDP 547（`lab_only=true`），客户端独立协议探针绑定标准 UDP 546（**不是服务端自己的库**），另有真实 busybox 1.37.0 `udhcpc6`。
+  - SOLICIT→ADVERTISE、REQUEST→REPLY：IA_NA `2001:db8:1::10`、IA_PD `2001:db8:1:100::/56`；`preferred=2880s`、`valid=3600s`、`T1=1440s`、`T2=2304s`。
+  - INFORMATION-REQUEST → REPLY **无 IA_NA/IA_PD**（只有 Client ID / Server ID）。
+  - 真实 `udhcpc6`：`IPv6 obtained, lease time 3600`。
+  - 客户端只有 `fe80::/64` link-local，**没有来自 DHCPv6 的默认路由**（RA 才负责默认路由）。
+  - 服务端 `dhcp_v6_bindings` 读回 active 的 IA_NA / IA_PD 行，与 wire 一致。
+- **开发中发现并修复的两个真实缺陷**：
+  1. `migrations/041` 的 `UNIQUE(scope_id, revision)` 让同 scope 的第二个 pool 覆盖第一个——真实实验中 IA_PD 写掉了 IA_NA，客户端报 `IA_NA option is too short:18 bytes`。新增 `migrations/042` 改为 `(scope_id, kind, start_ip, end_ip, revision)` 唯一，并加回归测试。
+  2. 已持有但**已越出当前池**的绑定被重新发放，造成越界地址。新增 `Held` 守卫并加回归测试（移除修复后测试断言失败：`a withdrawn address 2001:db8:1::99 was re-offered`）。
+- **M2 从 30/71 提升到 34/71 PASS_LOCAL**：`T032`/`ORB-008`/`R9-011`/`R11-022` 四项由真实 wire 证据支撑。
+- **官方 `check_evidence.py` 位置前移**：已越过 DHCPv6 前置项，现在停在 `R11-017`。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4476 通过 / 0 失败 / 1 个 race-only 跳过**。
