@@ -2568,3 +2568,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **缓存**：`GetInView`/`SetInView` 与带 view 的键。分隔符是名字中不可能出现的字节，**构造的 view 名无法与构造的查询名碰撞**。
 - **测试**：未知 view 被拒、默认 view 语义、无 view 服务器仍可见全部、view 只见自己的 zone（含标签边界）、view 名非身份、两视图键不同且实际缓存互不可见、空 view 保持历史键形、无名 view 被拒、名称列表确定。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4700 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1d8. V3.8 rollback 只建草案 + 发布围栏（2026-12-08，任务 task/v38-local-complete）
+
+- **R8-007 真实缺陷**：`Rollback` 直接调 `Publish`——**同一次调用内创建 revision 并排队 release**，运营刚说「回退」，线上应答就已改变。回退是**重新考虑**的决定，不是**激活**的决定：恢复的内容必须像任何其他变更一样被审阅、验证、发布，否则匆忙回退的运营就跳过了发布路径存在的全部闸门。
+- **实现 `RollbackToDraft`**：产出绑定**当前 active revision** 的草案；线上资源与 release 队列均不变。基线不符是冲突而非静默 rebase；回退到从未服务过的 revision 被拒；未装 draft writer 时拒绝（拒绝优于静默激活）。
+- **R8-010 真实缺口**：许可门存在但**生产未接线**。新增 `PermitFence` 接缝与 `FenceForPublish`——发布前停止新回复并等待在途回复完成。**等待受调用方 context 约束**，永不释放许可的 handler 无法无限期挂住发布。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4707 通过 / 0 失败 / 1 个 race-only 跳过**。
