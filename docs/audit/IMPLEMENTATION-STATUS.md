@@ -2882,3 +2882,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   - 链建立前的审计事件**无记录的完整性链接** → 404，而非重算 hash 返回；
   - `conflict` 租约**需运营决策**且无契约状态 → 404，而非误标。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4800 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1e9. V3.8 认证会话接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/auth/session`（累计 49 个操作）。
+- 只报 `authenticated` 状态——通过 Authentication 中间件的请求只能是该状态。**API token 无浏览器会话，报会话是虚构，故拒绝**。
+- 过期时间读真实 session，CSRF token 用与中间件校验**相同的 key 与 sessionID** 生成；响应带 `Cache-Control: no-store`（含 CSRF token）。
+- `mfaRequired=false`、`challengeId=null`，与契约 allOf 对 authenticated 的要求一致——产品无 preauth/challenge 阶段可供本端点报告。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4802 通过 / 0 失败 / 1 个 race-only 跳过**。
