@@ -2393,3 +2393,14 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   - **断路负例**：服务器停止后两条路径均 `no reply`；邻居表显示该网段唯一其他地址为 `FAILED`——**无第二节点应答，不冒充自动接管**。
 - **修正测试工具的真实缺陷**：`dhcpwire` 的 renew 模式同时设置 ciaddr 与 option 50，违反 RFC 2131 §4.3.2。正确服务器对矛盾组合**静默**，因此该工具此前测的是它自己的畸形报文而非服务器。现 RENEWING 仅用 ciaddr 命名地址。新增 `rebind` 模式（T2 广播）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4590 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1co. V3.8 v4 地址 hold 权威（2026-12-07，任务 task/v38-local-complete）
+
+- **缺口**：`resource_hold` 表与其触发器一直存在，但**生产代码零写入**——v6 路径只读，v4 完全不涉及。R11-030 的「hold 权威」因此无法诚实成立。
+- **实现 `internal/dhcp/lease/hold.go`**：
+  - 确认绑定时在**同一事务**内写 hold——崩溃不会留下「有绑定无围栏」的地址。
+  - **offer 不写 hold**：预留不是承诺。
+  - 释放需证据：`trusted_expiry` 在 safe-reuse 之前被拒；未知 reason 被拒而非当作过期；仅 `independent_verified_evidence` 可提前释放。
+  - DDL 触发器强制同样规则；store 先拒以便调用方得到原因而非裸约束错误。
+- **测试对真实 DDL**：重叠 hold 被拒、过早释放被拒、独立证据可释放、过期可释放、确认绑定自动写 hold 且地址被围栏。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4594 通过 / 0 失败 / 1 个 race-only 跳过**。
