@@ -456,3 +456,119 @@ func CreateSecurityRole(w http.ResponseWriter, r *http.Request) {
 	}
 	writeV2JSON(w, http.StatusCreated, role)
 }
+
+// unprovisionableHash is stored for a user created through v2, which has no
+// password field in its contract. No bcrypt or argon hash can equal this
+// string, so the account cannot authenticate until provision sets a real
+// credential. Storing a guessable placeholder would be a backdoor.
+const unprovisionableHash = "!unprovisioned-v2-user"
+
+// CreateSecurityUser handles POST /api/v2/security/users.
+//
+// The contract permits only enabled=false: a user is created without a
+// credential and must be provisioned before it can be used. Role ids are
+// resolved before the write so a user is never left with a grant to a role
+// that does not exist.
+func CreateSecurityUser(w http.ResponseWriter, r *http.Request) {
+	if _, err := v2contract.IdempotencyKey(r); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	db, ok := controlDB()
+	if !ok {
+		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	var body struct {
+		Username    string   `json:"username"`
+		DisplayName string   `json:"displayName"`
+		Enabled     bool     `json:"enabled"`
+		RoleIDs     []string `json:"roleIds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	// enabled has const:false in the contract. An enabled user here would have
+	// no credential and would break that guarantee.
+	if body.Enabled {
+		writeV2Error(w, http.StatusBadRequest,
+			"a newly created v2 user must be disabled until it is provisioned")
+		return
+	}
+	if strings.TrimSpace(body.Username) == "" || len(body.Username) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "username must be 1-4096 characters")
+		return
+	}
+	if strings.TrimSpace(body.DisplayName) == "" || len(body.DisplayName) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "displayName must be 1-4096 characters")
+		return
+	}
+	if len(body.RoleIDs) > 1000 {
+		writeV2Error(w, http.StatusBadRequest, "too many role ids")
+		return
+	}
+	for _, rid := range body.RoleIDs {
+		parsed, err := uuid.Parse(rid)
+		if err != nil {
+			writeV2Error(w, http.StatusBadRequest, "each roleId must be a UUID")
+			return
+		}
+		var exists int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM roles WHERE id = ?`, parsed.String()).
+			Scan(&exists); err != nil || exists == 0 {
+			writeV2Error(w, http.StatusBadRequest, "unknown role: "+rid)
+			return
+		}
+	}
+
+	id := uuid.New().String()
+	tx, err := db.Begin()
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "starting the user write failed")
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	var dup int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE username = ?`, body.Username).
+		Scan(&dup); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "checking the username failed")
+		return
+	}
+	if dup > 0 {
+		writeV2Error(w, http.StatusConflict, "username already exists")
+		return
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO users (id, username, password_hash, display_name, enabled, must_change_password)
+		VALUES (?, ?, ?, ?, 0, 1)`,
+		id, body.Username, unprovisionableHash, body.DisplayName); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "creating the user failed")
+		return
+	}
+	for _, rid := range body.RoleIDs {
+		if _, err := tx.Exec(
+			`INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)`,
+			id, rid); err != nil {
+			writeV2Error(w, http.StatusInternalServerError, "granting a role failed")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "committing the user failed")
+		return
+	}
+	am := audit.NewAuditManager(db)
+	_ = am.Log(audit.LogEntry{
+		UserID: rbac.GetUserID(r.Context()), Username: rbac.GetUsername(r.Context()),
+		Action: "create", ResourceType: "user", ResourceID: id,
+		Detail: "username=" + body.Username, SourceIP: r.RemoteAddr,
+		UserAgent: r.UserAgent(), Success: true,
+	})
+	roles := append([]string{}, body.RoleIDs...)
+	u := SecurityUser{
+		Username: body.Username, DisplayName: body.DisplayName,
+		Enabled: false, RoleIDs: roles, ID: id, Revision: "0",
+	}
+	writeV2JSON(w, http.StatusCreated, u)
+}
