@@ -214,7 +214,11 @@ func (h *AXFRHandler) HandleIXFR(zoneName string, serial uint32, tsigKeyName str
 		return nil, fmt.Errorf("release IXFR serial snapshot: %w", err)
 	}
 
-	slog.Info("transfer: serving full AXFR response because a complete IXFR journal chain is unavailable",
+	// A fallback is worth an operator's attention, not a log line they will
+	// never read: the secondary is about to re-transfer the whole zone, which
+	// on a large zone is a real load event and a sign that the journal has a
+	// gap or was trimmed too aggressively.
+	slog.Warn("transfer: serving full AXFR response because a complete IXFR journal chain is unavailable",
 		"zone", zoneName, "client_serial", serial, "current_serial", currentSerial)
 	return h.HandleAXFR(zoneName, tsigKeyName)
 }

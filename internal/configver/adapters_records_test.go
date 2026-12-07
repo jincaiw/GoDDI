@@ -510,3 +510,58 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	}
 	return encoded
 }
+
+// R11-011: two records with the same owner, type and RDATA would publish a
+// duplicate RR. A resolver treats that as a malformed RRset, and which row
+// survives a later edit depends on insert order. Two different ids do not make
+// them different records.
+func TestADuplicateRdataIsRejectedEvenWithDifferentIDs(t *testing.T) {
+	db := newTestDB(t)
+	seedZone(t, db, "zone-dup", "dup.example.test.")
+	// Publish validates before it opens a transaction, so the guard is
+	// exercised where production exercises it.
+	err := NewDNSRecordsAdapter(nil).Validate(json.RawMessage(`{"schema":1,"records":[
+		{"id":"r1","name":"www","type":"A","value":"192.0.2.10","ttl":300,"enabled":true},
+		{"id":"r2","name":"www","type":"A","value":"192.0.2.10","ttl":300,"enabled":true}]}`))
+	if err == nil {
+		t.Fatal("a duplicate RDATA was accepted")
+	}
+	if count := countRecords(t, db, "zone-dup", 0); count != 0 {
+		t.Fatalf("a rejected publish left %d rows", count)
+	}
+}
+
+// Distinct RDATA at the same owner is a normal RRset and must be accepted.
+func TestDistinctRdataAtOneOwnerIsAccepted(t *testing.T) {
+	db := newTestDB(t)
+	seedZone(t, db, "zone-multi", "multi.example.test.")
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = NewDNSRecordsAdapter(nil).Apply(tx, "zone-multi", json.RawMessage(`{"schema":1,"records":[
+		{"id":"r1","name":"www","type":"A","value":"192.0.2.10","ttl":300,"enabled":true},
+		{"id":"r2","name":"www","type":"A","value":"192.0.2.11","ttl":300,"enabled":true}]}`))
+	if err != nil {
+		t.Fatalf("a valid multi-record RRset was rejected: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if count := countRecords(t, db, "zone-multi", 0); count != 2 {
+		t.Fatalf("rows = %d, want 2", count)
+	}
+}
+
+// A record that differs only by a field the RDATA actually uses -- an MX
+// preference, an SRV port -- is a different record, not a duplicate.
+func TestRecordsDifferingInStructuredFieldsAreNotDuplicates(t *testing.T) {
+	db := newTestDB(t)
+	seedZone(t, db, "zone-srv", "srv.example.test.")
+	err := NewDNSRecordsAdapter(nil).Validate(json.RawMessage(`{"schema":1,"records":[
+		{"id":"r1","name":"_sip._tcp","type":"SRV","value":"sip.example.test.","ttl":300,"priority":10,"weight":60,"port":5060,"enabled":true},
+		{"id":"r2","name":"_sip._tcp","type":"SRV","value":"sip.example.test.","ttl":300,"priority":10,"weight":60,"port":5061,"enabled":true}]}`))
+	if err != nil {
+		t.Fatalf("two SRV records differing only by port were treated as duplicates: %v", err)
+	}
+}

@@ -156,8 +156,30 @@ func (*DNSRecordsAdapter) Validate(content json.RawMessage) error {
 			}
 			seen[key] = struct{}{}
 		}
+		// R11-011: two records with the same owner, type and RDATA would publish
+		// a duplicate RR. A resolver treats that as a malformed RRset, and which
+		// of the two rows survives a later edit depends on insert order. The id
+		// check above does not catch it, because two rows can carry different
+		// ids and identical data.
+		rdataKey := fmt.Sprintf("rdata:%s|%s|%s|%d|%d|%d|%s|%d",
+			strings.ToLower(strings.TrimSuffix(rec.Name, ".")), strings.ToUpper(rec.Type),
+			rec.Value, derefInt(rec.Priority), derefInt(rec.Weight), derefInt(rec.Port),
+			rec.Tag, derefInt(rec.Flag))
+		if _, dup := seen[rdataKey]; dup {
+			return fmt.Errorf("%s: %s %s %q is already in this set", where, rec.Name, rec.Type, rec.Value)
+		}
+		seen[rdataKey] = struct{}{}
 	}
 	return nil
+}
+
+// derefInt reads an optional integer field, treating absent as zero so two
+// records that differ only by an unset field still compare equal.
+func derefInt(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func (*DNSRecordsAdapter) Exists(q Queryer, id string) (bool, error) {
