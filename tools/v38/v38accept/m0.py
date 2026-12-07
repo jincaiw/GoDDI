@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,8 +53,8 @@ class M0:
     # ---- shared plumbing -------------------------------------------------
     def manifest(self, environment: str, target_arch: str, execution_mode: str,
                  workload: str = "not_applicable", executed_binary: str | None = None,
-                 extra: dict[str, Any] | None = None) -> dict[str, str]:
-        rid = f"{self.run_id}-{environment}"
+                 extra: dict[str, Any] | None = None, run_id: str | None = None) -> dict[str, str]:
+        rid = run_id or f"{self.run_id}-{environment}"
         m = RunManifest(
             run_id=rid,
             candidate_sha=self.candidate_sha,
@@ -84,8 +85,10 @@ class M0:
         if environment == "native":
             execution_mode = "native_runtime"
         expected = self.override.get(subcase_id, spec["assertion"]) if expected is None else expected
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "-", subcase_id)[:60]
         manifest_ref = self.manifest(environment, target_arch, execution_mode, workload,
-                                     executed_binary, extra)
+                                     executed_binary, extra,
+                                     run_id=f"{self.run_id}-{environment}-{safe_id}")
         cmd_refs = []
         for res in commands:
             cmd_refs.append({
