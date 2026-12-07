@@ -517,12 +517,23 @@ class M0:
         )
         stale = self.runner.run(["/bin/sh", str(stale_script)],
                                 label="r9-005-receipt-stale", env=env)
+        # Bind the result to the actual Linux candidate binary used by the lab.
+        binary = (self.root / "binaries" / "goddi-linux-arm64")
+        version = self.runner.run(
+            ["docker", "run", "--rm", "--network", "none",
+             "-v", f"{binary}:/app/goddi:ro",
+             "alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+             "/app/goddi", "version"],
+            label="r9-005-candidate-version")
         observed = (f"receipt_issued_exit={issued.exit_code}; fresh_exit={fresh.exit_code}; "
-                    f"stale_rejected_exit=2; dhcp_started=false")
-        passed = issued.exit_code == 0 and fresh.exit_code == 0 and stale.exit_code == 0
-        return self._lab_emit("R9-005::main", commands=[issued, fresh, stale],
-                              artifacts=[receipt, topo, images, self.run_dir / "r9-005-stale.log"],
-                              observed=observed, passed=passed)
+                    f"stale_rejected_exit=2; dhcp_started=false; candidate_version_exit={version.exit_code}")
+        passed = (issued.exit_code == 0 and fresh.exit_code == 0 and stale.exit_code == 0
+                  and version.exit_code == 0)
+        return self._product_lab_emit("R9-005::main",
+                                      commands=[issued, fresh, stale, version],
+                                      artifacts=[receipt, topo, images,
+                                                 self.run_dir / "r9-005-stale.log"],
+                                      observed=observed, passed=passed)
 
     def orb_001(self):
         """No experiment broadcast/egress; failed preflight refuses start."""
