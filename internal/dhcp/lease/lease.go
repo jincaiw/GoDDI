@@ -85,6 +85,9 @@ type Lease struct {
 	Status     LeaseStatus `json:"status"`
 	LastSeen   string      `json:"last_seen"`
 	Generation int64       `json:"generation"`
+	// ScopeName is the human name of the scope, filled by list queries so the
+	// console can show where a binding lives without a second request.
+	ScopeName string `json:"scope_name,omitempty"`
 }
 
 // LeaseOptions holds parameters for updating a lease.
@@ -439,9 +442,12 @@ func (m *Manager) ListLeases(filter LeaseFilter) ([]Lease, int64, error) {
 	}
 	offset := (page - 1) * pageSize
 
-	querySQL := `SELECT id, scope_id, ip_address, mac_address, hostname, client_id,
-		lease_start, lease_end, status, last_seen, generation
-		FROM dhcp_leases ` + whereClause + ` ORDER BY lease_end DESC LIMIT ? OFFSET ?`
+	// The scope name is joined rather than left to the caller: a lease row on
+	// its own names a scope id, and the console column is the name.
+	querySQL := `SELECT l.id, l.scope_id, COALESCE(s.name, ''), l.ip_address, l.mac_address,
+		l.hostname, l.client_id, l.lease_start, l.lease_end, l.status, l.last_seen, l.generation
+		FROM dhcp_leases l LEFT JOIN dhcp_scopes s ON s.id = l.scope_id ` + whereClause +
+		` ORDER BY l.lease_end DESC LIMIT ? OFFSET ?`
 	args = append(args, pageSize, offset)
 
 	rows, err := m.db.Query(querySQL, args...)
@@ -454,7 +460,7 @@ func (m *Manager) ListLeases(filter LeaseFilter) ([]Lease, int64, error) {
 	for rows.Next() {
 		var l Lease
 		var hostname, clientID sql.NullString
-		if err := rows.Scan(&l.ID, &l.ScopeID, &l.IPAddress, &l.MACAddress,
+		if err := rows.Scan(&l.ID, &l.ScopeID, &l.ScopeName, &l.IPAddress, &l.MACAddress,
 			&hostname, &clientID, &l.LeaseStart, &l.LeaseEnd, &l.Status, &l.LastSeen, &l.Generation); err != nil {
 			return nil, 0, err
 		}

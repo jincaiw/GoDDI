@@ -22,10 +22,10 @@ const columns = computed<PrimaryTableCol[]>(() => [
     width: 140,
     cell: (h, { row }) => h(TTag, { size: 'small', variant: 'light' }, () => actionLabel(String((row as AuditLog).action ?? '')))
   },
-  { colKey: 'resource', title: t('logs.audit.resource'), width: 140 },
+  { colKey: 'resource_type', title: t('logs.audit.resource'), width: 140 },
   { colKey: 'resource_id', title: t('logs.audit.resourceId'), width: 160, ellipsis: true },
-  { colKey: 'details', title: t('logs.audit.details'), ellipsis: true },
-  { colKey: 'ip', title: t('logs.audit.ip'), width: 140 },
+  { colKey: 'detail', title: t('logs.audit.details'), ellipsis: true },
+  { colKey: 'source_ip', title: t('logs.audit.ip'), width: 140 },
   { colKey: 'created_at', title: t('common.createdAt'), width: 180, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
 ]);
 </script>

@@ -66,6 +66,10 @@ func respondIPAMError(w http.ResponseWriter, r *http.Request, err error, fallbac
 		return
 	case errors.Is(err, address.ErrAddressTaken),
 		errors.Is(err, address.ErrIllegalTransition),
+		// An address owned by an active lease is a state conflict, not a
+		// server failure: the operator asked to take something the DHCP
+		// promise still holds.
+		errors.Is(err, address.ErrLeaseAuthoritative),
 		errors.Is(err, subnet.ErrSubnetHasDependencies),
 		errors.Is(err, subnet.ErrSubnetRetired),
 		errors.Is(err, space.ErrSpaceRetired),

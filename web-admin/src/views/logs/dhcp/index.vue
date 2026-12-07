@@ -21,9 +21,8 @@ const columns = computed<PrimaryTableCol[]>(() => [
     width: 130,
     cell: (h, { row }) => h(TTag, { size: 'small', variant: 'light' }, () => eventLabel(String((row as DHCPLog).event_type ?? '')))
   },
-  { colKey: 'client_mac', title: t('logs.dhcp.clientMac'), width: 160 },
-  { colKey: 'client_ip', title: t('logs.dhcp.clientIp'), width: 140 },
-  { colKey: 'hostname', title: t('logs.dhcp.hostname'), width: 180, ellipsis: true },
+  { colKey: 'mac_address', title: t('logs.dhcp.clientMac'), width: 160 },
+  { colKey: 'ip_address', title: t('logs.dhcp.clientIp'), width: 140 },
   { colKey: 'scope_name', title: t('logs.dhcp.scope'), width: 160, ellipsis: true },
   { colKey: 'message', title: t('logs.dhcp.message'), minWidth: 240, ellipsis: true },
   { colKey: 'created_at', title: t('common.createdAt'), width: 180, cell: (_h, { row }) => formatAPITime((row as any).created_at) }

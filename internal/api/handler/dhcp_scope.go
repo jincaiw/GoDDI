@@ -13,6 +13,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/configver"
 	dhcpinternal "github.com/jincaiw/GoDDI/internal/dhcp"
+	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dhcp/option"
 	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
 	"github.com/jincaiw/GoDDI/internal/dhcp/scope"
@@ -85,7 +86,10 @@ func ListDHCPScopes(w http.ResponseWriter, r *http.Request) {
 		scopes = []scope.Scope{}
 	}
 
-	response.OKPaginated(w, scopes, total, page, pageSize)
+	// The console shows how full a pool is. Computing it here keeps the answer
+	// derived from the same lease rows the list was read from, instead of a
+	// field the caller has to remember to fill in.
+	response.OKPaginated(w, withScopeUsage(DHCPServices.LeaseMgr, scopes), total, page, pageSize)
 }
 
 // scopePlanRef is an optimistic-concurrency reference to a previewed scope
@@ -322,4 +326,32 @@ func DeleteDHCPScope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.OK(w, map[string]string{"id": id})
+}
+
+// scopeUsage is the pool-occupancy view of one scope.
+type scopeUsage struct {
+	scope.Scope
+	ActiveLeases   int `json:"active_leases"`
+	TotalAddresses int `json:"total_addresses"`
+}
+
+// withScopeUsage joins a scope list with its held-address counts. A database
+// error leaves the counts at zero rather than failing the list: a page that
+// shows a scope with no utilisation is less wrong than a page that shows
+// nothing at all.
+func withScopeUsage(reader dhcpserver.LeaseReader, scopes []scope.Scope) []scopeUsage {
+	out := make([]scopeUsage, 0, len(scopes))
+	usage := map[string]lease.ScopeUsage{}
+	if reader != nil {
+		if rows, err := reader.ScopeUtilization(); err == nil {
+			for _, u := range rows {
+				usage[u.Scope] = u
+			}
+		}
+	}
+	for _, sc := range scopes {
+		u := usage[sc.ID]
+		out = append(out, scopeUsage{Scope: sc, ActiveLeases: u.Held, TotalAddresses: u.Pool})
+	}
+	return out
 }

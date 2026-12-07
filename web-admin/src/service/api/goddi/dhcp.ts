@@ -83,15 +83,15 @@ export function deleteDHCPScope(id: string) {
 
 export interface DHCPLease {
   id: string
-  ip: string
-  mac: string
-  hostname: string
+  ip_address: string
+  mac_address: string
+  hostname?: string
   scope_id: string
-  scope_name: string
+  scope_name?: string
   status: string
   lease_start: string
   lease_end: string
-  client_id: string
+  client_id?: string
 }
 
 export function listDHCPLeases(params?: Record<string, unknown>) {

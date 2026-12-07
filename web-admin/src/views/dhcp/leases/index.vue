@@ -41,8 +41,8 @@ const params = computed<Record<string, unknown>>(() => {
 });
 
 const columns = computed<PrimaryTableCol[]>(() => [
-  { colKey: 'ip', title: t('dhcp.leases.ip'), width: 150 },
-  { colKey: 'mac', title: t('dhcp.leases.mac'), width: 170 },
+  { colKey: 'ip_address', title: t('dhcp.leases.ip'), width: 150 },
+  { colKey: 'mac_address', title: t('dhcp.leases.mac'), width: 170 },
   { colKey: 'hostname', title: t('dhcp.leases.hostname'), ellipsis: true },
   { colKey: 'scope_name', title: t('dhcp.leases.scope'), ellipsis: true },
   {

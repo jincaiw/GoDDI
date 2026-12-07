@@ -19,6 +19,9 @@ import (
 type LeaseReader interface {
 	ListLeases(filter lease.LeaseFilter) ([]lease.Lease, int64, error)
 	GetLease(id string) (*lease.Lease, error)
+	// ScopeUtilization is a read-only aggregate: it counts what is held so a
+	// console can show pool occupancy without touching a lease row.
+	ScopeUtilization() ([]lease.ScopeUsage, error)
 }
 
 // LeaseMutationOwner is the explicit owner seam for management-plane and
