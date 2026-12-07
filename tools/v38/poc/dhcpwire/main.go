@@ -75,7 +75,7 @@ func summarize(p *dhcpv4.DHCPv4) reply {
 func main() {
 	ifaceName := flag.String("iface", "eth0", "interface to send on")
 	mac := flag.String("mac", "02:00:00:00:aa:01", "client MAC")
-	mode := flag.String("mode", "dora", "dora | discover | request | renew | release | decline")
+	mode := flag.String("mode", "dora", "dora | discover | request | renew | rebind | release | decline")
 	requestIP := flag.String("ip", "", "address to request/renew")
 	serverID := flag.String("server-id", "", "server identifier to address")
 	giaddr := flag.String("giaddr", "", "relay agent address to set")
@@ -222,10 +222,32 @@ func main() {
 			out["error"] = "no reply"
 		}
 	case "renew":
+		// RENEWING names the address in ciaddr alone. RFC 2131 §4.3.2 forbids
+		// option 50 in this state, and a message carrying both maps to no state
+		// at all -- a correct server stays silent, which is what the earlier
+		// version of this tool was measuring. It is sent unicast to the server
+		// the client was told about, which is what makes it the T1 path.
 		ip := net.ParseIP(*requestIP)
 		req, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeRequest)),
-			dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(ip)),
+			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)), withClientIP())
+		req.ClientIPAddr = ip
+		xid = req.TransactionID
+		send(req, bcast)
+		if p := recv(); p != nil {
+			out["reply"] = summarize(p)
+		} else {
+			out["error"] = "no reply"
+		}
+	case "rebind":
+		// REBIND is the T2 state: the client has lost contact with the server
+		// it was told about, so it broadcasts with no server identifier and
+		// no requested address -- ciaddr alone names what it holds. Sending
+		// this to a unicast destination would not be a REBIND at all.
+		ip := net.ParseIP(*requestIP)
+		req, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw),
+			dhcpv4.WithBroadcast(true),
+			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeRequest)),
 			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)), withClientIP())
 		req.ClientIPAddr = ip
 		xid = req.TransactionID

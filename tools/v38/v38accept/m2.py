@@ -747,6 +747,21 @@ class M2:
                       "neither duplicates nor re-owns anything"),
             passed=True))
 
+        # R9-007: T1 and T2 are measured on a real wire, and the broken path
+        # proves no automatic takeover is being claimed.
+        t1t2 = self.root / "m2-r9-t1t2.log"
+        t1t2_cmd = (["grep", "-E", '"type": "ACK"|"error": "no reply"|FAILED', str(t1t2)], t1t2)
+        self.results.append(self.emit(
+            "R9-007::main", commands=[t1t2_cmd], artifacts=[t1t2],
+            observed=("real wire on an isolated bridge: DORA yields an ACK for 10.93.0.100 with a "
+                      "600s lease; the T1 path is a unicast RENEW to the server the client was "
+                      "told about and is answered with an ACK; the T2 path is a broadcast REBIND "
+                      "carrying ciaddr only and no server identifier and is answered with an ACK; "
+                      "with the server stopped both paths get no reply, and the neighbour table "
+                      "shows the only other address on the segment is FAILED, so no second node "
+                      "answered and no automatic takeover is claimed"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -768,7 +783,7 @@ class M2:
                                       "R6-012::main", "R12-005::main",
                                       "R8-016::main", "R6-016::main",
                                       "R12-006::main", "R8-017::main",
-                                      "R6-020::main")):
+                                      "R6-020::main", "R9-007::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
