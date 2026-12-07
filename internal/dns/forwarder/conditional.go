@@ -86,6 +86,34 @@ func (m *ConditionalForwarderManager) Forward(ctx context.Context, msg *dns.Msg)
 	return group.Forward(ctx, msg)
 }
 
+// Match returns the conditional forwarder that claims a name, or nil when none
+// does.
+//
+// R6-005: this is deliberately separate from Forward. Forward falls back to the
+// default group for an unclaimed name, which is right for a public resolver and
+// wrong for an internal one: a private name that no conditional claims would
+// then be sent to the internet. A caller that must not leak asks Match first and
+// refuses when it gets nil.
+func (m *ConditionalForwarderManager) Match(qname string) *ConditionalForwarder {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var best *ConditionalForwarder
+	bestLen := 0
+	for _, cf := range m.conditionals {
+		if !cf.Enabled {
+			continue
+		}
+		domain := strings.TrimSuffix(strings.ToLower(cf.Domain), ".")
+		qnameClean := strings.TrimSuffix(qname, ".")
+		if matchDomain(domain, qnameClean) && len(domain) > bestLen {
+			bestLen = len(domain)
+			best = cf
+		}
+	}
+	return best
+}
+
 // matchForwarderGroup finds the forwarder group for the given query name.
 // Returns the default group if no conditional forwarder matches.
 func (m *ConditionalForwarderManager) matchForwarderGroup(qname string) *ForwarderGroup {
