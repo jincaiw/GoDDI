@@ -38,7 +38,7 @@ def issue(root: Path, run_id: str, receipt_path: Path, topology: dict, image_dig
     return receipt
 
 
-def validate(receipt: dict, *, topology: dict, image_digests: dict[str, str]) -> tuple[bool, list[str]]:
+def validate(receipt: dict, *, topology: dict, image_digests: dict[str, str], expected_nonce: str | None = None) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     if receipt.get("kind") != "v38-isolation-receipt":
         reasons.append("kind")
@@ -46,7 +46,8 @@ def validate(receipt: dict, *, topology: dict, image_digests: dict[str, str]) ->
         reasons.append("topology")
     if receipt.get("imageDigests") != dict(sorted(image_digests.items())):
         reasons.append("images")
-    if not receipt.get("bootNonce"):
+    nonce = receipt.get("bootNonce")
+    if not nonce or (expected_nonce is not None and nonce != expected_nonce):
         reasons.append("bootNonce")
     if receipt.get("dhcpDisabled") is not True:
         reasons.append("dhcpDisabled")
@@ -72,10 +73,13 @@ def main() -> int:
         print(json.dumps({"issued": True, "runId": receipt["runId"], "bootNonce": receipt["bootNonce"]}))
         return 0
     receipt = _loads(args.receipt)
+    expected_nonce = None
     if args.action == "stale":
         # Simulate a new process boot without touching the live receipt.
+        expected_nonce = receipt.get("bootNonce")
         receipt["bootNonce"] = secrets.token_hex(16)
-    ok, reasons = validate(receipt, topology=topology, image_digests=images)
+    ok, reasons = validate(receipt, topology=topology, image_digests=images,
+                           expected_nonce=expected_nonce)
     print(json.dumps({"allowed": ok, "reasons": reasons}))
     return 0 if ok else 2
 
