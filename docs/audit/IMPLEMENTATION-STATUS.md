@@ -2208,3 +2208,19 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **测试**：205 个真实 Linux 测试 pass、0 失败（`m2-v6-identity-tests.json`），含真实 shipped migration 建库。
 - **开发中修正的真实回归**：旧测试用最小内存 schema，缺少新身份表导致 `TestRenewOutOfPoolStrictAllowsReservation` 失败（保留被 NAK）。选择补测试 schema 而非削弱生产回退逻辑。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4505 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1c9. V3.8 DHCP Option 编码与优先级（2026-12-07，任务 task/v38-local-complete）
+
+- **实现**：`internal/dhcp/optioncodec`——编码与优先级的唯一判定点。
+  - v4 代码必须落在 1..254；值必须装得进 v4 的一字节长度字段。
+  - 代码 51/54/58/59 为**服务器所有**，运营不得配置（租期/定时器来自承诺，服务器标识来自已验证 ingress）。
+  - v4 列表里出现 v6 地址、或反之，是**家族不匹配**，不是解析错误。
+  - 同一层同一目标同一代码重复是**冲突**；同一代码不同层是正常的四级阶梯。
+  - 优先级解析用降序稳定排序，任何输入轮换都得到同一赢家。
+  - `WireLength` 给出编码后长度，超长在编码前拒绝。
+- **接入**：option manager 在**写入时**就拒绝非法配置，而不是存下来让回复路径静默丢弃。
+- **修正的真实产品缺陷**：`BuildOptionMapForScope` 原先把 `client_class` 与 `scope` 当作同一桶、由插入顺序决定，四级阶梯实际只有三级。现由 `optioncodec.Resolve` 统一裁决。
+- **wire 值证明**：新增测试断言 router / DNS 列表 / 域名**编码后的确切字节**，而不是"选项存在"。
+- **真实 Linux 测试**：50 个测试 pass、0 失败（`m2-v6-option-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4524 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **剩余阻塞项已分类**（子代理产出，11 个簇）：最便宜的是绑定**已存在但从未被引用**的证据（`m2-renew-noshorten.log` 对应 R6-018），以及 IPAM CSV 导入簇；最大真实缺口是 `ack_attempt`/发送期限/许可-排空、IPAM 容器层级、IPAM 租约守卫。
