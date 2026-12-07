@@ -2307,3 +2307,16 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **`ErrLeaseAuthoritative` 未映射 HTTP**：上一轮引入的哨兵会落到 500「释放IP失败」。现映射为 **409**——地址被活跃租约持有是状态冲突，不是服务器故障。
 - **架构守卫再次生效**：我最初在 handler 内直接 `lease.NewManager(db)` 计算占用，`TestDefaultMutationPathsRetainExplicitMigrationBoundary` 正确拒绝——管理面不得构造 lease 写入者。改为给 `LeaseReader` 增加只读 `ScopeUtilization()`。
 - **验证**：`go test ./...` **4561 通过 / 0 失败 / 1 跳过**；`pnpm typecheck` 通过。
+
+## 1ch. V3.8 派生滞后在控制台可见（2026-12-07，任务 task/v38-local-complete）
+
+- **缺口**：`/api/v1/system/dataplane` 的数字一直存在，但 `web-admin` **无任何页面调用它**，运营无法区分「已落库」与「已生效」。
+- **实现**：新增 `/settings/dataplane` 页面，显示每个平面的级别、逐队列 pending 计数、持有租约、拒绝行数与探测/成功时间戳。中英双语齐全。
+- **两个刻意的设计**：
+  1. 队列列表按**服务端实际返回**渲染，不是硬编码列表——服务端新增或改名的队列不会静默消失。
+  2. 未上报明细的平面明确显示「该平面未上报明细」，而不是显示 0——否则会被读成「对空无一物的健康测量」。
+- **真实浏览器验证**（`/settings/dataplane`，headless Chromium，1440×900）：DNS 平面正确渲染全部 6 个队列与探测时间，零控制台错误。
+- **开发中发现的两个真实契约错误**：
+  - 该端点返回**裸 payload**，不带 `{code,data}` 信封；用 `get()` 会解包 `data.data` 得到 `undefined`，页面报 `Cannot read properties of undefined (reading 'status')`。改用 `getRaw()`。
+  - `details` 可选（无 runner 的平面省略），`over_quota` 是**数组**而非布尔。类型已按实际契约修正。
+- **验证**：`pnpm lint` / `pnpm typecheck` / `pnpm build` 通过；`go test ./...` **4561 通过 / 0 失败 / 1 跳过**。
