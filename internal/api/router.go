@@ -710,6 +710,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/addresses/{id}", v2handler.GetIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Patch("/addresses/{id}", v2handler.PatchIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Post("/addresses", v2handler.CreateIPAMAddress)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Post("/subnets", v2handler.CreateIPAMSubnet)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets", v2handler.ListSubnets)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets/{id}", v2handler.GetSubnet)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Patch("/subnets/{id}", v2handler.PatchIPAMSubnet)

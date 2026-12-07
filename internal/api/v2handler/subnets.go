@@ -1,8 +1,11 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -111,4 +114,50 @@ func ListSubnets(w http.ResponseWriter, r *http.Request) {
 		next = &c
 	}
 	writeV2JSON(w, http.StatusOK, SubnetList{Items: items, NextCursor: next})
+}
+
+// CreateIPAMSubnet handles POST /api/v2/ipam/subnets.
+//
+// The subnet is appended to a draft's change set; the live subnet table is
+// untouched until validate and publish. An invalid CIDR is refused at write
+// time -- a subnet with a bad prefix could not be allocated from and would
+// only surface as a failure at publish.
+func CreateIPAMSubnet(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SpaceID   string `json:"spaceId"`
+		CIDR      string `json:"cidr"`
+		Name      string `json:"name"`
+		Container bool   `json:"container"`
+		VlanID    string `json:"vlanId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	sid, err := uuid.Parse(body.SpaceID)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "spaceId must be a UUID")
+		return
+	}
+	if _, err := netip.ParsePrefix(body.CIDR); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "cidr must be a canonical IP prefix")
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "name must be 1-4096 characters")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "spaceId": sid.String(), "cidr": body.CIDR,
+		"name": body.Name, "container": body.Container, "revision": "1",
+	}
+	if body.VlanID != "" {
+		vid, err := uuid.Parse(body.VlanID)
+		if err != nil {
+			writeV2Error(w, http.StatusBadRequest, "vlanId must be a UUID")
+			return
+		}
+		obj["vlanId"] = vid.String()
+	}
+	CreateInDraft(w, r, "ipam_subnet", func() (map[string]any, error) { return obj, nil })
 }
