@@ -2155,3 +2155,14 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **M2 从 30/71 提升到 34/71 PASS_LOCAL**：`T032`/`ORB-008`/`R9-011`/`R11-022` 四项由真实 wire 证据支撑。
 - **官方 `check_evidence.py` 位置前移**：已越过 DHCPv6 前置项，现在停在 `R11-017`。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4476 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1c5. V3.8 DHCPv6 ingress 唯一匹配（2026-12-07，任务 task/v38-local-complete）
+
+- **实现**：`internal/dhcp/v6ingress`——仅用**外部验证的事实**（接口、socket 源、relay link-address）选择唯一池；客户端 DUID/Option82/其他选项一律不参与。
+  - 歧义规则表在 `Compile` 时拒绝，不按配置顺序猜测。
+  - 未知接口/不可信源/跨 VRF 报文静默且不提交绑定。
+  - 接入 `server6.HandleFrom`：监听器把真实 socket 接口、源和 relay link-address 传入；匹配到的池通过 `Store.Scoped` 限制分配范围。
+- **真实 Linux 测试**：25 个测试 pass、0 失败（`m2-v6-ingress-tests.json`）。
+- **M2 从 34/71 提升到 35/71 PASS_LOCAL**：`R11-017::main` 由真实测试支撑。
+- **官方 `check_evidence.py` 位置前移**：现在停在 `R11-018`。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4486 通过 / 0 失败 / 1 个 race-only 跳过**。
