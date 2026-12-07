@@ -2991,3 +2991,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `POST /api/v2/dns/zones`（累计 65 个操作），走 `CreateInDraft`；在线 zone 表在 validate/publish 前**不受影响**。
 - kind、defaultTtl、UUID 引用、嵌套 primary/notify 端点均在**写入时校验**。**草案不应承载一个 publish 时会因运营当时就能看见的原因而被拒的 zone**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4829 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1eo. V3.8 草案内创建 scope/pool（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dhcp/scopes`、`POST /api/v2/dhcp/pools`（累计 67 个操作），均走 `CreateInDraft`；在线表在 validate/publish 前**不受影响**。
+- scope 的租期按契约 300–86400 校验，relay CIDR 解析，ddnsMode 枚举校验；pool 的 start/end 必须是同族真实 IP 且 start ≤ end。`prefix_delegation` 必须带 `delegatedPrefixLength`——契约 allOf 要求，**否则发布出不可用 pool**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4833 通过 / 0 失败 / 1 个 race-only 跳过**。
