@@ -2102,3 +2102,16 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **测试**：11 组全部通过，含「大池不被枚举」「乱序区间仍取最低空洞」「每个发出的前缀都对齐」。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4455 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。分配器是 v6 服务端的基础件，不是把 DHCPv6 子用例改成通过。
+
+## 1c1. V3.8 DHCPv6 迁移落地（2026-12-07，任务 task/v38-local-complete）
+
+- **控制面 `migrations/041_dhcp_v6_pools.sql`**：新增独立 `dhcp_v6_pools`（`kind=address|prefix_delegation`、`delegated_prefix_length`、revision）、`dhcp_v6_pool_exclusions`、`dhcp_v6_reservation_identity`。v6 池**不是** `dhcp_scopes` 的行——IPv4 scope plan 拒绝 v6 的既有断言与 `T040` 绑定保持不变（ADR-0015）。
+- **数据面 `internal/dataplane/migrations/020_dhcpv6_holds.sql`**：新增 `dhcp_v6_bindings` 与 `resource_hold`/`hold_release_audit`（含重叠拒绝、不可缩短、无证明不可释放、审计不可改、hold id 不可复用、证明插入同事务释放的触发器）。
+- **开发中修正的真实约束（3 处）**：
+  1. Goose 会按分号拆分触发器体，首版 `041` 缺 `StatementBegin/End`，导致 **386 个测试**在迁移阶段失败；已包裹。
+  2. 初版向 `dhcp_leases` 加 v6 列，直接触发 HA 守卫 `TestTheRowOnTheWireCarriesEveryColumn`——HA 逐列复制协议无法承载新增列，v6 HA 又是独立 R3 gate。改为独立 `dhcp_v6_bindings` 表，**v4/HA 合同零改动**。
+  3. `dhcp_reservations` 加列会使回滚后再升级出现 duplicate column。改为独立 `dhcp_v6_reservation_identity` 表，避免触碰全局 UNIQUE 的 MAC 决策。
+- **迁移数量守卫**：`legacy_upgrade_drill_test.go` 的 40→41 更新按其注释「adding a migration must be a deliberate change that updates this drill」执行。
+- **真实迁移测试**：`internal/database/v6_migration_test.go` 用**实际嵌入迁移**跑文件型 WAL/FULL 库，验证重叠拒绝、无证明释放拒绝、hold id 不可复用、v4 行保持。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4459 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。迁移是结构基础件，不是 DHCPv6 wire 通过。
