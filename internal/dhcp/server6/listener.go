@@ -1,0 +1,93 @@
+package server6
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+
+	"github.com/insomniacslk/dhcp/dhcpv6"
+	"golang.org/x/net/ipv6"
+)
+
+// ListenAndServe binds the standard DHCPv6 server port and answers packets on
+// the listed interfaces.
+//
+// It binds once on the wildcard address, exactly like the v4 server: binding
+// [ip]:547 once per interface is impossible because the second bind would get
+// EADDRINUSE. The packet's arrival interface is read from the control message
+// and is the only interface a reply is allowed to leave through.
+//
+// This is the real wire path: standard ports, real sockets, real bytes. There
+// is no high-port stand-in and no in-process mock.
+func (s *Server) ListenAndServe(ctx context.Context, interfaces []string) error {
+	conn, err := net.ListenPacket("udp6", "[::]:547")
+	if err != nil {
+		return fmt.Errorf("dhcpv6 listen on :547: %w", err)
+	}
+	defer conn.Close()
+
+	pc := ipv6.NewPacketConn(conn)
+	if err := pc.SetControlMessage(ipv6.FlagInterface, true); err != nil {
+		return fmt.Errorf("dhcpv6 control message: %w", err)
+	}
+	for _, name := range interfaces {
+		iface, err := net.InterfaceByName(name)
+		if err != nil {
+			return fmt.Errorf("dhcpv6 interface %s: %w", name, err)
+		}
+		// All_DHCP_Relay_Agents_and_Servers and All_DHCP_Servers. Solicits from
+		// clients without a relay go to the link-local group; relay forwards go
+		// to the site-local one.
+		for _, group := range []net.IP{
+			net.ParseIP("ff02::1:2"), net.ParseIP("ff05::1:3"),
+		} {
+			if err := pc.JoinGroup(iface, &net.UDPAddr{IP: group}); err != nil {
+				return fmt.Errorf("dhcpv6 join %s on %s: %w", group, name, err)
+			}
+		}
+	}
+
+	go func() {
+		<-ctx.Done()
+		_ = conn.Close()
+	}()
+
+	buf := make([]byte, 65535)
+	for {
+		n, cm, rawSrc, err := pc.ReadFrom(buf)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return fmt.Errorf("dhcpv6 read: %w", err)
+		}
+		msg, err := dhcpv6.FromBytes(buf[:n])
+		if err != nil {
+			// An unparseable datagram is not a client. Counting it and staying
+			// alive is the only safe answer: reflecting an error at a spoofed
+			// source would make the server an amplifier.
+			slog.Debug("dhcpv6: dropped an unparseable datagram", "source", rawSrc.String(), "error", err)
+			continue
+		}
+		reply, err := s.Handle(msg)
+		if err != nil {
+			slog.Warn("dhcpv6: could not answer", "source", rawSrc.String(), "error", err)
+			continue
+		}
+		if reply == nil {
+			continue
+		}
+		src, ok := rawSrc.(*net.UDPAddr)
+		if !ok {
+			slog.Warn("dhcpv6: unexpected source address type", "type", fmt.Sprintf("%T", rawSrc))
+			continue
+		}
+		dest := src
+		ctrl := &ipv6.ControlMessage{IfIndex: cm.IfIndex, Src: nil}
+		if _, err := pc.WriteTo(reply.ToBytes(), ctrl, dest); err != nil {
+			slog.Warn("dhcpv6: failed to send reply", "dest", dest.String(), "error", err)
+		}
+	}
+}

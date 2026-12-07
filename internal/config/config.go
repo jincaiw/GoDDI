@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,6 +26,7 @@ type Config struct {
 	Cache                 CacheConfig        `yaml:"cache"`
 	Forwarders            ForwardersConfig   `yaml:"forwarders"`
 	DHCP                  DHCPConfig         `yaml:"dhcp"`
+	DHCPv6                DHCPv6Config       `yaml:"dhcp_v6"`
 	IPAM                  IPAMConfig         `yaml:"ipam"`
 	Security              SecurityConfig     `yaml:"security"`
 	Proxy                 ProxyConfig        `yaml:"proxy"`
@@ -263,6 +265,36 @@ type DHCPConfig struct {
 	// existing facts are written without chain fields and behaviour is
 	// unchanged.
 	FactsHashChain bool `yaml:"facts_hash_chain_enabled"`
+}
+
+// DHCPv6Config is the explicitly gated R3 DHCPv6 lab switch.
+//
+// It defaults to disabled: no v6 listener, no v6 allocation, and no claim of
+// R3 readiness. "lab_only" is a declaration in the config, not a permission
+// check -- the operator still has to isolate the network themselves.
+type DHCPv6Config struct {
+	Enabled               bool     `yaml:"enabled"`
+	Interfaces            []string `yaml:"interfaces"`
+	LabOnly               bool     `yaml:"lab_only"`
+	TrustedRelayLinkCIDRs []string `yaml:"trusted_relay_link_cidrs"`
+}
+
+// Validate refuses an inconsistent v6 configuration rather than starting a
+// listener that cannot honour the contract.
+func (c DHCPv6Config) Validate(cfg Config) error {
+	if !c.Enabled {
+		return nil
+	}
+	if cfg.DHCP.LeaseStore == "wal" {
+		return errors.New("dhcp_v6.enabled is incompatible with dhcp.lease_store=wal: the WAL/MemoryIndex path is IPv4 only")
+	}
+	if !c.LabOnly {
+		return errors.New("dhcp_v6.enabled requires dhcp_v6.lab_only: R3 is not released for production")
+	}
+	if len(c.Interfaces) == 0 {
+		return errors.New("dhcp_v6.enabled requires at least one explicit interface")
+	}
+	return nil
 }
 
 // IPAMConfig holds IPAM configuration.
@@ -506,6 +538,11 @@ func Validate(cfg *Config) error {
 	// A coordinator membership that cannot work is refused at startup, not
 	// discovered when an election is needed.
 	if err := cfg.ClusterCoord.Validate(); err != nil {
+		return err
+	}
+
+	// DHCPv6 is an R3 lab capability and must never be enabled by accident.
+	if err := cfg.DHCPv6.Validate(*cfg); err != nil {
 		return err
 	}
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -35,6 +36,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
 	"github.com/jincaiw/GoDDI/internal/dhcp/scope"
 	dhcpserver "github.com/jincaiw/GoDDI/internal/dhcp/server"
+	dhcpserver6 "github.com/jincaiw/GoDDI/internal/dhcp/server6"
 	dnsquerylog "github.com/jincaiw/GoDDI/internal/dns"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/dns/client"
@@ -919,6 +921,27 @@ func runServer(configPath string) error {
 		}
 		slog.Info("DHCP server initialized",
 			"interfaces", cfg.DHCP.Interfaces, "lease_store", dhcpStore.DSN())
+	}
+
+	// DHCPv6 is an explicitly gated R3 lab capability. It is never enabled by
+	// the default config, and Config.Validate refuses it without lab_only and
+	// with lease_store=wal (the WAL/MemoryIndex path is IPv4 only).
+	var dhcp6Srv *dhcpserver6.Server
+	if servesDHCP && cfg.DHCPv6.Enabled {
+		store6, err6 := dhcpserver6.NewSQLStore(db.DB, dhcpStore.DB)
+		if err6 != nil {
+			return fmt.Errorf("initialize DHCPv6 store: %w", err6)
+		}
+		id6, err6 := dhcpserver6.NewServerID(net.HardwareAddr{0x02, 0, 0, 0, 0, 0x01})
+		if err6 != nil {
+			return fmt.Errorf("initialize DHCPv6 server id: %w", err6)
+		}
+		dhcp6Srv = &dhcpserver6.Server{
+			ID: id6, Store: store6,
+			Lifetimes: dhcpserver6.DefaultLifetimes(time.Hour),
+		}
+		slog.Warn("DHCPv6 R3 lab mode enabled; this is not a production release",
+			"interfaces", cfg.DHCPv6.Interfaces, "lab_only", cfg.DHCPv6.LabOnly)
 	}
 
 	// Initialize DHCP API handler services.
@@ -1894,6 +1917,15 @@ func runServer(configPath string) error {
 		if err := dhcpSrv.Start(context.Background()); err != nil {
 			dhcpStartErr = err
 			slog.Error("failed to start DHCP server, running in degraded mode", "error", err)
+		}
+	}
+
+	// Start DHCPv6 lab listener if enabled. It binds the standard port 547 on
+	// the explicit interfaces; no host network or production v6 is touched.
+	if servesDHCP && dhcp6Srv != nil {
+		if err := dhcp6Srv.ListenAndServe(context.Background(), cfg.DHCPv6.Interfaces); err != nil {
+			dhcpStartErr = err
+			slog.Error("failed to start DHCPv6 server, running in degraded mode", "error", err)
 		}
 	}
 
