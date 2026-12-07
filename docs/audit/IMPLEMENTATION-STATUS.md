@@ -2237,3 +2237,21 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **开发中修正的真实回归**：新增 scope 列后 `TestReplicaTablesMatchTheControlSchema` 失败——副本缺列会**静默丢弃配置**。已按既有复制契约同步副本。
 - **真实 Linux 测试**：28 个测试 pass、0 失败（`m2-v6-ddns-tests.json`），含真实 SQL 的幂等重试、旧 generation 删除不误删续租记录、手工记录不被覆盖。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4534 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cb. V3.8 IPAM 容器层次（2026-12-07，任务 task/v38-local-complete）
+
+- **解决分类报告标记的最大真实实现缺口**：生产 `ipam_subnets` 原先没有 `parent_id`/`kind`，`internal/ipam/subnet` 无层级。按仓库规范**未**把 `internal/enterprise/ipamstore` 参考实现直接当生产代码。
+- **迁移**：`045_ipam_container_hierarchy.sql`（控制面）新增 `parent_id`、`kind`、`topology_revision`，并用触发器在 SQL 层拒绝自环、非容器父节点、以及「仍有活跃子节点时退役容器」；`022_ipam_container_hierarchy.sql`（数据面副本）同步列。
+- **实现 `internal/ipam/hierarchy`**：
+  - 严格包含：子前缀必须**真包含**于父前缀内，等长或更大拒绝。
+  - 父必须是容器；叶子不能有子节点。
+  - 同级叶子不得重叠。
+  - 容器**不直接分配**地址。
+  - 父引用不得成环（含自环）。
+  - 有活跃后代或**与活跃 hold 相交**时拒绝移除——活跃承诺不会被级联删除。
+- **开发中修正的真实缺陷（3 处）**：
+  1. `containsStrict` 用 128 位视图比较 IPv4 前缀，导致 `/8` 被误判为不包含 `/16`。改为按家族比较。
+  2. `lastAddr` 对 IPv4 计算错误（按 16 字节推进）。改为按前缀自身家族。
+  3. 循环检测方向写反，把正常移动判成包含失败；hold 重叠条件写成了「完全覆盖」而非「任意相交」。
+- **测试**：7 组测试全部通过，且**跑真实 shipped migration 建库**——正是这一点捕获了上面的家族位宽错误。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4541 通过 / 0 失败 / 1 个 race-only 跳过**。
