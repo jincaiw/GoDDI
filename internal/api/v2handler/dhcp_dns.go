@@ -1,6 +1,7 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -204,4 +205,66 @@ func ListForwarders(w http.ResponseWriter, r *http.Request) {
 		next = &c
 	}
 	writeV2JSON(w, http.StatusOK, ForwarderList{Items: items, NextCursor: next})
+}
+
+// CreateDHCPReservation handles POST /api/v2/dhcp/reservations.
+//
+// A reservation is appended to a draft's change set; the live reservation
+// table is untouched until validate and publish. clientKey is stored verbatim
+// because the product accepts several identity formats; identityType, when
+// supplied, is checked so an unusable value is refused at write time.
+func CreateDHCPReservation(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ScopeID      string `json:"scopeId"`
+		ClientKey    string `json:"clientKey"`
+		Address      string `json:"address"`
+		Hostname     string `json:"hostname"`
+		IdentityType string `json:"identityType"`
+		PrefixLength int    `json:"prefixLength"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	sid, err := uuid.Parse(body.ScopeID)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "scopeId must be a UUID")
+		return
+	}
+	if strings.TrimSpace(body.ClientKey) == "" || len(body.ClientKey) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "clientKey must be 1-4096 characters")
+		return
+	}
+	if strings.TrimSpace(body.Address) == "" || len(body.Address) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "address must be 1-4096 characters")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "scopeId": sid.String(),
+		"clientKey": body.ClientKey, "address": body.Address, "revision": "1",
+	}
+	if body.Hostname != "" {
+		if len(body.Hostname) > 4096 {
+			writeV2Error(w, http.StatusBadRequest, "hostname is too long")
+			return
+		}
+		obj["hostname"] = body.Hostname
+	}
+	if body.IdentityType != "" {
+		switch body.IdentityType {
+		case "client_id", "mac", "duid_iaid_na", "duid_iaid_pd":
+			obj["identityType"] = body.IdentityType
+		default:
+			writeV2Error(w, http.StatusBadRequest, "identityType is not a contract enum value")
+			return
+		}
+	}
+	if body.PrefixLength != 0 {
+		if body.PrefixLength < 1 || body.PrefixLength > 128 {
+			writeV2Error(w, http.StatusBadRequest, "prefixLength is out of range")
+			return
+		}
+		obj["prefixLength"] = body.PrefixLength
+	}
+	CreateInDraft(w, r, "dhcp_reservation", func() (map[string]any, error) { return obj, nil })
 }

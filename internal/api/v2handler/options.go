@@ -1,6 +1,7 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"strconv"
@@ -201,4 +202,70 @@ func GetDHCPOption(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listDHCPOptions(w, r, id)
+}
+
+// CreateDHCPOption handles POST /api/v2/dhcp/options.
+//
+// The option is appended to a draft's change set, not written to the data
+// plane. The contract's encoding and level enums are checked here so an option
+// the codec cannot represent is refused at write time -- otherwise it would
+// be stored and then hidden by the v2 read path.
+func CreateDHCPOption(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Level    string `json:"level"`
+		TargetID string `json:"targetId"`
+		Code     int    `json:"code"`
+		Encoding string `json:"encoding"`
+		Value    string `json:"value"`
+		Family   int    `json:"family"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	switch v2OptionLevel(body.Level) {
+	case "global", "scope", "class", "reservation":
+		if v2OptionLevel(body.Level) != body.Level {
+			writeV2Error(w, http.StatusBadRequest, "level is not a contract value")
+			return
+		}
+	default:
+		writeV2Error(w, http.StatusBadRequest, "level is not a contract enum value")
+		return
+	}
+	// Validate against the contract's enum directly. v2OptionEncoding maps
+	// codec kinds to that enum and is not an enum membership test.
+	switch body.Encoding {
+	case "string", "ipv4", "ipv4_list", "uint32", "hex", "ipv6", "ipv6_list",
+		"uint8", "uint16", "domain_list", "classless_routes":
+	default:
+		writeV2Error(w, http.StatusBadRequest, "encoding is not a contract enum value")
+		return
+	}
+	if body.Code < 0 || body.Code > 65535 {
+		writeV2Error(w, http.StatusBadRequest, "code is out of range")
+		return
+	}
+	if len(body.Value) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "value is too long")
+		return
+	}
+	if body.Family != 4 && body.Family != 6 {
+		writeV2Error(w, http.StatusBadRequest, "family must be 4 or 6")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "level": body.Level,
+		"code": body.Code, "encoding": body.Encoding,
+		"value": body.Value, "revision": "1", "family": body.Family,
+	}
+	if body.TargetID != "" {
+		tid, err := uuid.Parse(body.TargetID)
+		if err != nil {
+			writeV2Error(w, http.StatusBadRequest, "targetId must be a UUID")
+			return
+		}
+		obj["targetId"] = tid.String()
+	}
+	CreateInDraft(w, r, "dhcp_option", func() (map[string]any, error) { return obj, nil })
 }
