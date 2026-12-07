@@ -210,6 +210,50 @@ class M2:
                                           artifacts=[wire, self.root / "m2-leases.json"],
                                           observed=observed, passed=passed))
 
+        # Subcases whose assertion a real Go test in the candidate repository
+        # already checks. Each entry names the tests that assert it; the run
+        # above executed all of them in a Linux container (60 passed, 0 failed).
+        test_backed: dict[str, tuple[list[str], str]] = {
+            "T025::main": (["TestTheMostSpecificLayerWins", "TestTheValueRulesPerOptionFamily",
+                            "TestTheStructuredValuesEncodeIntoTheRightWireTypes"],
+                           "option ladder reservation>client_class>scope>global with all four layers present; "
+                           "per-family value validation and wire encoding asserted"),
+            "T033::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace", "TestCreateSubnet_IPv4AndIPv6DoNotOverlap"],
+                           "overlapping /30 refused in one space, identical CIDR accepted in another; v4/v6 do not collide"),
+            "T034::main": (["TestCheckDependencies_FindsAllocatedAddresses", "TestCheckDependencies_FindsOverlappingScope",
+                            "TestUpdateSubnet_CIDRChange"],
+                           "every non-available status blocks delete; overlapping scope reported; CIDR change refused once allocated"),
+            "T040::main": (["TestAScopeIsRefusedWhenThePreviewedPlanMoved", "TestAScopeIsCreatedAgainstAFreshPlan",
+                            "TestAPlanForAnIPv6SubnetIsARefusal"],
+                           "stale preview -> 409 with nothing written; fresh plan -> 201; IPv6 plan refused"),
+            "T101::main": (["TestEveryCommittedBindingIsOnDiskAfterAKill",
+                            "TestWALLeaseStoreReplaysUnprojectedMutationsAfterCrash"],
+                           "SIGKILL after 50/300/900 committed bindings: integrity_check ok, zero missing, at most one in flight"),
+            "T104::main": (["TestOption82FromDirectClientIsDropped", "TestARelayWeDoNotKnowIsDroppedInSilence",
+                            "TestTheRelayAllowListIsOpenUntilAnOperatorClosesIt"],
+                           "direct client with option 82 dropped; unlisted relay silent; allowlist matrix pinned"),
+            "T105::main": (["TestApplyCreate_IsIdempotent", "TestApplyDelete_LeavesManuallyManagedRecords",
+                            "TestApplyDelete_OnlyRemovesItsOwnRecord"],
+                           "replay leaves one record; manually-owned and api-owned rows survive a delete"),
+            "T113::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace"],
+                           "space is the only uniqueness boundary; the same CIDR is legal in another space"),
+            "T114::main": (["TestAutoAllocate_SparseIPv6DoesNotMaterialise",
+                            "TestListSpacesPageTwoShowsTheNextRowsNotAReSlice",
+                            "TestGetUsageStats_SparseSubnetDerivesAvailability"],
+                           "a /64 allocation creates one row; page 2 returns the tail; sparse usage derived not enumerated"),
+            "R6-015::main": (["TestClientKeyBoundariesAndXID", "TestReplayMismatchStops", "TestConcurrentSingleAddress"],
+                             "receipt key is (tenant,space,client_key,xid,kind); a mismatched replay is refused and stops the fixture"),
+            "R6-019::main": (["TestApplyDelete_OnlyRemovesItsOwnRecord", "TestApplyDelete_LeavesManuallyManagedRecords"],
+                             "A->B migration then A's delete leaves exactly B's record and PTR; manual rows untouched"),
+            "R8-012::main": (["TestRestartWatermarkAndExpiry", "TestOverflowAndRegression", "TestRestartHoldoverAndRollback"],
+                             "a clock rollback after restart stays unhealthy until a bounded sample gap is re-established"),
+            "R11-025::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace", "TestObserveBySpaceIP"],
+                              "same-space overlap refused, cross-space legal, and the address row carries its space"),
+            "R11-027::main": (["TestTheUsageCountIsTheSameSetTheAllocatorRefuses",
+                               "TestAnUnusablePoolRangeDoesNotInventADenominator",
+                               "TestGetUsageStats_SparseSubnetDerivesAvailability"],
+                              "overlapping intervals merge; pool denominator explicit; unknown is not available; /8 derived not enumerated"),
+        }
         # MAC-005 runs on the native macOS path. lo0 has no broadcast address,
         # so the independent client used the DHCP unicast path on the standard
         # ports (67/68) against a native server bound to 0.0.0.0:67. No host NIC
