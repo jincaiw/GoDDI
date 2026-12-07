@@ -91,3 +91,37 @@ func TestValidateDraftRequiresAnIdempotencyKey(t *testing.T) {
 }
 
 func formatInt(n int64) string { return strconv.FormatInt(n, 10) }
+
+// A retried validation with the same key returns the same credential, not a
+// second one for the same cut.
+func TestValidateDraftIsIdempotent(t *testing.T) {
+	_, id, hash, version := newValidateEnv(t)
+	key := "idem-key-validate-replay-001"
+	var firstID string
+	for i := 0; i < 2; i++ {
+		rec := httptest.NewRecorder()
+		v2handler.ValidateDraft(rec, validateReq(id,
+			formatInt(version), hash, key))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("attempt %d status = %d, body = %s", i, rec.Code, rec.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		vid, _ := body["id"].(string)
+		if i == 0 {
+			firstID = vid
+			if rec.Header().Get("Idempotency-Replayed") != "" {
+				t.Fatal("the first validation was marked as a replay")
+			}
+		} else {
+			if rec.Header().Get("Idempotency-Replayed") != "true" {
+				t.Fatal("a replay was not marked as such")
+			}
+			if vid != firstID || vid == "" {
+				t.Fatalf("replay minted a second validation: %s vs %s", firstID, vid)
+			}
+		}
+	}
+}

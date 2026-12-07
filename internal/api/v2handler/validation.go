@@ -55,13 +55,27 @@ type validateRequest struct {
 // since the caller read it, validation is refused rather than applied to
 // content nobody checked. Validation never changes the draft itself.
 func ValidateDraft(w http.ResponseWriter, r *http.Request) {
-	if _, err := v2contract.IdempotencyKey(r); err != nil {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	svc := draftService()
 	if svc == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "configuration drafts are not available")
+		return
+	}
+	// A retry with the same key must return the same validation, not mint a
+	// second credential for the same cut.
+	scope := "post-config-validate"
+	if prior, err := findIdempotent(svc.DB(), scope, key); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the idempotency record failed")
+		return
+	} else if prior != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Idempotency-Replayed", "true")
+		w.WriteHeader(prior.Status)
+		_, _ = w.Write(prior.Body)
 		return
 	}
 	var body validateRequest
@@ -101,5 +115,16 @@ func ValidateDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "validating the draft failed")
 		return
 	}
-	writeV2JSON(w, http.StatusOK, v2Validation(v))
+	payload, err := json.Marshal(v2Validation(v))
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the validation failed")
+		return
+	}
+	if err := saveIdempotent(svc.DB(), scope, key, http.StatusOK, payload); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "recording the idempotency key failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
