@@ -2827,3 +2827,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **传入的 id/version/hash 构成不可变切片**：`ValidateCut` 在草案已变化时拒绝（409）——**裁决不能附加到无人检查过的内容上**。校验本身不修改草案。
 - 响应映射为契约 Validation 对象：`errors` 在 wire 上是数组，故存储的字符串变为单元素，而非输出违反 schema 的字符串。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4786 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1e2. V3.8 草案发布闭环（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/config/publish`（累计 38 个操作），草案路径闭环：**创建 → CAS 编辑 → 验证 → 发布**。
+- **返回 202 而非 200**：revision 已持久接受，但数据面未必已应用，故 job 为 `pending`、`commitState=unknown`。**声称成功会告诉运营变更已生效，而实际只记录了命令**。客户端轮询 Location。
+- 发布前**重新核对五件事**：draft version、content hash、validation identity、validation 有效期、active base revision。过期/陈旧验证是 409，不是警告。
+- `configver.Publish` 使用同一幂等键，**重试不会铸出第二个 revision**。
+- **新增迁移 052** `v2_jobs`。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4788 通过 / 0 失败 / 1 个 race-only 跳过**。
