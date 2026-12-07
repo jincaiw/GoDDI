@@ -967,6 +967,7 @@ func runServer(configPath string) error {
 		}
 		handler.InitDHCPServices(&handler.DHCPServiceContainer{
 			DB:               db.DB,
+			LogDB:            dhcpStore.DB,
 			ScopeMgr:         scope.NewManager(db.DB),
 			LeaseMgr:         lease.NewManager(leaseMgrDB),
 			MutationOwner:    dhcpSrv,
