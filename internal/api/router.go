@@ -667,6 +667,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/records/{id}", v2handler.GetRecord)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/forwarders", v2handler.ListForwarders)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/forwarders/{id}", v2handler.GetForwarder)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/policies", v2handler.ListDNSPolicies)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/policies/{id}", v2handler.GetDNSPolicy)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/query-logs", v2handler.ListQueryLogs)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/resolver", v2handler.GetResolver)
 			})
