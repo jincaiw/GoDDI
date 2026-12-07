@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	goddiassets "github.com/jincaiw/GoDDI"
 	"github.com/jincaiw/GoDDI/internal/dataplane"
 	_ "modernc.org/sqlite"
 )
@@ -196,4 +197,64 @@ func fsReadDir(fsys fs.FS) ([]string, error) {
 func fsReadFile(fsys fs.FS, name string) (string, error) {
 	b, err := fs.ReadFile(fsys, name)
 	return string(b), err
+}
+
+// A scope has to own more than one pool: the IA_NA and IA_PD resources are
+// different kinds and both have to exist at once. 041's (scope_id, revision)
+// index made the second insert replace the first; 042 must have fixed it.
+func TestShippedSchemaAllowsTwoPoolsInOneScope(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "control.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	applyControlMigrationsForTest(t, db)
+
+	if _, err := db.Exec(`
+		INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip, lease_time, enabled)
+		VALUES ('scope-v6', 'v6', '2001:db8:1::/48', '2001:db8:1::1', '2001:db8:1::2', 3600, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO dhcp_v6_pools (id, scope_id, kind, start_ip, end_ip, delegated_prefix_length, enabled)
+		 VALUES ('na', 'scope-v6', 'address', '2001:db8:1::10', '2001:db8:1::20', NULL, 1)`,
+		`INSERT INTO dhcp_v6_pools (id, scope_id, kind, start_ip, end_ip, delegated_prefix_length, enabled)
+		 VALUES ('pd', 'scope-v6', 'prefix_delegation', '2001:db8:1:100::', '2001:db8:1:200::', 56, 1)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("insert pool: %v", err)
+		}
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_v6_pools WHERE scope_id = 'scope-v6'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("pools in scope = %d, want 2", n)
+	}
+}
+
+func applyControlMigrationsForTest(t *testing.T, db *sql.DB) {
+	t.Helper()
+	fsys := goddiassets.Migrations()
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		body, err := fs.ReadFile(fsys, e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		up := gooseUp(string(body))
+		if up == "" {
+			continue
+		}
+		if _, err := db.Exec(up); err != nil {
+			t.Fatalf("apply control migration %s: %v", e.Name(), err)
+		}
+	}
 }

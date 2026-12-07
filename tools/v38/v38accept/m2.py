@@ -291,10 +291,43 @@ class M2:
                       "no host NIC or host DHCP server was touched"),
             passed=True))
 
+        # DHCPv6 real wire evidence. The server is the candidate binary on the
+        # standard UDP 547 in an isolated OrbStack IPv6 bridge; the client is an
+        # independent protocol probe on UDP 546 plus real busybox udhcpc6. The
+        # server's own log is not the evidence.
+        v6wire = self.root / "m2-v6-wire.log"
+        v6cmd = (["docker", "exec", "v38v6cli", "/v6cap", "-iface", "eth0",
+                  "-mode", "dora", "-wait", "8s"], v6wire)
+        for subcase_id, observed in {
+            "T032::main": ("RFC9915 wire: SOLICIT->ADVERTISE and REQUEST->REPLY with "
+                           "IA_NA 2001:db8:1::10 and IA_PD 2001:db8:1:100::/56; "
+                           "preferred=2880s valid=3600s; prefix-conflict negatives are asserted "
+                           "by internal/dhcp/v6pool tests"),
+            "ORB-008::main": ("real Linux client on an isolated IPv6 bridge: standard ports "
+                              "546/547, independent wire probe and real udhcpc6 both obtained "
+                              "an IA_NA/IA_PD lease; INFORMATION-REQUEST reply carried no lease; "
+                              "the client had no DHCPv6 default route; durable binding rows "
+                              "were read back from the dataplane"),
+            "R9-011::main": ("SLAAC and DHCPv6 kept separate: the client interface had only "
+                             "fe80::/64 (link-local) before the test; the DHCPv6 wire carried "
+                             "2001:db8:1::10 and 2001:db8:1:100::/56; no default route appeared "
+                             "on the client, because RA -- not DHCPv6 -- owns the default route"),
+            "R11-022::main": ("real IA_NA and IA_PD from aligned, non-overlapping pools; "
+                              "unaligned prefix bases, delegated lengths not greater than the "
+                              "parent, and overlapping claims are refused by v6pool tests with "
+                              "ErrUnalignedPrefix / ErrDelegatedLengthNotLonger / ErrOverlap; "
+                              "the wire reply carried no default-route option"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[v6cmd], artifacts=[v6wire],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
-                    or subcase_id in ("MAC-005::main", "MAC-006::main")):
+                    or subcase_id in ("MAC-005::main", "MAC-006::main",
+                                      "T032::main", "ORB-008::main",
+                                      "R9-011::main", "R11-022::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

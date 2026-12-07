@@ -233,6 +233,46 @@ func (s *SQLStore) Lookup(duid []byte, iaid [4]byte, kind string) (*Binding, err
 	}, nil
 }
 
+// Held returns a binding only when its resource still belongs to an enabled
+// pool. A binding for an address the operator has withdrawn must not be
+// re-offered: that would hand out something the pool no longer covers.
+func (s *SQLStore) Held(duid []byte, iaid [4]byte, kind string) (*Binding, error) {
+	b, err := s.Lookup(duid, iaid, kind)
+	if err != nil || b == nil {
+		return nil, err
+	}
+	want := v6pool.KindAddress
+	if kind == "pd" {
+		want = v6pool.KindPrefixDelegation
+	}
+	for _, p := range s.pools {
+		if p.Kind != want {
+			continue
+		}
+		if kind == "pd" {
+			if compareAddrs(mustAddr(b.Address), p.Start) >= 0 &&
+				compareAddrs(mustAddr(b.Address), p.End) <= 0 {
+				return b, nil
+			}
+			continue
+		}
+		if within(b.Address, p) {
+			return b, nil
+		}
+	}
+	return nil, nil
+}
+
+// mustAddr converts a net.IP to netip.Addr, returning the zero value when it
+// cannot (which no pool contains).
+func mustAddr(ip net.IP) netip.Addr {
+	a, err := netip.ParseAddr(ip.String())
+	if err != nil {
+		return netip.Addr{}
+	}
+	return a
+}
+
 // Release marks the binding as released. The row is kept for audit and for the
 // hold that must outlive the lease.
 func (s *SQLStore) Release(duid []byte, iaid [4]byte, kind string) error {

@@ -113,3 +113,56 @@ func applyDataplaneMigrations(t *testing.T, db *sql.DB) {
 		t.Fatal(err)
 	}
 }
+
+// A held binding for an address the operator has since withdrawn from the pool
+// must not be re-offered: the client would be told to keep using an address the
+// pool no longer covers.
+func TestAWithdrawnAddressIsNotReoffered(t *testing.T) {
+	control := newSQLTestDB(t, "control")
+	dataplane := newSQLTestDB(t, "dp")
+	applyControlMigrations(t, control)
+	applyDataplaneMigrations(t, dataplane)
+
+	if _, err := control.Exec(`
+		INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip, lease_time, enabled)
+		VALUES ('scope-v6', 'v6', '2001:db8:1::/48', '2001:db8:1::1', '2001:db8:1::2', 3600, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := control.Exec(`
+		INSERT INTO dhcp_v6_pools (id, scope_id, kind, start_ip, end_ip, delegated_prefix_length, enabled)
+		VALUES ('pool-na', 'scope-v6', 'address', '2001:db8:1::10', '2001:db8:1::20', NULL, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewSQLStore(control, dataplane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duid := clientDUID(t).ToBytes()
+	iaid := [4]byte{0, 0, 0, 7}
+
+	// A binding outside the pool, as if the pool had been narrowed afterwards.
+	if err := store.Commit(Binding{
+		Address: net.ParseIP("2001:db8:1::99"), PrefixLen: 128,
+		DUID: duid, IAID: iaid, Kind: "na",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	held, err := store.Held(duid, iaid, "na")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held != nil {
+		t.Fatalf("a withdrawn address %s was re-offered", held.Address)
+	}
+
+	// A binding inside the pool is still offered.
+	if err := store.Commit(Binding{
+		Address: net.ParseIP("2001:db8:1::15"), PrefixLen: 128,
+		DUID: duid, IAID: iaid, Kind: "na",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := store.Held(duid, iaid, "na"); err != nil || held == nil {
+		t.Fatalf("an in-pool binding was not offered: %+v %v", held, err)
+	}
+}

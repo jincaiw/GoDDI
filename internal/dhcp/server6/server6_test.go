@@ -59,6 +59,10 @@ func (f *fakeStore) Lookup(duid []byte, iaid [4]byte, kind string) (*Binding, er
 	return f.held[key(duid, iaid, kind)], nil
 }
 
+func (f *fakeStore) Held(duid []byte, iaid [4]byte, kind string) (*Binding, error) {
+	return f.Lookup(duid, iaid, kind)
+}
+
 func (f *fakeStore) Release(duid []byte, iaid [4]byte, kind string) error {
 	delete(f.held, key(duid, iaid, kind))
 	f.released = append(f.released, kind)

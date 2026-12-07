@@ -670,7 +670,9 @@ func runServer(configPath string) error {
 		}
 	}
 
-	if servesDHCP {
+	// A DHCPv6-only process also needs the dataplane store for its bindings.
+	// It never serves v4, but v6 leases are the process's own durable state.
+	if servesDHCP || cfg.DHCPv6.Enabled {
 		leaseDSN := cfg.DataPlaneDSN(config.DataPlaneLease)
 		store, err := dataplane.Open(config.DataPlaneLease, leaseDSN)
 		if err != nil {
@@ -927,7 +929,7 @@ func runServer(configPath string) error {
 	// the default config, and Config.Validate refuses it without lab_only and
 	// with lease_store=wal (the WAL/MemoryIndex path is IPv4 only).
 	var dhcp6Srv *dhcpserver6.Server
-	if servesDHCP && cfg.DHCPv6.Enabled {
+	if cfg.ServesDHCP() && cfg.DHCPv6.Enabled {
 		store6, err6 := dhcpserver6.NewSQLStore(db.DB, dhcpStore.DB)
 		if err6 != nil {
 			return fmt.Errorf("initialize DHCPv6 store: %w", err6)
@@ -1922,7 +1924,7 @@ func runServer(configPath string) error {
 
 	// Start DHCPv6 lab listener if enabled. It binds the standard port 547 on
 	// the explicit interfaces; no host network or production v6 is touched.
-	if servesDHCP && dhcp6Srv != nil {
+	if dhcp6Srv != nil {
 		if err := dhcp6Srv.ListenAndServe(context.Background(), cfg.DHCPv6.Interfaces); err != nil {
 			dhcpStartErr = err
 			slog.Error("failed to start DHCPv6 server, running in degraded mode", "error", err)

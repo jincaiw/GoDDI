@@ -63,6 +63,10 @@ type Store interface {
 	Commit(b Binding) error
 	// Lookup returns the binding this client already holds for the IA, or nil.
 	Lookup(duid []byte, iaid [4]byte, kind string) (*Binding, error)
+	// Held returns a binding the client may be offered again. Unlike Lookup it
+	// also checks that the resource still belongs to an enabled pool: a binding
+	// for an address the operator has since withdrawn must not be re-offered.
+	Held(duid []byte, iaid [4]byte, kind string) (*Binding, error)
 	// Release gives the binding back.
 	Release(duid []byte, iaid [4]byte, kind string) error
 }
@@ -353,7 +357,7 @@ func (s *Server) attachIAs(out *dhcpv6.Message, msg *dhcpv6.Message, clientID dh
 // addressFor returns the address to offer, preferring what the client already
 // holds so a renew does not move it to a different address.
 func (s *Server) addressFor(duid []byte, iaid [4]byte, ia *dhcpv6.OptIANA) (net.IP, error) {
-	if held, err := s.Store.Lookup(duid, iaid, "na"); err != nil {
+	if held, err := s.Store.Held(duid, iaid, "na"); err != nil {
 		return nil, err
 	} else if held != nil && held.Address != nil {
 		return held.Address, nil
@@ -370,7 +374,7 @@ func (s *Server) addressFor(duid []byte, iaid [4]byte, ia *dhcpv6.OptIANA) (net.
 
 // prefixFor returns the prefix to offer, preferring the one already held.
 func (s *Server) prefixFor(duid []byte, iaid [4]byte, ia *dhcpv6.OptIAPD) (*net.IPNet, error) {
-	if held, err := s.Store.Lookup(duid, iaid, "pd"); err != nil {
+	if held, err := s.Store.Held(duid, iaid, "pd"); err != nil {
 		return nil, err
 	} else if held != nil && held.Address != nil {
 		return &net.IPNet{IP: held.Address, Mask: net.CIDRMask(held.PrefixLen, 128)}, nil
