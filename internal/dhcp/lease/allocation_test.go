@@ -296,3 +296,27 @@ func mustParseTime(t *testing.T, s string) time.Time {
 	t.Fatalf("unparseable timestamp %q", s)
 	return time.Time{}
 }
+
+// A probe that cannot establish the address's state is not a free
+// observation. The old bool returned false both for "free" and for "failed",
+// which made a failed raw socket look like permission to allocate.
+func TestAConflictProbeFailureIsNeverFree(t *testing.T) {
+	old := PingCheckEnabled
+	defer func() { PingCheckEnabled = old }()
+
+	PingCheckEnabled = false
+	if got := ProbeAddress("192.0.2.10"); got != ProbeFailed {
+		t.Fatalf("disabled probe = %s, want failed", got)
+	}
+	if PingCheck("192.0.2.10") {
+		t.Fatal("a disabled probe reported a conflict")
+	}
+
+	PingCheckEnabled = true
+	// With the current raw-socket implementation even a successful dial does
+	// not prove an ICMP exchange, so it must not be reported as in-use and
+	// thereby quarantine a healthy address.
+	if got := ProbeAddress("127.0.0.1"); got != ProbeFailed {
+		t.Fatalf("raw-socket probe = %s, want failed", got)
+	}
+}

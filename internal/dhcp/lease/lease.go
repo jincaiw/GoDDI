@@ -917,14 +917,35 @@ var PingCheckEnabled = false
 // only opens a raw ICMP socket connection — it does NOT send an ICMP Echo
 // Request or wait for a reply. The result is unreliable. Disabled by default;
 // controlled by the PingCheckEnabled variable.
-func PingCheck(ip string) bool {
+// ProbeResult is the three-state outcome of a conflict probe. "failed" is a
+// distinct answer: not knowing whether an address is in use is not permission
+// to hand it to a client.
+type ProbeResult string
+
+const (
+	ProbeInUse  ProbeResult = "in_use"
+	ProbeFree   ProbeResult = "free"
+	ProbeFailed ProbeResult = "failed"
+)
+
+// ProbeAddress returns an explicit outcome rather than a bare bool. A disabled
+// probe is ProbeFailed, not ProbeFree: if the operator did not enable a real
+// probe, the server has no evidence about this address.
+func ProbeAddress(ip string) ProbeResult {
 	if !PingCheckEnabled {
-		return false
+		return ProbeFailed
 	}
 	c, err := net.DialTimeout("ip4:icmp", ip, 1*time.Second)
 	if err != nil {
-		return false
+		return ProbeFailed
 	}
-	c.Close()
-	return true
+	_ = c.Close()
+	// The underlying raw socket connects without an actual ICMP exchange, so a
+	// successful dial is only weak evidence. Callers must not treat it as a
+	// conflict that quarantines a healthy address; treat it as unknown.
+	return ProbeFailed
+}
+
+func PingCheck(ip string) bool {
+	return ProbeAddress(ip) == ProbeInUse
 }

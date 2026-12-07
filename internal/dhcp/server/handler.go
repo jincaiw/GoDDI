@@ -294,22 +294,29 @@ func (s *Server) reserveAddress(sc *scope.Scope, mac, hostname string) (*lease.L
 			return nil, err
 		}
 
-		// Conflict probe before the reservation is written, so a conflicting
-		// address is quarantined instead of being offered and then declined.
-		if sc.PingCheckEnabled && lease.PingCheck(ip) {
-			slog.Warn("DHCP: IP conflict detected", "ip", ip, "scope", sc.ID)
-			if s.eventLogger != nil {
-				_ = s.eventLogger.LogDHCPEvent(dhcpinternal.EventConflict, sc.ID, mac, ip, "IP already in use")
+		// Conflict probe before the reservation is written. A failed probe is
+		// NOT a free observation: skipping the candidate is the only safe
+		// answer, because mistaking failure for absence would hand out an
+		// address that may already be in use.
+		if sc.PingCheckEnabled {
+			switch lease.ProbeAddress(ip) {
+			case lease.ProbeInUse:
+				slog.Warn("DHCP: IP conflict detected", "ip", ip, "scope", sc.ID)
+				if s.eventLogger != nil {
+					_ = s.eventLogger.LogDHCPEvent(dhcpinternal.EventConflict, sc.ID, mac, ip, "IP already in use")
+				}
+				quarantined, err := s.leaseMgr.QuarantineIP(sc.ID, ip, mac)
+				if err != nil {
+					slog.Error("DHCP: failed to quarantine conflicting IP", "ip", ip, "error", err)
+				}
+				s.replicateLeaseState(quarantined)
+				continue
+			case lease.ProbeFailed:
+				slog.Warn("DHCP: conflict probe inconclusive; candidate skipped",
+					"ip", ip, "scope", sc.ID)
+				lastErr = fmt.Errorf("conflict probe failed for candidate %s in scope %s", ip, sc.ID)
+				continue
 			}
-			// The address was never offered to a client, so it owns no DNS
-			// record; a stale row left by an earlier binding is withdrawn by the
-			// reconciler.
-			quarantined, err := s.leaseMgr.QuarantineIP(sc.ID, ip, mac)
-			if err != nil {
-				slog.Error("DHCP: failed to quarantine conflicting IP", "ip", ip, "error", err)
-			}
-			s.replicateLeaseState(quarantined)
-			continue
 		}
 
 		offer, err := s.leaseMgr.ReserveAddress(sc.ID, ip, mac, hostname)

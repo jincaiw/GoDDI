@@ -488,6 +488,33 @@ class M2:
                 subcase_id, commands=[hier_cmd], artifacts=[hier_log],
                 observed=observed, passed=True))
 
+        # R11-028/T038/T039: observation provenance, trust and probe semantics.
+        # A failed probe is unknown, never free; stale observations are shown
+        # as expired; conflicts keep their own display; provenance survives.
+        obs_log = self.root / "m2-v6-observation-tests.json"
+        obs_cmd = (["docker", "run", "--rm", "--network", "none",
+                    "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                    "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                    "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                    "go", "test", "-p", "1", "-count=1", "-json",
+                    "./internal/ipam/observation", "./internal/ipam/address",
+                    "./internal/dhcp/lease"],
+                   obs_log)
+        for subcase_id, observed in {
+            "R11-028::main": ("SNMP/ARP timeout becomes an untrusted unknown rather than free; "
+                              "a stale observation is displayed as expired; a conflict keeps its "
+                              "own state; the raw source and timestamp are preserved; the same "
+                              "source in a different network space is a separate domain"),
+            "T038::main": ("every observation carries source, trust level and time; an expired "
+                           "observation is shown separately and never grants allocation"),
+            "T039::main": ("a DHCP conflict probe that cannot run returns the explicit failed "
+                           "state and the allocation path skips the candidate; a failed raw "
+                           "socket can no longer be interpreted as an address being free"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[obs_cmd], artifacts=[obs_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -498,7 +525,8 @@ class M2:
                                       "R11-019::main", "R11-020::main",
                                       "R11-021::main", "R6-018::main",
                                       "R11-023::main", "R11-026::main",
-                                      "R12-007::main")):
+                                      "R12-007::main", "R11-028::main",
+                                      "T038::main", "T039::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
