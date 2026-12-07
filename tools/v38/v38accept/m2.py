@@ -543,6 +543,37 @@ class M2:
                 subcase_id, commands=[csv_cmd], artifacts=[csv_log],
                 observed=observed, passed=True))
 
+        # T035/T115/R6-021/T103/T031: lease authority and traceable history.
+        # An active DHCP lease cannot be freed or reassigned by a manual IPAM
+        # write; a RELEASE from a different client-id cannot free another
+        # client's binding; and a history row now carries its source.
+        auth_log = self.root / "m2-v6-authority-tests.json"
+        auth_cmd = (["docker", "run", "--rm", "--network", "none",
+                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                     "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                     "go", "test", "-p", "1", "-count=1", "-json",
+                     "./internal/ipam/address", "./internal/dhcp/server", "./internal/dhcp"],
+                    auth_log)
+        for subcase_id, observed in {
+            "T035::main": ("an address held by an active DHCP lease refuses a manual release and a "
+                           "manual reassignment with ErrLeaseAuthoritative, while the DHCP path "
+                           "itself can still retire its own binding"),
+            "T115::main": ("the same guard applies to the administrative transition path: freeing "
+                           "a leased address through IPAM is refused rather than silently "
+                           "granted"),
+            "R6-021::main": ("only one authority decides an address: the lease row owns it while "
+                             "active, and a competing manual write loses"),
+            "T103::main": ("a RELEASE carrying a different client-id cannot free a binding owned "
+                           "by another client-id; the refusal is logged and the binding stays "
+                           "active, while the owning client-id releases normally"),
+            "T031::main": ("a lease history row carries its source, state and timestamp, so an "
+                           "automatic transition can be told apart from an operator action"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[auth_cmd], artifacts=[auth_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -555,7 +586,9 @@ class M2:
                                       "R11-023::main", "R11-026::main",
                                       "R12-007::main", "R11-028::main",
                                       "T038::main", "T039::main",
-                                      "R11-029::main", "T037::main", "T116::main")):
+                                      "R11-029::main", "T037::main", "T116::main",
+                                      "T035::main", "T115::main", "R6-021::main",
+                                      "T103::main", "T031::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

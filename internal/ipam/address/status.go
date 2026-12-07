@@ -178,6 +178,9 @@ var (
 	ErrInvalidStatus = errors.New("invalid status")
 	// ErrPoolExhausted means no allocatable address was found in the subnet.
 	ErrPoolExhausted = errors.New("no available IP addresses in subnet")
+	// ErrLeaseAuthoritative means an active DHCP lease owns this address and a
+	// manual IPAM write may not take it away.
+	ErrLeaseAuthoritative = errors.New("address belongs to an active DHCP lease")
 	// ErrSubnetNotFound means no subnet matched.
 	ErrSubnetNotFound = errors.New("subnet not found")
 	// ErrSubnetInUse means the subnet still has dependencies.

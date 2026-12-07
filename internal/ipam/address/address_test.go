@@ -953,3 +953,31 @@ func TestTheSearchBoxMatchesTheColumnsItStandsFor(t *testing.T) {
 		}
 	}
 }
+
+// A live DHCP lease is authoritative for the address it holds. An operator
+// cannot free that address through IPAM and let a second client take it while
+// the first still believes it owns it.
+func TestAnActiveDHCPLeaseCannotBeFreedManually(t *testing.T) {
+	db := newTestDB(t)
+	m := NewManager(db)
+	if _, err := db.Exec(`
+		INSERT INTO ipam_spaces (id, name) VALUES ('sp-lease', 'lease space');
+		INSERT INTO ipam_subnets (id, space_id, name, cidr) VALUES
+			('sn-lease', 'sp-lease', 'lease subnet', '192.0.2.0/24');
+		INSERT INTO ipam_addresses
+			(id, subnet_id, space_id, ip_address, status, dhcp_lease_id, created_at, updated_at)
+		VALUES ('ad-lease', 'sn-lease', 'sp-lease', '192.0.2.77', 'dhcp', 'lease-77',
+			datetime('now'), datetime('now'))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReleaseAddress("ad-lease", "admin", "manual cleanup", SourceAdmin); !errors.Is(err, ErrLeaseAuthoritative) {
+		t.Fatalf("manual release err = %v, want ErrLeaseAuthoritative", err)
+	}
+	if _, err := m.TransitionAddress("ad-lease", StatusReserved, "admin", "manual reserve", SourceAdmin); err == nil {
+		t.Fatal("a manual reserve reassigned an address held by an active lease")
+	}
+	// The DHCP path itself may retire its own binding.
+	if _, err := m.TransitionAddress("ad-lease", StatusAvailable, "dhcp", "lease released", SourceDHCP); err != nil {
+		t.Fatalf("the DHCP path must be able to release its own address: %v", err)
+	}
+}

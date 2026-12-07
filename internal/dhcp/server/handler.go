@@ -769,6 +769,17 @@ func (s *Server) buildNAKWithMsg(req *dhcpv4.DHCPv4, serverIP net.IP, message st
 	return nak
 }
 
+// releaseClientKey returns the identity a RELEASE claims, in the same
+// canonical form the lease row stores. An absent option 61 yields "" so the
+// caller can distinguish "no identity offered" from "a different identity".
+func releaseClientKey(msg *dhcpv4.DHCPv4) string {
+	raw := msg.Options.Get(dhcpv4.OptionClientIdentifier)
+	if len(raw) == 0 {
+		return ""
+	}
+	return hex.EncodeToString(raw)
+}
+
 // HandleRelease handles a DHCP RELEASE message.
 func (s *Server) HandleRelease(msg *dhcpv4.DHCPv4) error {
 	mac := msg.ClientHWAddr.String()
@@ -790,6 +801,23 @@ func (s *Server) HandleRelease(msg *dhcpv4.DHCPv4) error {
 	// release someone else's binding.
 	if !msg.ClientIPAddr.IsUnspecified() && clientIP != "" && l.IPAddress != clientIP {
 		return fmt.Errorf("release names %s but the binding for MAC %s holds %s", clientIP, mac, l.IPAddress)
+	}
+
+	// The client-id option is the identity a lease was granted under. Two
+	// clients can share a MAC -- a cloned VM, a spoofed frame -- and the one
+	// that did not receive the binding must not be able to free it. A RELEASE
+	// that names a different client-id than the binding carries is refused and
+	// the risk is logged; a RELEASE with no option 61 keeps the MAC-only
+	// behaviour, because a client that never sent one cannot be asked for it.
+	if clientKey := releaseClientKey(msg); clientKey != "" && l.ClientID != "" && clientKey != l.ClientID {
+		slog.Warn("DHCP: RELEASE client-id does not own the binding",
+			"mac", mac, "ip", l.IPAddress, "lease_client_id", l.ClientID,
+			"release_client_id", clientKey)
+		if s.eventLogger != nil {
+			_ = s.eventLogger.LogDHCPEvent(dhcpinternal.EventRelease, l.ScopeID, mac, l.IPAddress,
+				"release refused: client-id does not own the binding")
+		}
+		return fmt.Errorf("release client-id %s does not own the binding for MAC %s", clientKey, mac)
 	}
 
 	// The facts caller is an explicit opt-in branch. Once configured, every

@@ -35,7 +35,11 @@ type DHCPLogEntry struct {
 	IPAddress  string        `json:"ip_address,omitempty"`
 	EventType  DHCPEventType `json:"event_type"`
 	Message    string        `json:"message,omitempty"`
-	CreatedAt  string        `json:"created_at"`
+	// Source says who caused the event: the server itself, a client packet,
+	// or an operator action. Without it a timeline cannot distinguish an
+	// automatic transition from a manual one.
+	Source    string `json:"source"`
+	CreatedAt string `json:"created_at"`
 }
 
 // DHCPLogFilter holds filter parameters for DHCP log queries.
@@ -320,7 +324,7 @@ func QueryDHCPLogs(db *sql.DB, filter DHCPLogFilter) ([]DHCPLogEntry, int64, err
 	offset := (page - 1) * pageSize
 
 	querySQL := `SELECT l.id, l.scope_id, COALESCE(s.name, ''), l.mac_address,
-			l.ip_address, l.event_type, l.message, l.created_at
+			l.ip_address, l.event_type, l.message, COALESCE(l.source, 'server'), l.created_at
 		FROM dhcp_logs l
 		LEFT JOIN dhcp_scopes s ON s.id = l.scope_id ` + whereClause +
 		` ORDER BY l.created_at DESC LIMIT ? OFFSET ?`
@@ -336,7 +340,7 @@ func QueryDHCPLogs(db *sql.DB, filter DHCPLogFilter) ([]DHCPLogEntry, int64, err
 	for rows.Next() {
 		var e DHCPLogEntry
 		var scopeID, macAddress, ipAddress, message sql.NullString
-		if err := rows.Scan(&e.ID, &scopeID, &e.ScopeName, &macAddress, &ipAddress, &e.EventType, &message, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &scopeID, &e.ScopeName, &macAddress, &ipAddress, &e.EventType, &message, &e.Source, &e.CreatedAt); err != nil {
 			return nil, 0, err
 		}
 		e.ScopeID = scopeID.String

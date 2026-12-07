@@ -430,6 +430,15 @@ func (m *Manager) TransitionAddress(id string, to Status, actor, reason, source 
 	if !CanTransition(current.Status, to) {
 		return nil, transitionError(current.Status, to)
 	}
+	// The lease is the authority for an address it holds. A manual writer
+	// cannot free or reassign it behind the lease's back; only the DHCP path
+	// itself may retire the binding, and a conflict is a fact rather than an
+	// allocation decision so it is always recordable.
+	if current.Status == StatusDHCP && current.DHCPLeaseID != "" &&
+		source != SourceDHCP && to != StatusConflict {
+		return nil, fmt.Errorf("%w: %s is held by lease %s",
+			ErrLeaseAuthoritative, current.IPAddress, current.DHCPLeaseID)
+	}
 
 	// The write is guarded on the observed status so a concurrent transition
 	// cannot be silently overwritten. Two writers that both read "available"
