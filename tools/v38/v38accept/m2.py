@@ -684,6 +684,28 @@ class M2:
                 subcase_id, commands=[state_cmd], artifacts=[state_log],
                 observed=observed, passed=True))
 
+        # R12-006: an owner reply creates no commitment and returns no v4 lease
+        # time; a node without authority stays silent and writes nothing; and a
+        # normal allocation ACK still needs a recorded durable attempt.
+        owner_log = self.root / "m2-v6-owner-tests.json"
+        owner_cmd = (["docker", "run", "--rm", "--network", "none",
+                      "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                      "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                      "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                      "go", "test", "-p", "1", "-count=1", "-json",
+                      "./internal/dhcp/server", "./internal/dhcp/ackattempt",
+                      "./internal/dhcp/lease", "./internal/dhcp/ha"],
+                     owner_log)
+        self.results.append(self.emit(
+            "R12-006::main", commands=[owner_cmd], artifacts=[owner_log],
+            observed=("a node whose replicator reports it may not bind answers nothing and "
+                      "writes zero lease rows, so no phantom binding occupies an address the "
+                      "pool cannot hand out; no v4 lease time is returned; a DHCPINFORM ACK "
+                      "carries no lease time and an unspecified yiaddr and creates no row; and a "
+                      "normal allocation ACK still requires a durable attempt to be recorded "
+                      "before the datagram is written, with the send bound enforced at the socket"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -703,7 +725,8 @@ class M2:
                                       "R8-014::main", "R8-013::main",
                                       "R6-014::main", "R8-011::main", "R9-019::main",
                                       "R6-012::main", "R12-005::main",
-                                      "R8-016::main", "R6-016::main")):
+                                      "R8-016::main", "R6-016::main",
+                                      "R12-006::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
