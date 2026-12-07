@@ -11,6 +11,7 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/middleware"
+	"github.com/jincaiw/GoDDI/internal/api/v2handler"
 	"github.com/jincaiw/GoDDI/internal/audit"
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/clustercoord"
@@ -626,6 +627,31 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/{id}/restore", handler.RestoreBackupHandler)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Delete("/{id}", handler.DeleteBackupHandler)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/{id}/download", handler.DownloadBackupHandler)
+			})
+		})
+	})
+
+	// API v2 routes.
+	//
+	// The v2 contract owns its own response shape: v1's {code,message,data,meta}
+	// envelope is forbidden by the v2 schemas, so these handlers are separate
+	// from the v1 ones rather than aliases. Authentication, the admin allowlist
+	// and RBAC are shared: a different response shape is not a reason to weaken
+	// who can reach the data.
+	r.Route("/api/v2", func(r chi.Router) {
+		r.Use(handler.EnterpriseStaticProblems)
+		r.Use(middleware.AdminAllowList(cfg.Security.AdminAllowCIDRs))
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
+			r.Use(middleware.CSRFProtection(cfg))
+			r.Use(audit.AuditMiddleware(auditMgr))
+
+			r.Route("/dns", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/zones", v2handler.ListZones)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/records", v2handler.ListRecords)
+			})
+			r.Route("/ipam", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets", v2handler.ListSubnets)
 			})
 		})
 	})
