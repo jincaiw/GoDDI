@@ -2464,3 +2464,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **开发中发现的第三个缺口**：`BatchCreateRecords` 内联插入，**绕过了** `CreateRecord` 的守卫——secondary 仅经批量端点仍可写。已补。
 - **测试**：无上游被拒、有上游接受、primary 免上游；secondary 四条写路径全部被拒；primary 仍可写（防假通过）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4618 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cw. V3.8 元类型与签名派生记录不可直接写（2026-12-08，任务 task/v38-local-complete）
+
+- **R11-013 真实安全缺陷**：探针实测确认 `RRSIG`/`NSEC`/`NSEC3` **三者均可经记录 API 写入成功**。手写 RRSIG 要么验签失败，要么更糟——对着本区未使用的密钥验签成功，让解析器接受伪造数据；NSEC/NSEC3 是签名器产出的不存在证明，不是内容。
+- **元类型**：`OPT`/`TSIG`/`TKEY`/`AXFR`/`IXFR`/`ANY` 描述 DNS 消息或传输而非 zone 数据，含之的 zone 文件是畸形的。
+- **修复**：create 与 batch 两条路径均加 `RejectUnauthorableType` 守卫。**签名器不受影响**——类型仍在支持集合内，只有面向运营的写入路径关闭。
+- **测试**：13 个用例（3 个签名派生类型 × create/batch，6 个元类型，普通 A 记录仍可写，签名器仍可用）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4632 通过 / 0 失败 / 1 个 race-only 跳过**。
