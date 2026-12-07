@@ -268,3 +268,50 @@ func CreateDHCPReservation(w http.ResponseWriter, r *http.Request) {
 	}
 	CreateInDraft(w, r, "dhcp_reservation", func() (map[string]any, error) { return obj, nil })
 }
+
+// CreateDNSForwarder handles POST /api/v2/dns/forwarders.
+//
+// The forwarder is appended to a draft's change set. transport is checked
+// against the contract enum, which here matches the product's supported set
+// (udp, tcp, dot, doh, doq) -- so no value needs to be hidden on the read side.
+func CreateDNSForwarder(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name      string   `json:"name"`
+		Suffix    string   `json:"suffix"`
+		Upstreams []string `json:"upstreams"`
+		Transport string   `json:"transport"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "name must be 1-4096 characters")
+		return
+	}
+	if strings.TrimSpace(body.Suffix) == "" || len(body.Suffix) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "suffix must be 1-4096 characters")
+		return
+	}
+	if len(body.Upstreams) == 0 || len(body.Upstreams) > 1000 {
+		writeV2Error(w, http.StatusBadRequest, "upstreams must have 1-1000 entries")
+		return
+	}
+	for _, u := range body.Upstreams {
+		if strings.TrimSpace(u) == "" || len(u) > 4096 {
+			writeV2Error(w, http.StatusBadRequest, "each upstream must be non-empty")
+			return
+		}
+	}
+	switch body.Transport {
+	case "udp", "tcp", "dot", "doh", "doq":
+	default:
+		writeV2Error(w, http.StatusBadRequest, "transport is not a contract enum value")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "name": body.Name, "suffix": body.Suffix,
+		"upstreams": body.Upstreams, "transport": body.Transport, "revision": "1",
+	}
+	CreateInDraft(w, r, "dns_forwarder", func() (map[string]any, error) { return obj, nil })
+}
