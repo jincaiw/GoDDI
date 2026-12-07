@@ -1,6 +1,7 @@
 package configver
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -35,6 +36,12 @@ type Service struct {
 	// ADR-0005 coordinator. It is nil for a standalone node, where there is no
 	// second writer to fence against.
 	authorizer Authorizer
+	// draftCreator, when set, lets a rollback produce a draft rather than an
+	// activated revision.
+	draftCreator DraftCreator
+	// permitFence, when set, stops the node answering while a configuration
+	// change is in flight.
+	permitFence PermitFence
 }
 
 // Authorizer is the ADR-0005 gate a publish must pass before a revision is
@@ -694,4 +701,111 @@ func isUniqueViolation(err error) bool {
 	}
 	return strings.Contains(msg, "idx_config_revisions_version") ||
 		strings.Contains(msg, "config_revisions.resource_type")
+}
+
+// DraftCreator is the seam a rollback uses to produce a draft instead of a
+// revision. It is an interface so the revision store does not depend on the
+// draft tables, and so a deployment without drafts keeps the old behaviour.
+type DraftCreator interface {
+	CreateFromContent(resourceType, resourceID string, baseRevision int64, content json.RawMessage, actor, note string) (string, error)
+}
+
+// SetDraftCreator installs the draft writer.
+func (s *Service) SetDraftCreator(d DraftCreator) { s.draftCreator = d }
+
+// RollbackToDraft restores historical content as a draft and nothing else.
+//
+// R8-007: a rollback used to publish directly, which created a revision and
+// queued a release in the same call -- so the live answers changed the moment
+// an operator asked to "go back". A rollback is a decision to reconsider, not a
+// decision to activate: the restored content has to be reviewed, validated and
+// published like any other change, or an operator who rolled back in a hurry
+// has skipped every gate the publish path exists to provide.
+//
+// The same content hash is legitimate here -- a rollback to identical content is
+// a no-op in effect -- but the revision it eventually produces must still be
+// new, which the publish path already guarantees.
+func (s *Service) RollbackToDraft(req RollbackRequest) (string, error) {
+	if s.draftCreator == nil {
+		return "", fmt.Errorf("configver: no draft writer is installed, so a rollback cannot create a draft")
+	}
+	if req.ToRevision <= 0 {
+		return "", fmt.Errorf("%w: revision must be positive, got %d", ErrInvalidRevision, req.ToRevision)
+	}
+	target, err := s.GetByNumber(req.ResourceType, req.ResourceID, req.ToRevision)
+	if err != nil {
+		return "", err
+	}
+	if !target.Status.restorable() {
+		return "", fmt.Errorf(
+			"%w: revision %d is %s and was never serving traffic",
+			ErrInvalidRevision, req.ToRevision, target.Status)
+	}
+	// The draft is based on what is active now, not on the revision being
+	// restored: the operator is about to change the live state, and the CAS
+	// that guards the eventual publish has to be against the current one.
+	current, err := s.latestRevision(req.ResourceType, req.ResourceID)
+	if err != nil {
+		return "", err
+	}
+	base := int64(0)
+	if current != nil {
+		base = current.Revision
+	}
+	if req.ExpectedRevision > 0 && req.ExpectedRevision != base {
+		return "", &ConflictError{
+			ResourceType: req.ResourceType, ResourceID: req.ResourceID,
+			ActualRevision: base, ExpectedRevision: req.ExpectedRevision,
+		}
+	}
+	return s.draftCreator.CreateFromContent(
+		string(req.ResourceType), req.ResourceID, base,
+		target.Content, req.Actor, rollbackNote(req))
+}
+
+func rollbackNote(req RollbackRequest) string {
+	if req.Note != "" {
+		return req.Note
+	}
+	return fmt.Sprintf("rollback to revision %d", req.ToRevision)
+}
+
+// PermitFence is the seam that lets a configuration change stop the node from
+// answering.
+//
+// R8-010: a node that is about to serve a different configuration must not
+// answer from the old one while the change is in flight. The two safe answers
+// are to fence the send path, or to keep serving the old promise until the new
+// configuration is actually in effect. What is not safe is to keep answering
+// while the data plane and the control plane disagree, because a reply written
+// from the old configuration can allocate an address the new one has already
+// given away.
+type PermitFence interface {
+	// Fence stops new replies. It is idempotent.
+	Fence()
+	// Drained reports when every outstanding permit has been released.
+	Drained() <-chan struct{}
+}
+
+// SetPermitFence installs the fence a publish consults.
+func (s *Service) SetPermitFence(f PermitFence) { s.permitFence = f }
+
+// FenceForPublish stops replies before a configuration change reaches the data
+// plane, and waits for the ones already in flight to finish.
+//
+// It is deliberately separate from Publish: a caller that does not want the
+// fence pays nothing, and a caller that does gets a clear place to see the
+// ordering. The wait is bounded by the caller's context, so a stuck handler
+// cannot hold a publish open forever -- the caller decides what to do about it.
+func (s *Service) FenceForPublish(ctx context.Context) error {
+	if s.permitFence == nil {
+		return nil
+	}
+	s.permitFence.Fence()
+	select {
+	case <-s.permitFence.Drained():
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("configver: waiting for in-flight replies to drain: %w", ctx.Err())
+	}
 }

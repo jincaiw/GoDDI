@@ -1,6 +1,7 @@
 package configver
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -1287,5 +1289,213 @@ func TestReconcileOnAnUnknownResourceSaysSo(t *testing.T) {
 	}
 	if agree || detail == "" {
 		t.Fatalf("unknown resource = (%v, %q), want a refusal with a reason", agree, detail)
+	}
+}
+
+// recordingDrafts captures what a rollback asked the draft writer to create.
+type recordingDrafts struct {
+	calls []struct {
+		resourceType, resourceID string
+		base                     int64
+		content                  string
+		note                     string
+	}
+}
+
+func (r *recordingDrafts) CreateFromContent(resourceType, resourceID string, base int64, content json.RawMessage, actor, note string) (string, error) {
+	r.calls = append(r.calls, struct {
+		resourceType, resourceID string
+		base                     int64
+		content                  string
+		note                     string
+	}{resourceType, resourceID, base, string(content), note})
+	return "draft-1", nil
+}
+
+// R8-007: a rollback must create a draft and nothing else. Publishing directly
+// changed the live answers the moment an operator asked to "go back", which
+// skips every gate the publish path exists to provide.
+func TestARollbackCreatesADraftAndDoesNotActivate(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	drafts := &recordingDrafts{}
+	svc.SetDraftCreator(drafts)
+
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	forceDue(t, db)
+	if _, err := svc.DrainOutbox(10); err != nil {
+		t.Fatal(err)
+	}
+	before := scopeEndIP(t, db, "scope-1")
+
+	id, err := svc.RollbackToDraft(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+		ToRevision: 1, ExpectedRevision: 1,
+	})
+	if err != nil {
+		t.Fatalf("rollback to draft: %v", err)
+	}
+	if id == "" {
+		t.Fatal("the rollback produced no draft id")
+	}
+	if len(drafts.calls) != 1 {
+		t.Fatalf("draft calls = %d, want 1", len(drafts.calls))
+	}
+	if drafts.calls[0].base != 1 {
+		t.Fatalf("draft base = %d, want the active revision 1", drafts.calls[0].base)
+	}
+	if drafts.calls[0].note == "" {
+		t.Fatal("the draft does not say where its content came from")
+	}
+
+	// The live resource must be untouched: a rollback is a decision to
+	// reconsider, not a decision to activate.
+	if after := scopeEndIP(t, db, "scope-1"); after != before {
+		t.Fatalf("the rollback changed the live resource: %q -> %q", before, after)
+	}
+	// And no release was queued for it.
+	pending, failed, err := svc.OutboxStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 || failed != 0 {
+		t.Fatalf("the rollback queued a release: pending=%d failed=%d", pending, failed)
+	}
+}
+
+// A rollback to a revision that never served traffic is refused: restoring it
+// would publish a configuration nobody ever ran.
+func TestARollbackToANeverAppliedRevisionIsRefused(t *testing.T) {
+	db := newTestDB(t)
+	svc, adapter := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	svc.SetDraftCreator(&recordingDrafts{})
+	adapter.failApply(errors.New("database is read-only"))
+
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	for i := 0; i < ReleaseMaxAttempts; i++ {
+		forceDue(t, db)
+		if _, err := svc.DrainOutbox(10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.RollbackToDraft(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1", ToRevision: 1,
+	}); !errors.Is(err, ErrInvalidRevision) {
+		t.Fatalf("err = %v, want ErrInvalidRevision", err)
+	}
+}
+
+// A rollback whose expected revision does not match what is active is a
+// conflict, not a silent rebase.
+func TestARollbackAgainstAStaleBaselineIsAConflict(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	svc.SetDraftCreator(&recordingDrafts{})
+
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	forceDue(t, db)
+	if _, err := svc.DrainOutbox(10); err != nil {
+		t.Fatal(err)
+	}
+
+	var conflict *ConflictError
+	if _, err := svc.RollbackToDraft(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+		ToRevision: 1, ExpectedRevision: 99,
+	}); !errors.As(err, &conflict) {
+		t.Fatalf("err = %v, want a ConflictError", err)
+	}
+}
+
+// Without a draft writer there is no safe rollback: refusing is better than
+// silently activating.
+func TestARollbackWithoutADraftWriterIsRefused(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	publishScope(t, svc, "scope-1", 0,
+		scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	if _, err := svc.RollbackToDraft(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1", ToRevision: 1,
+	}); err == nil {
+		t.Fatal("a rollback without a draft writer was allowed to proceed")
+	}
+}
+
+// stubFence records whether it was fenced and when it drained.
+type stubFence struct {
+	fenced  bool
+	drained chan struct{}
+	// holdOpen keeps the drain from completing, so a caller can observe what
+	// happens when a handler never releases its permit.
+	holdOpen bool
+}
+
+func newStubFence(holdOpen bool) *stubFence {
+	return &stubFence{drained: make(chan struct{}), holdOpen: holdOpen}
+}
+
+func (f *stubFence) Fence() { f.fenced = true }
+
+func (f *stubFence) Drained() <-chan struct{} { return f.drained }
+
+func (f *stubFence) release() { close(f.drained) }
+
+// R8-010: a node about to serve a different configuration must not answer from
+// the old one while the change is in flight. A reply written from the old
+// configuration can allocate an address the new one has already given away.
+func TestAPublishFencesRepliesAndWaitsForTheOnesInFlight(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	fence := newStubFence(false)
+	svc.SetPermitFence(fence)
+
+	done := make(chan error, 1)
+	go func() { done <- svc.FenceForPublish(context.Background()) }()
+
+	// The fence is in place immediately, and the wait is still open because an
+	// outstanding permit has not been released.
+	time.Sleep(50 * time.Millisecond)
+	if !fence.fenced {
+		t.Fatal("the publish did not fence replies")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the publish returned before in-flight replies drained: %v", err)
+	default:
+	}
+
+	fence.release()
+	if err := <-done; err != nil {
+		t.Fatalf("the publish did not complete after the drain: %v", err)
+	}
+}
+
+// A handler that never releases its permit must not hold a publish open
+// forever: the caller's context decides what to do about it.
+func TestAStuckHandlerDoesNotHoldAPublishOpenForever(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	svc.SetPermitFence(newStubFence(true))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := svc.FenceForPublish(ctx); err == nil {
+		t.Fatal("a stuck handler was waited on indefinitely")
+	}
+}
+
+// Without a fence installed a caller pays nothing.
+func TestNoFenceMeansNoWaiting(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	if err := svc.FenceForPublish(context.Background()); err != nil {
+		t.Fatalf("an unfenced publish waited: %v", err)
 	}
 }

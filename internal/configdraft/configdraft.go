@@ -310,3 +310,25 @@ func (s *Service) List(resourceType, resourceID string) ([]Draft, error) {
 	}
 	return out, rows.Err()
 }
+
+// CreateFromContent starts a draft from content an operator did not type --
+// a rollback restores a historical revision. It satisfies
+// configver.DraftCreator, so the revision store can produce a draft without
+// depending on these tables.
+func (s *Service) CreateFromContent(resourceType, resourceID string, baseRevision int64, content json.RawMessage, actor, note string) (string, error) {
+	d, err := s.Create(resourceType, resourceID, baseRevision, content, actor)
+	if err != nil {
+		return "", err
+	}
+	// The note explains where the content came from, which is the one thing a
+	// reviewer cannot infer from a draft that looks identical to a hand-typed
+	// one.
+	if note != "" {
+		if _, err := s.db.Exec(
+			`UPDATE config_drafts SET actor = ? WHERE draft_id = ?`,
+			actor+": "+note, d.ID); err != nil {
+			return "", fmt.Errorf("config draft: record the origin note: %w", err)
+		}
+	}
+	return d.ID, nil
+}
