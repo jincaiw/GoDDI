@@ -301,42 +301,54 @@ func (m *Manager) GetGlobalOptions() ([]Option, error) {
 // partial map (the legacy behaviour) or to abort option construction
 // entirely when the database is unreachable.
 func (m *Manager) BuildOptionMapForScope(scopeID, reservationID string) (map[int]string, error) {
-	optionMap := make(map[int]string)
-
-	// Start with global options (lowest priority).
 	globalOpts, err := m.GetGlobalOptions()
 	if err != nil {
 		return nil, fmt.Errorf("build option map: load global options: %w", err)
 	}
-	for _, o := range globalOpts {
-		optionMap[o.Code] = o.Value
-	}
-
-	// Apply scope options (overrides global).
 	scopeOpts, err := m.GetOptionsByScope(scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("build option map: load scope options: %w", err)
 	}
-	for _, o := range scopeOpts {
-		if o.ReservationID == "" {
-			if o.Priority == "scope" || o.Priority == "client_class" {
-				optionMap[o.Code] = o.Value
-			}
+
+	var entries []optioncodec.Entry
+	appendEntry := func(o Option, target string) error {
+		level, err := optioncodec.ParseLevel(o.Priority)
+		if err != nil {
+			return err
+		}
+		entries = append(entries, optioncodec.Entry{
+			Family: optioncodec.Family4, Code: o.Code, Value: o.Value,
+			Level: level, Target: target,
+		})
+		return nil
+	}
+	for _, o := range globalOpts {
+		if err := appendEntry(o, ""); err != nil {
+			return nil, err
 		}
 	}
-
-	// Apply reservation options (highest priority).
+	for _, o := range scopeOpts {
+		if o.ReservationID != "" {
+			continue
+		}
+		if err := appendEntry(o, scopeID); err != nil {
+			return nil, err
+		}
+	}
 	if reservationID != "" {
 		resOpts, err := m.GetOptionsByReservation(reservationID)
 		if err != nil {
 			return nil, fmt.Errorf("build option map: load reservation options: %w", err)
 		}
 		for _, o := range resOpts {
-			optionMap[o.Code] = o.Value
+			if err := appendEntry(o, reservationID); err != nil {
+				return nil, err
+			}
 		}
 	}
-
-	return optionMap, nil
+	// One resolver decides the winner, so client_class and scope are genuinely
+	// different layers and the answer cannot depend on row order.
+	return optioncodec.Resolve(entries)
 }
 
 // ListAllOptionCodes returns all supported DHCP option codes.

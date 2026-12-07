@@ -489,3 +489,34 @@ func TestTheDisplayFormatNamesTheOptionItWasGiven(t *testing.T) {
 		t.Errorf("a short subnet mask was formatted as %q", got)
 	}
 }
+
+// R11-021: the configured value must arrive on the wire as the configured
+// value. Asserting only "an option with this code is present" would pass even
+// if the encoder emitted the wrong bytes, so the exact encoded octets are
+// compared.
+func TestTheWireCarriesTheConfiguredValue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		code  int
+		value string
+		want  []byte
+	}{
+		{"router", OptionRouter, "192.0.2.1",
+			[]byte{192, 0, 2, 1}},
+		{"dns servers", OptionDNSServers, "192.0.2.53,192.0.2.54",
+			[]byte{192, 0, 2, 53, 192, 0, 2, 54}},
+		{"domain name", OptionDomainName, "example.test",
+			[]byte("example.test")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opt, err := encodeOption(uint8(tc.code), tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := opt.Value.ToBytes()
+			if string(got) != string(tc.want) {
+				t.Fatalf("wire bytes = %x, want %x", got, tc.want)
+			}
+		})
+	}
+}
