@@ -2898,3 +2898,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - v2 视图仅在真实值存在时报 `state=published` 与 revision；**仅验证过的草稿从未发布，仍报 validated**。
 - 未发布草稿 204 丢弃；已发布草稿 409 且保留。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4804 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1eb. V3.8 四个资源的草案编辑 + ETag 契约不一致（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `PATCH /api/v2/{dhcp/scopes,dhcp/reservations,ipam/subnets,ipam/addresses}/{id}`（累计 54 个操作），全部挂在草案 CAS 中间件之后。
+- **写测试时发现真实契约不一致**：`Draft.ETag()` 返回**不带引号**的令牌，而 v2 的 `X-Draft-ETag` 与 `X-Draft-If-Match` 两个 pattern **都要求引号**。客户端把刚收到的 ETag 直接回填到下一次编辑会被 428 拒绝。已修正为带引号，并加回归测试把收到的值原样走一遍 CAS 头。
+- reservation 草案**可编辑但不可发布**（尚无 configver adapter）。在发布处拒绝是正确的——**编辑草稿内容不能暗示变更能到达数据面**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4805 通过 / 0 失败 / 1 个 race-only 跳过**。
