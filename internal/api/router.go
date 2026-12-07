@@ -722,6 +722,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/system", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/presentation", v2handler.GetPresentation)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups", v2handler.ListBackups)
+				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/backups", v2handler.CreateBackup)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups/{id}", v2handler.GetBackup)
 			})
 			r.Route("/config", func(r chi.Router) {
