@@ -12,6 +12,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	dnsquerylog "github.com/jincaiw/GoDDI/internal/dns"
+	"github.com/jincaiw/GoDDI/internal/dns/queryprivacy"
 )
 
 // ListDNSQueryLogs lists DNS query logs with filtering and pagination.
@@ -104,10 +105,19 @@ func ExportDNSQueryLogs(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		return
 	}
+	// A download leaves the process, so it is the place a query log stops being
+	// an internal diagnostic and becomes a file that can be forwarded. The
+	// identifying fields are redacted here unless the caller explicitly asks
+	// for the full log with ?redact=false.
+	policy := queryprivacy.Default()
+	if r.URL.Query().Get("redact") == "false" {
+		policy = queryprivacy.None()
+	}
 	err := dnsquerylog.StreamQueryLogsContext(ctx, DNSServices.DB, filters, maxExportRows, func(e dnsquerylog.QueryLogEntry) error {
+		clientIP, clientPort, queryName := policy.Redact(e.ClientIP, e.ClientPort, e.QueryName)
 		if err := cw.Write(csvsafe.Fields([]string{
-			e.CreatedAt, e.ClientIP, strconv.Itoa(e.ClientPort), e.Protocol,
-			e.QueryName, e.QueryType, e.ResponseCode,
+			e.CreatedAt, clientIP, strconv.Itoa(clientPort), e.Protocol,
+			queryName, e.QueryType, e.ResponseCode,
 			strconv.FormatFloat(e.ResponseTimeMs, 'f', -1, 64),
 			e.Upstream,
 			strconv.FormatBool(e.Cached),
