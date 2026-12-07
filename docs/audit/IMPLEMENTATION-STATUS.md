@@ -2773,3 +2773,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **无 active subnet 的 scope 无法表示**：`subnetId` 是必需 UUID，空字符串违反 schema，编造会让客户端指向**不存在的 subnet**。列表中排除，详情路由明确报 problem。
 - 主查询先排空并关闭游标，**再**逐行查 subnet——单连接下嵌套查询会挂起。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4767 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dv. V3.8 DHCP pools 接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/dhcp/pools`、`{id}`（累计 28 个操作）。
+- v6 池表满足全部必需字段：id/scope_id/kind/start_ip/end_ip/enabled/revision。**IPv4 池在产品中无独立行**（只是 scope 的 start/end 列），故本路由只服务有真实身份的池，**不为 v4 编造 id**。
+- **契约的条件约束**：`delegatedPrefixLength` 仅在 `kind=prefix_delegation` 时必需、否则禁止。表已把 kind 限定为两个枚举值，handler 遵循该条件，响应不会违反自身 schema。
+- exclusions 从产品排除表读取；主游标先关闭再逐行查，因存储为单连接。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4769 通过 / 0 失败 / 1 个 race-only 跳过**。
