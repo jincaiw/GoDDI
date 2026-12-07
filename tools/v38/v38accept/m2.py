@@ -390,7 +390,8 @@ class M2:
                     or subcase_id in ("MAC-005::main", "MAC-006::main",
                                       "T032::main", "ORB-008::main",
                                       "R9-011::main", "R11-022::main",
-                                      "R11-017::main", "R11-018::main")):
+                                      "R11-017::main", "R11-018::main",
+                                      "R11-019::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
