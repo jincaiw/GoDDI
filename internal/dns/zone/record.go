@@ -150,6 +150,9 @@ func (m *RecordManager) CreateRecord(zoneID string, opts RecordOptions) (*Record
 	}
 
 	// Validate record type.
+	if err := RejectUnauthorableType(opts.Type); err != nil {
+		return nil, err
+	}
 	if !SupportedRecordTypes[opts.Type] {
 		return nil, fmt.Errorf("unsupported record type: %s", opts.Type)
 	}
@@ -1052,6 +1055,9 @@ func (m *RecordManager) insertRecordTx(tx *sql.Tx, zone *Zone, opts RecordOption
 	if opts.Value == "" {
 		return nil, fmt.Errorf("record value is required")
 	}
+	if err := RejectUnauthorableType(opts.Type); err != nil {
+		return nil, err
+	}
 	if !SupportedRecordTypes[opts.Type] {
 		return nil, fmt.Errorf("unsupported record type: %s", opts.Type)
 	}
@@ -1530,6 +1536,38 @@ func normalizeRecordName(name, zoneName string) string {
 }
 
 // validateRecordValue validates the value for a given record type.
+// MetaTypes are the record types that describe a DNS message or a transfer
+// rather than data in a zone. RFC 1035 §3.2.2 and RFC 6895 reserve them: a zone
+// file containing one is malformed, and a server that answered with one would
+// be reporting on its own transport instead of on the zone.
+var MetaTypes = map[string]bool{
+	"OPT": true, "TSIG": true, "TKEY": true, "AXFR": true, "IXFR": true, "ANY": true,
+}
+
+// SignatureDerivedTypes are produced by signing the zone. An operator cannot
+// author one: a hand-written RRSIG either fails to verify or, worse, verifies
+// against a key the zone does not use and makes a resolver accept forged data.
+// NSEC and NSEC3 are the same kind of artefact -- they are the denial-of-
+// existence proof the signer emits, not content.
+var SignatureDerivedTypes = map[string]bool{
+	"RRSIG": true, "NSEC": true, "NSEC3": true,
+}
+
+// RejectUnauthorableType refuses a record type that cannot be authored by hand.
+//
+// R11-013: both sets were writable through the record API, so a forged
+// signature could be placed in authoritative data and a resolver would treat it
+// as this zone's own proof.
+func RejectUnauthorableType(rtype string) error {
+	if MetaTypes[rtype] {
+		return fmt.Errorf("%s is a meta type: it describes a DNS message, not zone data", rtype)
+	}
+	if SignatureDerivedTypes[rtype] {
+		return fmt.Errorf("%s is derived from signing the zone and cannot be written by hand", rtype)
+	}
+	return nil
+}
+
 func validateRecordValue(rtype, value string, priority, weight, port *int, tag string, flag *int) error {
 	switch rtype {
 	case "A":
