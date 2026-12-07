@@ -21,7 +21,7 @@ func TestSQLiteConnectionPolicySurvivesReconnect(t *testing.T) {
 	db.SetMaxIdleConns(0)
 	for _, check := range []struct{ query, want string }{
 		{"PRAGMA busy_timeout", "5000"}, {"PRAGMA foreign_keys", "1"},
-		{"PRAGMA journal_mode", "wal"}, {"PRAGMA synchronous", "2"},
+		{"PRAGMA journal_mode", "wal"}, {"PRAGMA synchronous", "2"}, {"PRAGMA recursive_triggers", "1"},
 	} {
 		var got string
 		if err := db.QueryRow(check.query).Scan(&got); err != nil {

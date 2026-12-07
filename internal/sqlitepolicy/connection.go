@@ -84,6 +84,7 @@ func configureSQLiteConnection(conn sqlite.ExecQuerierContext, _ string) error {
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA journal_mode = WAL",
 		"PRAGMA synchronous = FULL",
+		"PRAGMA recursive_triggers = ON",
 	} {
 		if _, err := conn.ExecContext(ctx, stmt, nil); err != nil {
 			return fmt.Errorf("set %s: %w", stmt, err)
@@ -94,6 +95,7 @@ func configureSQLiteConnection(conn sqlite.ExecQuerierContext, _ string) error {
 		{"PRAGMA foreign_keys", "1"},
 		{"PRAGMA journal_mode", "wal"},
 		{"PRAGMA synchronous", "2"},
+		{"PRAGMA recursive_triggers", "1"},
 	} {
 		got, err := sqliteScalar(ctx, conn, check.query)
 		if err != nil {

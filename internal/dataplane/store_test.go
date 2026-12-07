@@ -68,6 +68,13 @@ func TestOpenAppliesTheDurabilitySettingsThatMakeAnAckHonest(t *testing.T) {
 		if sync != 2 {
 			t.Errorf("%s: PRAGMA synchronous = %d, want 2 (FULL)", role, sync)
 		}
+		var recursive int
+		if err := s.QueryRow("PRAGMA recursive_triggers").Scan(&recursive); err != nil {
+			t.Fatalf("%s: read recursive_triggers: %v", role, err)
+		}
+		if recursive != 1 {
+			t.Errorf("%s: PRAGMA recursive_triggers = %d, want 1", role, recursive)
+		}
 
 		var mode string
 		if err := s.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {

@@ -20,7 +20,7 @@ func TestWriterPolicyAfterPhysicalReconnect(t *testing.T) {
 			}
 			s.SetMaxIdleConns(0)
 			for _, tc := range []struct{ query, want string }{
-				{"PRAGMA busy_timeout", "5000"}, {"PRAGMA foreign_keys", "1"}, {"PRAGMA journal_mode", "wal"}, {"PRAGMA synchronous", "2"},
+				{"PRAGMA busy_timeout", "5000"}, {"PRAGMA foreign_keys", "1"}, {"PRAGMA journal_mode", "wal"}, {"PRAGMA synchronous", "2"}, {"PRAGMA recursive_triggers", "1"},
 			} {
 				var got string
 				if err := s.QueryRow(tc.query).Scan(&got); err != nil {

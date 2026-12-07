@@ -28,10 +28,11 @@ func (c *badReadbackConn) QueryContext(_ context.Context, query string, _ []driv
 		return &policyRows{value: "source-id"}, nil
 	}
 	want := map[string]string{
-		"PRAGMA busy_timeout": "5000",
-		"PRAGMA foreign_keys": "1",
-		"PRAGMA journal_mode": "wal",
-		"PRAGMA synchronous":  "2",
+		"PRAGMA busy_timeout":       "5000",
+		"PRAGMA foreign_keys":       "1",
+		"PRAGMA journal_mode":       "wal",
+		"PRAGMA synchronous":        "2",
+		"PRAGMA recursive_triggers": "1",
 	}[query]
 	if want == "" {
 		return nil, io.ErrUnexpectedEOF
@@ -43,7 +44,7 @@ func (c *badReadbackConn) QueryContext(_ context.Context, query string, _ []driv
 }
 
 func TestConnectionPolicyRejectsBadPragmaReadback(t *testing.T) {
-	for _, query := range []string{"PRAGMA busy_timeout", "PRAGMA foreign_keys", "PRAGMA journal_mode", "PRAGMA synchronous"} {
+	for _, query := range []string{"PRAGMA busy_timeout", "PRAGMA foreign_keys", "PRAGMA journal_mode", "PRAGMA synchronous", "PRAGMA recursive_triggers"} {
 		c := &badReadbackConn{query: query, badValue: "wrong"}
 		if err := configureSQLiteConnection(c, ""); err == nil {
 			t.Fatalf("accepted bad readback for %s", query)
