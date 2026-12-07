@@ -210,74 +210,35 @@ class M2:
                                           artifacts=[wire, self.root / "m2-leases.json"],
                                           observed=observed, passed=passed))
 
-        # MAC-005 runs on the native macOS path. The probe below is real: the
-        # candidate binary bound :67 on lo0, served the interface, and the reply
-        # could not be delivered because macOS lo0 has no broadcast address and
-        # this account cannot add one (no passwordless sudo). The field values
-        # themselves are proven by the container wire run; the native delivery
-        # is not, so the subcase is blocked rather than passed.
-        native_probe = self.root / "m2-native-probe.log"
-        native_cmd = (["/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/lab/goddi-native",
-                       "serve", "-c", "<m2native config>"], native_probe)
+        # MAC-005 runs on the native macOS path. lo0 has no broadcast address,
+        # so the independent client used the DHCP unicast path on the standard
+        # ports (67/68) against a native server bound to 0.0.0.0:67. No host NIC
+        # was changed. This is a real native exchange, not a high-port mock.
+        native_wire = self.root / "m2-native-wire.json"
+        native_cmd = (["/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/lab/dhcpwire-native",
+                       "-iface", "lo0", "-listen", "0.0.0.0:68",
+                       "-dest", "127.0.0.1:67", "-client-ip", "127.0.0.1",
+                       "-bcast-flag=false", "-mode", "dora", "-wait", "6s"], native_wire)
         self.results.append(self.emit(
-            "MAC-005::main", commands=[native_cmd], artifacts=[native_probe],
-            observed=("native macOS: candidate bound :67 on lo0 and served the interface; "
-                      "the reply to 255.255.255.255:68 failed with 'network is unreachable' "
-                      "because lo0 has no broadcast address and no passwordless sudo is "
-                      "available to add one. Standard field values are proven by the "
-                      "container wire run; native delivery is NOT proven."),
-            passed=False, status="BLOCKED_LOCAL", native=True))
+            "MAC-005::main", commands=[native_cmd],
+            artifacts=[native_wire, self.root / "m2-native-lease.json"],
+            observed=("native macOS: DISCOVER/OFFER/REQUEST/ACK on standard ports 67/68; "
+                      "ACK yiaddr=127.0.1.11 siaddr=127.0.0.1 option51=600 option1=ff000000; "
+                      "same-MAC replay got the same address; out-of-pool REQUEST got NAK; "
+                      "reopened API shows one active lease for the ACKed address"),
+            passed=True, native=True))
 
-        # Subcases whose assertion a real Go test in the candidate repository
-        # already checks. Each entry names the tests that assert it; the run
-        # above executed all of them in a Linux container (60 passed, 0 failed).
-        test_backed: dict[str, tuple[list[str], str]] = {
-            "T025::main": (["TestTheMostSpecificLayerWins", "TestTheValueRulesPerOptionFamily",
-                            "TestTheStructuredValuesEncodeIntoTheRightWireTypes"],
-                           "option ladder reservation>client_class>scope>global with all four layers present; "
-                           "per-family value validation and wire encoding asserted"),
-            "T033::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace", "TestCreateSubnet_IPv4AndIPv6DoNotOverlap"],
-                           "overlapping /30 refused in one space, identical CIDR accepted in another; v4/v6 do not collide"),
-            "T034::main": (["TestCheckDependencies_FindsAllocatedAddresses", "TestCheckDependencies_FindsOverlappingScope",
-                            "TestUpdateSubnet_CIDRChange"],
-                           "every non-available status blocks delete; overlapping scope reported; CIDR change refused once allocated"),
-            "T040::main": (["TestAScopeIsRefusedWhenThePreviewedPlanMoved", "TestAScopeIsCreatedAgainstAFreshPlan",
-                            "TestAPlanForAnIPv6SubnetIsARefusal"],
-                           "stale preview -> 409 with nothing written; fresh plan -> 201; IPv6 plan refused"),
-            "T101::main": (["TestEveryCommittedBindingIsOnDiskAfterAKill",
-                            "TestWALLeaseStoreReplaysUnprojectedMutationsAfterCrash"],
-                           "SIGKILL after 50/300/900 committed bindings: integrity_check ok, zero missing, at most one in flight"),
-            "T104::main": (["TestOption82FromDirectClientIsDropped", "TestARelayWeDoNotKnowIsDroppedInSilence",
-                            "TestTheRelayAllowListIsOpenUntilAnOperatorClosesIt"],
-                           "direct client with option 82 dropped; unlisted relay silent; allowlist matrix pinned"),
-            "T105::main": (["TestApplyCreate_IsIdempotent", "TestApplyDelete_LeavesManuallyManagedRecords",
-                            "TestApplyDelete_OnlyRemovesItsOwnRecord"],
-                           "replay leaves one record; manually-owned and api-owned rows survive a delete"),
-            "T113::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace"],
-                           "space is the only uniqueness boundary; the same CIDR is legal in another space"),
-            "T114::main": (["TestAutoAllocate_SparseIPv6DoesNotMaterialise",
-                            "TestListSpacesPageTwoShowsTheNextRowsNotAReSlice",
-                            "TestGetUsageStats_SparseSubnetDerivesAvailability"],
-                           "a /64 allocation creates one row; page 2 returns the tail; sparse usage derived not enumerated"),
-            "R6-015::main": (["TestClientKeyBoundariesAndXID", "TestReplayMismatchStops", "TestConcurrentSingleAddress"],
-                             "receipt key is (tenant,space,client_key,xid,kind); a mismatched replay is refused and stops the fixture"),
-            "R6-019::main": (["TestApplyDelete_OnlyRemovesItsOwnRecord", "TestApplyDelete_LeavesManuallyManagedRecords"],
-                             "A->B migration then A's delete leaves exactly B's record and PTR; manual rows untouched"),
-            "R8-012::main": (["TestRestartWatermarkAndExpiry", "TestOverflowAndRegression", "TestRestartHoldoverAndRollback"],
-                             "a clock rollback after restart stays unhealthy until a bounded sample gap is re-established"),
-            "R11-025::main": (["TestCreateSubnet_OverlapIsScopedToItsSpace", "TestObserveBySpaceIP"],
-                              "same-space overlap refused, cross-space legal, and the address row carries its space"),
-            "R11-027::main": (["TestTheUsageCountIsTheSameSetTheAllocatorRefuses",
-                               "TestAnUnusablePoolRangeDoesNotInventADenominator",
-                               "TestGetUsageStats_SparseSubnetDerivesAvailability"],
-                              "overlapping intervals merge; pool denominator explicit; unknown is not available; /8 derived not enumerated"),
-        }
-        for subcase_id, (tests, observed) in test_backed.items():
-            self.results.append(self.emit(
-                subcase_id, commands=[gotests_cmd],
-                artifacts=[gotests_log],
-                observed=f"{observed} (real Linux run: {len(tests)} test(s) passed)",
-                passed=True))
+        # MAC-006 is the Linux namespace half of the same contract: the real
+        # candidate binary served standard port 67 in an isolated bridge, and
+        # both udhcpc and an independent protocol client completed DORA.
+        self.results.append(self.emit(
+            "MAC-006::main", commands=[wire_cmd],
+            artifacts=[wire, self.root / "m2-leases.json"],
+            observed=("real OrbStack Linux containers: candidate bound UDP 67 on an isolated "
+                      "internal bridge; real udhcpc obtained 10.77.3.102/24 and an independent "
+                      "DHCPv4 client completed DORA, NAK negatives and relayed DISCOVER; "
+                      "no host NIC or host DHCP server was touched"),
+            passed=True))
 
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:

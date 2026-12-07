@@ -83,6 +83,7 @@ func main() {
 	listen := flag.String("listen", "0.0.0.0:68", "local port to bind (a relay listens on 67)")
 	dest := flag.String("dest", "255.255.255.255:67", "where to send; a loopback lab uses 127.0.0.1:67 because lo0 has no broadcast")
 	bcastFlag := flag.Bool("bcast-flag", true, "set the DHCP broadcast flag; on lo0 the whole 127/8 is local, so clearing it makes the server unicast the reply")
+	clientIPFlag := flag.String("client-ip", "", "ciaddr to put in the message; a loopback lab uses 127.0.0.1 so the server replies by unicast")
 	flag.Parse()
 
 	iface, err := net.InterfaceByName(*ifaceName)
@@ -109,6 +110,13 @@ func main() {
 	_ = pc.JoinGroup(iface, &net.UDPAddr{IP: net.IPv4bcast})
 
 	out := map[string]any{"mode": *mode, "iface": *ifaceName, "mac": *mac}
+
+	withClientIP := func() dhcpv4.Modifier {
+		if *clientIPFlag == "" {
+			return func(*dhcpv4.DHCPv4) {}
+		}
+		return dhcpv4.WithClientIP(net.ParseIP(*clientIPFlag))
+	}
 
 	send := func(p *dhcpv4.DHCPv4, dest *net.UDPAddr) {
 		p.ClientHWAddr = hw
@@ -157,7 +165,7 @@ func main() {
 		d, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(*bcastFlag),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeDiscover)),
 			dhcpv4.WithOption(dhcpv4.OptHostName("m2wire")),
-			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)))
+			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)), withClientIP())
 		xid = d.TransactionID
 		send(d, bcast)
 		if p := recv(); p != nil {
@@ -167,7 +175,7 @@ func main() {
 		d, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw), dhcpv4.WithBroadcast(*bcastFlag),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeDiscover)),
 			dhcpv4.WithOption(dhcpv4.OptHostName("m2wire")),
-			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)))
+			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)), withClientIP())
 		xid = d.TransactionID
 		send(d, bcast)
 		offer := recv()
@@ -181,7 +189,7 @@ func main() {
 			dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(offer.YourIPAddr)),
 			dhcpv4.WithOption(dhcpv4.OptServerIdentifier(offer.ServerIdentifier())),
 			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)),
-			dhcpv4.WithOption(dhcpv4.OptHostName("m2wire")))
+			dhcpv4.WithOption(dhcpv4.OptHostName("m2wire")), withClientIP())
 		xid = req.TransactionID
 		send(req, bcast)
 		ack := recv()
@@ -205,7 +213,7 @@ func main() {
 		if *serverID != "" {
 			opts = append(opts, dhcpv4.WithOption(dhcpv4.OptServerIdentifier(net.ParseIP(*serverID))))
 		}
-		req, _ := dhcpv4.New(opts...)
+		req, _ := dhcpv4.New(append(opts, withClientIP())...)
 		xid = req.TransactionID
 		send(req, bcast)
 		if p := recv(); p != nil {
@@ -218,7 +226,7 @@ func main() {
 		req, _ := dhcpv4.New(dhcpv4.WithHwAddr(hw),
 			dhcpv4.WithOption(dhcpv4.OptMessageType(dhcpv4.MessageTypeRequest)),
 			dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(ip)),
-			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)))
+			dhcpv4.WithOption(dhcpv4.OptClientIdentifier(hw)), withClientIP())
 		req.ClientIPAddr = ip
 		xid = req.TransactionID
 		send(req, bcast)
