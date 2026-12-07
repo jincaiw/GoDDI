@@ -2812,3 +2812,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **新增迁移 051** `v2_idempotency`（scope+key 主键，scope 防止跨端点碰撞）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4780 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **边界**：169 个操作中已完成 35 个；写路径首次端到端跑通。
+
+## 1e0. V3.8 草案 CAS 编辑（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `PATCH /api/v2/dns/zones/{id}`，挂在**此前从未挂载路由的** `X-Draft-Id` + `X-Draft-If-Match` 中间件之后（累计 36 个操作）。
+- 契约用 **JSON merge patch 语义**（RFC 7386）：`null` 删除可选字段，omitted 保持不变。
+- **陈旧 ETag 是 412，不是静默 rebase**——变更绝不应用到调用方未读过的内容上。草案还校验其归属资源，编辑不能跨资源。
+- 响应带新 ETag 供下次编辑；返回 v2 形状的草案内容。**提升为 revision 仍需 validate + publish**——这正是两步模型的意义。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4783 通过 / 0 失败 / 1 个 race-only 跳过**。
