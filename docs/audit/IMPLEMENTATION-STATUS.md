@@ -2509,3 +2509,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **委派**：子区 NS 以 referral 返回且不置 AA。
 - **开发中确认的存储契约**：preference/weight/port 存于**独立列**，`value` 只存目标；记录名必须为 FQDN。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4667 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1d2. V3.8 RRset 去重与 IXFR 回退告警（2026-12-08，任务 task/v38-local-complete）
+
+- **R11-011 真实缺陷**：记录集校验只拒绝**重复 id**，不拒绝**重复数据**。两条不同 id 但 owner/type/RDATA 相同的记录会发布重复 RR——解析器视为畸形 RRset，且后续编辑时哪条存活取决于插入顺序。现按数据去重；仅在 RDATA 实际使用的字段（MX preference、SRV port）上不同的记录仍视为不同记录。
+- **T108**：IXFR 回退到全量 AXFR 原记为 `slog.Info`。secondary 即将重传整个 zone——在大 zone 上是真实负载事件，也是 journal 有缺口或被过度裁剪的信号——现改为 warn。
+- **开发中确认的契约**：`Validate` 与 `Apply` 是分离方法，生产 `Publish` 先校验再开事务，故守卫在 `Validate` 处生效。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4670 通过 / 0 失败 / 1 个 race-only 跳过**。
