@@ -8,9 +8,12 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/response"
@@ -103,4 +106,130 @@ func ListZones(w http.ResponseWriter, r *http.Request) {
 		next = &c
 	}
 	writeV2JSON(w, http.StatusOK, ZoneList{Items: items, NextCursor: next})
+}
+
+// CreateDNSZone handles POST /api/v2/dns/zones.
+//
+// The zone is appended to a draft's change set; the live zone table is
+// untouched until validate and publish. Every contract enum and UUID reference
+// is checked at write time so a draft cannot carry a zone the publish path
+// would have to reject for a reason the operator could have seen immediately.
+func CreateDNSZone(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name        string `json:"name"`
+		ViewID      string `json:"viewId"`
+		Kind        string `json:"kind"`
+		DefaultTTL  int    `json:"defaultTtl"`
+		Description string `json:"description"`
+		Primaries   []struct {
+			Host      string `json:"host"`
+			Port      int    `json:"port"`
+			TSIGKeyID string `json:"tsigKeyId"`
+		} `json:"primaries"`
+		NotifyTargets []struct {
+			Host      string `json:"host"`
+			Port      int    `json:"port"`
+			TSIGKeyID string `json:"tsigKeyId"`
+		} `json:"notifyTargets"`
+		TransferACL []string `json:"transferAcl"`
+		ForwarderID string   `json:"forwarderId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "name must be 1-4096 characters")
+		return
+	}
+	switch body.Kind {
+	case "primary", "secondary", "forward", "stub":
+	default:
+		writeV2Error(w, http.StatusBadRequest, "kind is not a contract enum value")
+		return
+	}
+	if body.DefaultTTL < 0 || body.DefaultTTL > 2147483647 {
+		writeV2Error(w, http.StatusBadRequest, "defaultTtl is out of range")
+		return
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "name": body.Name, "kind": body.Kind,
+		"defaultTtl": body.DefaultTTL, "revision": "1",
+	}
+	if body.ViewID != "" {
+		v, err := uuid.Parse(body.ViewID)
+		if err != nil {
+			writeV2Error(w, http.StatusBadRequest, "viewId must be a UUID")
+			return
+		}
+		obj["viewId"] = v.String()
+	}
+	if body.Description != "" {
+		if len(body.Description) > 4096 {
+			writeV2Error(w, http.StatusBadRequest, "description is too long")
+			return
+		}
+		obj["description"] = body.Description
+	}
+	if len(body.Primaries) > 16 || len(body.NotifyTargets) > 64 || len(body.TransferACL) > 128 {
+		writeV2Error(w, http.StatusBadRequest, "a list exceeds the contract max items")
+		return
+	}
+	type endpoint struct {
+		host, tsig string
+		port       int
+	}
+	checkEndpoints := func(items []endpoint) bool {
+		for _, e := range items {
+			if len(e.host) < 1 || len(e.host) > 253 || e.port < 1 || e.port > 65535 {
+				return false
+			}
+			if e.tsig != "" {
+				if _, err := uuid.Parse(e.tsig); err != nil {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	if len(body.Primaries) > 0 {
+		items := make([]endpoint, 0, len(body.Primaries))
+		for _, p := range body.Primaries {
+			items = append(items, endpoint{p.Host, p.TSIGKeyID, p.Port})
+		}
+		if !checkEndpoints(items) {
+			writeV2Error(w, http.StatusBadRequest, "a primary endpoint is invalid")
+			return
+		}
+		obj["primaries"] = body.Primaries
+	}
+	if len(body.NotifyTargets) > 0 {
+		items := make([]endpoint, 0, len(body.NotifyTargets))
+		for _, n := range body.NotifyTargets {
+			items = append(items, endpoint{n.Host, n.TSIGKeyID, n.Port})
+		}
+		if !checkEndpoints(items) {
+			writeV2Error(w, http.StatusBadRequest, "a notify target is invalid")
+			return
+		}
+		obj["notifyTargets"] = body.NotifyTargets
+	}
+	if len(body.TransferACL) > 0 {
+		for _, c := range body.TransferACL {
+			if len(c) > 128 {
+				writeV2Error(w, http.StatusBadRequest, "a transfer ACL entry is too long")
+				return
+			}
+		}
+		obj["transferAcl"] = body.TransferACL
+	}
+	if body.ForwarderID != "" {
+		f, err := uuid.Parse(body.ForwarderID)
+		if err != nil {
+			writeV2Error(w, http.StatusBadRequest, "forwarderId must be a UUID")
+			return
+		}
+		obj["forwarderId"] = f.String()
+	}
+	CreateInDraft(w, r, "dns_zone", func() (map[string]any, error) { return obj, nil })
 }
