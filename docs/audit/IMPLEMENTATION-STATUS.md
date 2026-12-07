@@ -2666,3 +2666,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **路由测试检查关键的负方向**：未认证请求被 401/403 拒绝，**而非落到 SPA 的 200 text/html**；未知 v2 路径是 JSON 404。静默 fall-through 会破坏每一个 v2 客户端。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4741 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **边界**：挂载的是已实现的 3 个操作，不声称其余 166 个存在。
+
+## 1dj. V3.8 第五、六个 /api/v2 操作（2026-12-08，任务 task/v38-local-complete）
+
+- **`GET /api/v2/dhcp/reservations` 与 `GET /api/v2/dns/forwarders` 落地并挂载**。
+- **reservation 的 `clientKey` 来自身份表而非旧 `mac_address` 列**：身份表出现前写入的预约无身份行，而 `client_id` 预约的 mac_address 只是占位符——报 MAC 会**误识别客户端**。
+- **forwarder**：存储的单地址包装为契约的数组；`suffix` 必需但全局转发器无后缀，报空字符串而非从名字编造；未知 protocol 映射进枚举而非照抄。
+- **测试中确认的表结构**：`dhcp_scopes` 用 `subnet/start_ip/end_ip` 而非 `scope` 列。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4744 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **边界**：169 个操作中已完成 5 个。
