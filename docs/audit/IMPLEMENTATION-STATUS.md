@@ -2413,3 +2413,14 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **修正的第三个真实缺陷**：`/api/v1/logs/dhcp` 返回 **500**——COUNT 查询用 `FROM dhcp_logs`（无别名）而 WHERE 引用 `l.scope_id`；且查询读控制面库而日志写在数据面库。两者均已修正，审计链现可追溯（scope 名、MAC、IP、事件、来源、时间）。
 - **R11-030 闭环实测**：真实客户端取址 → 独立 DNS 客户端解析正向 A 与反向 PTR → API 显示 IPAM `dhcp`/`in_use` + lease id → dataplane pending 队列可见派生滞后 → DHCP 审计链含来源与时间 → 续租保持绑定 → **resource_hold 写入 space/family=4/binding/revision/safe_reuse**。
 - **全仓回归**：`go test ./...` **4594 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cq. V3.8 人工切换后旧 server-id 续租（2026-12-07，任务 task/v38-local-complete）
+
+- **R8-015 实测**（两个真实 HA 节点，隔离 bridge 10.95.0.0/24，独立探针）：
+  1. 客户端从 node-a（primary）取得租约。
+  2. node-b 保持 standby，**不自行提升**。
+  3. 运营停掉 node-a 并执行受守卫的 takeover——**首次被拒**（`the primary is still answering`，旧主仍在 staleness 窗口内），窗口过期后成功，shortfall 0。
+  4. 对**旧 server-id 的单播 RENEW 始终无回复**——切换后、以及 node-a 以 standby 重启后均如此，**不伪造可达**。
+  5. **REBIND 广播到达新主并获 ACK**，携带新 server identifier，逐次记录往返延迟（实测 67–148ms）。
+- **未修改产品代码**：本项是纯真实双节点取证；takeover 守卫与 standby 不自提升均为既有正确行为。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4594 通过 / 0 失败 / 1 个 race-only 跳过**。

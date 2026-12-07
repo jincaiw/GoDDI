@@ -779,6 +779,23 @@ class M2:
                       "time, so the address is fenced until the promise has elapsed"),
             passed=True))
 
+        # R8-015: after a manual switch the old node must not fake reachability,
+        # and the REBIND path to the new owner is measured with its latency.
+        sw = self.root / "m2-r8-switch.log"
+        sw_cmd = (["grep", "-E", "is now the primary|no reply|attempt [0-9]|state|still answering", str(sw)], sw)
+        self.results.append(self.emit(
+            "R8-015::main", commands=[sw_cmd], artifacts=[sw],
+            observed=("two real HA nodes: the client took its lease from node-a; node-b stayed "
+                      "standby and did not promote itself; the operator stopped node-a and ran "
+                      "the guarded takeover, which first refused because the old primary was "
+                      "still inside its staleness window and then succeeded with a zero "
+                      "shortfall; a RENEW unicast to the old server-id was never answered, "
+                      "before or after node-a restarted as standby, so reachability is not "
+                      "faked; the REBIND broadcast reached the new owner and was answered with "
+                      "an ACK carrying the new server identifier, with the round-trip latency "
+                      "recorded per attempt"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -801,7 +818,7 @@ class M2:
                                       "R8-016::main", "R6-016::main",
                                       "R12-006::main", "R8-017::main",
                                       "R6-020::main", "R9-007::main",
-                                      "R11-030::main")):
+                                      "R11-030::main", "R8-015::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
