@@ -77,7 +77,7 @@ func testServer(t *testing.T, store Store) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Server{ID: id, Store: store, Lifetimes: DefaultLifetimes(time.Hour)}
+	return &Server{ID: id, Store: store, Lifetimes: mustLifetimes(t, time.Hour)}
 }
 
 func clientDUID(t *testing.T) dhcpv6.DUID {
@@ -481,8 +481,8 @@ func TestAMessageWithoutAClientIDIsRefused(t *testing.T) {
 
 // The default preferred lifetime is floor(valid*0.8) and never exceeds valid.
 func TestDefaultLifetimes(t *testing.T) {
-	for _, valid := range []time.Duration{time.Minute, time.Hour, 24 * time.Hour} {
-		got := DefaultLifetimes(valid)
+	for _, valid := range []time.Duration{300 * time.Second, time.Hour, 24 * time.Hour} {
+		got := mustLifetimes(t, valid)
 		if got.Valid != valid {
 			t.Errorf("valid = %s, want %s", got.Valid, valid)
 		}
@@ -493,8 +493,8 @@ func TestDefaultLifetimes(t *testing.T) {
 			t.Errorf("preferred = %s, want floor(valid*0.8) = %s", got.Preferred, want)
 		}
 	}
-	if got := DefaultLifetimes(0); got.Valid != 0 || got.Preferred != 0 {
-		t.Errorf("DefaultLifetimes(0) = %+v, want zero", got)
+	if _, err := NewLifetimes(0); err == nil {
+		t.Error("NewLifetimes(0) must refuse an out-of-range promise")
 	}
 }
 
@@ -505,4 +505,13 @@ func mustPrefix(t *testing.T, s string) *net.IPNet {
 		t.Fatalf("parse %q: %v", s, err)
 	}
 	return n
+}
+
+func mustLifetimes(t *testing.T, valid time.Duration) Lifetimes {
+	t.Helper()
+	lt, err := NewLifetimes(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lt
 }

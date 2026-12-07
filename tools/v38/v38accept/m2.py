@@ -362,6 +362,28 @@ class M2:
                       "/31 and /32 still refuse a dynamic pool with ErrNoDynamicPoolForPrefix"),
             passed=True))
 
+        # R11-019: time options are validated before a promise is made. The
+        # documented default is pinned, bad 0/299/86401 leases and bad T1/T2
+        # ordering are refused, renewals may not shorten an old promise, and
+        # an unbounded legacy entry becomes a conservative bounded hold.
+        time_log = self.root / "m2-v6-time-tests.json"
+        time_cmd = (["docker", "run", "--rm", "--network", "none",
+                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                     "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                     "go", "test", "-p", "1", "-count=1", "-json",
+                     "./internal/dhcp/timeopt", "./internal/dhcp/server6",
+                     "./internal/dhcp/server"],
+                    time_log)
+        self.results.append(self.emit(
+            "R11-019::main", commands=[time_cmd], artifacts=[time_log],
+            observed=("new commitments are validated: 0s and 299s are too short, 86401s is "
+                      "beyond one day, and 0<T1<T2<lease is enforced; the default is pinned to "
+                      "3600/1800/3150; renewals may not shorten an existing promise; an "
+                      "unbounded legacy entry becomes a conservative bounded hold rather than "
+                      "a reusable address; T1/T2 are emitted from the valid lifetime"),
+            passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed

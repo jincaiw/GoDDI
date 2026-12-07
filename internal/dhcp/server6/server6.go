@@ -25,6 +25,7 @@ import (
 
 	"github.com/insomniacslk/dhcp/dhcpv6"
 	"github.com/insomniacslk/dhcp/iana"
+	"github.com/jincaiw/GoDDI/internal/dhcp/timeopt"
 	"github.com/jincaiw/GoDDI/internal/dhcp/v6ingress"
 	"net/netip"
 )
@@ -80,15 +81,36 @@ type Store interface {
 type Lifetimes struct {
 	Preferred time.Duration
 	Valid     time.Duration
+	// T1/T2 are the renewal/rebinding timers on the wire. They derive from
+	// the valid lifetime, not from the preferred one: the client renews
+	// against the lease it actually holds.
+	T1 time.Duration
+	T2 time.Duration
 }
 
 // DefaultLifetimes derives the v6 timers from a valid lifetime: preferred is
 // floor(valid*0.8), which can never exceed valid.
-func DefaultLifetimes(valid time.Duration) Lifetimes {
-	if valid <= 0 {
-		return Lifetimes{}
+func NewLifetimes(valid time.Duration) (Lifetimes, error) {
+	tm := timeopt.DefaultsFor(valid)
+	if err := timeopt.Validate(tm); err != nil {
+		return Lifetimes{}, err
 	}
-	return Lifetimes{Preferred: valid * 8 / 10, Valid: valid}
+	return Lifetimes{
+		Preferred: valid * 8 / 10,
+		Valid:     valid,
+		T1:        tm.T1,
+		T2:        tm.T2,
+	}, nil
+}
+
+// DefaultLifetimes returns the contract's 3600/1800/3150 default. An error is
+// impossible for the constant default, so a failure is a programming error.
+func DefaultLifetimes() Lifetimes {
+	tm, err := NewLifetimes(timeopt.DefaultLease)
+	if err != nil {
+		panic(err)
+	}
+	return tm
 }
 
 // ServerID is the DUID this server presents. It is stable for the life of the
@@ -341,8 +363,8 @@ func (s *Server) attachIAs(out *dhcpv6.Message, msg *dhcpv6.Message, clientID dh
 		}
 		out.AddOption(&dhcpv6.OptIANA{
 			IaId: ia.IaId,
-			T1:   s.Lifetimes.Preferred / 2,
-			T2:   s.Lifetimes.Preferred * 4 / 5,
+			T1:   s.Lifetimes.T1,
+			T2:   s.Lifetimes.T2,
 			Options: dhcpv6.IdentityOptions{Options: []dhcpv6.Option{
 				&dhcpv6.OptIAAddress{
 					IPv6Addr:          addr,
@@ -377,8 +399,8 @@ func (s *Server) attachIAs(out *dhcpv6.Message, msg *dhcpv6.Message, clientID dh
 		}
 		out.AddOption(&dhcpv6.OptIAPD{
 			IaId: ia.IaId,
-			T1:   s.Lifetimes.Preferred / 2,
-			T2:   s.Lifetimes.Preferred * 4 / 5,
+			T1:   s.Lifetimes.T1,
+			T2:   s.Lifetimes.T2,
 			Options: dhcpv6.PDOptions{Options: []dhcpv6.Option{
 				&dhcpv6.OptIAPrefix{
 					PreferredLifetime: s.Lifetimes.Preferred,

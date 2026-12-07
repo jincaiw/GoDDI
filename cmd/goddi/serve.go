@@ -940,7 +940,7 @@ func runServer(configPath string) error {
 		}
 		dhcp6Srv = &dhcpserver6.Server{
 			ID: id6, Store: store6,
-			Lifetimes: dhcpserver6.DefaultLifetimes(time.Hour),
+			Lifetimes: dhcpserver6.DefaultLifetimes(),
 		}
 		slog.Warn("DHCPv6 R3 lab mode enabled; this is not a production release",
 			"interfaces", cfg.DHCPv6.Interfaces, "lab_only", cfg.DHCPv6.LabOnly)
