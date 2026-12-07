@@ -2617,3 +2617,15 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 以 RFC 9457 输出问题文档，content type 符合契约，客户端可区分 CAS 拒绝与错误请求。
 - **明确边界**：这只是基础设施。**不声称任何 `/api/v2` 操作存在，也不声称任何 M6 契约用例通过**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4727 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1de. V3.8 首个 /api/v2 操作（2026-12-08，任务 task/v38-local-complete）
+
+- **`GET /api/v2/dns/zones` 落地**，读真实 zone store，输出严格符合契约。
+- **v1 handler 不可复用**：v1 包装 `{code,message,data,meta}`，而 v2 契约 `additionalProperties: false` 且要求 `{items,nextCursor}`。复用会产出被 v2 schema 拒绝的响应体。
+- **两处契约细节是承重的**：
+  - 条目只含 schema 声明的 5 个必需属性；
+  - `kind` 必须**映射而非照抄**——`reverse`/`allowed`/`blocked`/`catalog` 在产物中存在，但不是 v2 kind 枚举值，照抄会让响应违反自己的 schema。
+- **第三个真实问题**：包级单例绑定的是进程内第一个初始化的 store。运行中的服务器只有一个 store 无所谓，但任何打开第二个 store 的场景（含测试）会被从错误的数据库作答。改为按请求从容器构造 manager。
+- **测试**：契约形状（无 v1 字段泄漏）、8 种存储类型全部映射到枚举内、未初始化返回 problem 文档、`nextCursor` 仅在还有下一页时出现。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4731 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **边界**：169 个操作中已完成 1 个。不声称其余存在。
