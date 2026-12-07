@@ -2867,3 +2867,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 现在启动时加载 view store，并在已发布的 DNS 变更应用到数据面时一并 reload——view 编辑经与 zone 编辑相同路径到达解析器。
 - **加载失败记日志并无 view 限制地继续应答**，比因 view 表读不到而拒绝提供 DNS 更安全。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4795 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1e7. V3.8 DHCP leases 接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/dhcp/leases`（累计 44 个操作）。
+- `state` 映射存储 status 到契约枚举。**`conflict` 被排除**——它不是稳定可见状态，而是**需要运营决策的情况**，契约无对应值；标成其他状态会掩盖需要处理的冲突。
+- `version` 来自 lease 的 `generation`。**`epoch` 是经注入 reader 从租约面 store 读取的真实 HA owner epoch**。从控制面库读会永远得到 0（因为 `dataplane_meta` 在另一 plane），把该 0 报成真实 epoch 是**虚假声明**。未安装 reader 时端点拒绝，而非编造 epoch。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4796 通过 / 0 失败 / 1 个 race-only 跳过**。
