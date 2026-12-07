@@ -264,17 +264,34 @@ func (c *Cache) Configure(serveStale *bool, staleTTL, minTTL, maxTTL int, prefet
 // Types unknown to dns.TypeToString map to "" which would collide distinct
 // query types; fall back to the numeric type in that case.
 func cacheKey(qname string, qtype uint16) string {
+	return viewCacheKey("", qname, qtype)
+}
+
+// viewCacheKey includes the view.
+//
+// T018/T106: two views can hold the same name with different data. Keying on
+// the name alone would let the first view to ask decide what the second one
+// sees, which is a cross-view leak through the cache rather than through the
+// zone store. The separator is a byte that cannot appear in a name, so a view
+// named "a" and a query for "b/c" cannot collide with a view named "a/b".
+func viewCacheKey(view, qname string, qtype uint16) string {
 	typeName := dns.TypeToString[qtype]
 	if typeName == "" {
 		typeName = "TYPE" + strconv.Itoa(int(qtype))
 	}
-	return strings.ToLower(qname) + "/" + typeName
+	return view + "\x00" + strings.ToLower(qname) + "/" + typeName
 }
 
 // Get retrieves a cached DNS response.
 // Returns the cached message, whether it was a hit, and whether it was served stale.
 func (c *Cache) Get(qname string, qtype uint16) (*dns.Msg, bool, bool) {
-	key := cacheKey(qname, qtype)
+	return c.GetInView("", qname, qtype)
+}
+
+// GetInView reads an entry for one view. A view-scoped entry is never visible
+// to another view, which is what stops a cached answer leaking across contexts.
+func (c *Cache) GetInView(view, qname string, qtype uint16) (*dns.Msg, bool, bool) {
+	key := viewCacheKey(view, qname, qtype)
 	t := c.currentTunables()
 	s := c.shardFor(key)
 
@@ -422,6 +439,11 @@ func capTTL(msg *dns.Msg, maximum uint32) {
 
 // Set stores a DNS response in the cache.
 func (c *Cache) Set(qname string, qtype uint16, msg *dns.Msg) {
+	c.SetInView("", qname, qtype, msg)
+}
+
+// SetInView stores an entry for one view.
+func (c *Cache) SetInView(view, qname string, qtype uint16, msg *dns.Msg) {
 	if msg == nil {
 		return
 	}
@@ -429,7 +451,7 @@ func (c *Cache) Set(qname string, qtype uint16, msg *dns.Msg) {
 	// Calculate effective TTL from the response.
 	ttl := c.effectiveTTL(msg)
 
-	key := cacheKey(qname, qtype)
+	key := viewCacheKey(view, qname, qtype)
 	msgBytes, err := msg.Pack()
 	if err != nil {
 		slog.Error("cache: failed to pack DNS message", "error", err)
