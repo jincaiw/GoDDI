@@ -2740,3 +2740,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   2. **NULL 扫描**：`expires_at` 可为 NULL，扫描到 string 会让整页失败——**一个永不过期的令牌就让列表报错**。与先前发现的查询日志 `upstream` 缺陷同类，现用可空持有者。
 - **再次被路由文档守卫拦截**：`r.Route("/cluster")` 在 v1 与 v2 各有一处，我的标记匹配到 v1，注册出 3 个未文档化的 v1 路由。守卫正确，路由已移入 v2 组。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4762 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dr. V3.8 认证/授权路径的两处 NULL 扫描与一处死锁（2026-12-08，任务 task/v38-local-complete）
+
+- **系统性排查**「列可为 NULL 但 Scan 到非可空类型」，在**认证与授权路径**发现两个缺陷——两者都让**整个查询失败**而非单行：
+  1. **`sessions.ip_address` / `user_agent` 可为 NULL**（命令行客户端不发 UA，部分传输不呈现地址）。`ValidateSession` 扫描到 string，**合法会话无法通过认证**。
+  2. **`permissions.description` 可为 NULL**，扫描到 string 使**该用户的每个请求都被拒绝**。
+- **同一排查发现 `GetUserPermissions` 死锁**：user-role 游标未关闭时启动 group-role 查询。单连接下第二次查询**永久等待——无错误、无超时**。这是授权路径，表现为**整个 API 卡死**。现先关闭游标再发第二次查询。
+- 两包均新增回归测试：插入 NULL 行并调用真实方法。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4764 通过 / 0 失败 / 1 个 race-only 跳过**。
