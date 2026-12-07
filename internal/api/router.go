@@ -11,6 +11,7 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/middleware"
+	"github.com/jincaiw/GoDDI/internal/api/v2contract"
 	"github.com/jincaiw/GoDDI/internal/api/v2handler"
 	"github.com/jincaiw/GoDDI/internal/audit"
 	"github.com/jincaiw/GoDDI/internal/auth"
@@ -663,6 +664,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/dns", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/zones", v2handler.ListZones)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/zones/{id}", v2handler.GetZone)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
+					v2contract.DraftMutation).Patch("/zones/{id}", v2handler.PatchDNSZone)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/records", v2handler.ListRecords)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/records/{id}", v2handler.GetRecord)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/forwarders", v2handler.ListForwarders)

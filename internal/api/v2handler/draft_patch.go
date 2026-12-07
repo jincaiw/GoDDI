@@ -1,0 +1,120 @@
+package v2handler
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/jincaiw/GoDDI/internal/api/v2contract"
+	"github.com/jincaiw/GoDDI/internal/configdraft"
+)
+
+// mergePatch applies a JSON merge patch (RFC 7386): null removes a key, an
+// object recurses, anything else replaces. The v2 contract uses exactly this
+// semantics -- "null removes the optional field; omitted leaves unchanged".
+func mergePatch(target json.RawMessage, patch json.RawMessage) (json.RawMessage, error) {
+	var t, p any
+	if len(target) == 0 {
+		t = map[string]any{}
+	} else if err := json.Unmarshal(target, &t); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(patch, &p); err != nil {
+		return nil, err
+	}
+	merged := applyMerge(t, p)
+	return json.Marshal(merged)
+}
+
+func applyMerge(target, patch any) any {
+	pObj, ok := patch.(map[string]any)
+	if !ok {
+		// A scalar or array patch replaces the whole document.
+		return patch
+	}
+	tObj, ok := target.(map[string]any)
+	if !ok {
+		tObj = map[string]any{}
+	}
+	for k, v := range pObj {
+		if v == nil {
+			delete(tObj, k)
+			continue
+		}
+		if child, isObj := v.(map[string]any); isObj {
+			if existing, has := tObj[k]; has {
+				tObj[k] = applyMerge(existing, child)
+			} else {
+				tObj[k] = applyMerge(map[string]any{}, child)
+			}
+			continue
+		}
+		tObj[k] = v
+	}
+	return tObj
+}
+
+// PatchDraft applies a merge patch to a draft under CAS.
+//
+// This is the write half of the contract's two-step model: a client creates a
+// draft, then edits resources through this path with the draft id and the ETag
+// it read. The version check is a real CAS, not a rebase: a stale token is
+// refused so a change is never silently applied to content the caller did not
+// see.
+func PatchDraft(w http.ResponseWriter, r *http.Request, resourceType, resourceID string) {
+	ref, err := v2contract.ParseDraftRef(r)
+	if err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	svc := draftService()
+	if svc == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration drafts are not available")
+		return
+	}
+	d, err := svc.Get(ref.ID)
+	if err != nil {
+		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	if d.ResourceType != resourceType || d.ResourceID != resourceID {
+		writeV2Error(w, http.StatusBadRequest,
+			"the draft belongs to a different resource")
+		return
+	}
+	var patch json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON merge patch body is required")
+		return
+	}
+	merged, err := mergePatch(d.Content, patch)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "the patch is not valid JSON")
+		return
+	}
+	updated, err := svc.Update(ref.ID, ref.Version, merged, "v2-client")
+	if err != nil {
+		if errors.Is(err, configdraft.ErrVersionMismatch) {
+			writeV2Error(w, http.StatusPreconditionFailed,
+				"the draft changed since it was read; re-read its ETag")
+			return
+		}
+		writeV2Error(w, http.StatusBadRequest, "updating the draft failed")
+		return
+	}
+	// The response is the draft's current content in the v2 resource shape.
+	// The ETag names the new version for the next edit.
+	w.Header().Set("X-Draft-ETag", updated.ETag())
+	writeV2JSON(w, http.StatusOK, v2Draft(svc, updated))
+}
+
+// PatchDNSZone handles PATCH /api/v2/dns/zones/{id}.
+func PatchDNSZone(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if id == "" {
+		writeV2Error(w, http.StatusBadRequest, "zone id is required")
+		return
+	}
+	PatchDraft(w, r, "dns_zone", id)
+}

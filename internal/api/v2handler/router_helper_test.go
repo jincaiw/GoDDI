@@ -15,6 +15,8 @@ func chiRouter(routes map[string]http.HandlerFunc) http.Handler {
 	r := chi.NewRouter()
 	for pattern, h := range routes {
 		r.Get(pattern, h)
+		r.Patch(pattern, h)
+		r.Post(pattern, h)
 	}
 	return r
 }
