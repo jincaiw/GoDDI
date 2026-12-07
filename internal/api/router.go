@@ -700,6 +700,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/cluster", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
 			})
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events", v2handler.ListAuditEvents)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs", v2handler.ListJobs)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs/{id}", v2handler.GetJob)
 			r.Route("/system", func(r chi.Router) {

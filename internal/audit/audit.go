@@ -1,9 +1,13 @@
 package audit
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -58,21 +62,60 @@ func NewAuditManager(db *sql.DB) *AuditManager {
 	return &AuditManager{db: db}
 }
 
-// Log creates a new audit log entry.
+// Log creates a new audit log entry with a chained hash.
+//
+// entry_hash covers this row's content plus the previous row's hash, so
+// editing any middle row breaks the chain from that point onward. Both the
+// read of the previous hash and the insert happen in one transaction: with a
+// single connection, two concurrent writers that each read before either
+// wrote would otherwise fork the chain and silently lose one entry.
 func (am *AuditManager) Log(entry LogEntry) error {
 	id := uuid.New().String()
-	_, err := am.db.Exec(`
+	created := time.Now().Format(time.RFC3339)
+
+	tx, err := am.db.Begin()
+	if err != nil {
+		return fmt.Errorf("beginning audit log: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var prevHash string
+	if err := tx.QueryRow(`
+		SELECT COALESCE(entry_hash, '') FROM audit_logs
+		ORDER BY rowid DESC LIMIT 1`).Scan(&prevHash); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading the previous audit hash: %w", err)
+	}
+
+	hash := auditEntryHash(prevHash, id, entry, created)
+	if _, err := tx.Exec(`
 		INSERT INTO audit_logs (id, user_id, username, action, resource_type, resource_id,
-			detail, source_ip, user_agent, success, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			detail, source_ip, user_agent, success, created_at, entry_hash, prev_hash)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, entry.UserID, entry.Username, entry.Action, entry.ResourceType,
 		entry.ResourceID, entry.Detail, entry.SourceIP, entry.UserAgent,
-		entry.Success, time.Now().Format(time.RFC3339),
-	)
-	if err != nil {
+		entry.Success, created, hash, prevHash,
+	); err != nil {
 		return fmt.Errorf("inserting audit log: %w", err)
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing audit log: %w", err)
+	}
 	return nil
+}
+
+// auditEntryHash computes the chain link. A stable separator keeps field
+// boundaries unambiguous, so ("ab","c") and ("a","bc") cannot collide.
+func auditEntryHash(prev, id string, e LogEntry, created string) string {
+	h := sha256.New()
+	for _, part := range []string{
+		prev, id, e.UserID, e.Username, e.Action, e.ResourceType,
+		e.ResourceID, e.Detail, e.SourceIP, e.UserAgent,
+		strconv.FormatBool(e.Success), created,
+	} {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // QueryLogs queries audit logs with filtering and pagination.
