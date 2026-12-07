@@ -2263,3 +2263,12 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **修正真实缺陷**：`PingCheck` 过去返回裸 bool——`false` 同时表示「空闲」与「探测失败」。现改为三态 `ProbeAddress`，DHCP 候选选择在 `ProbeFailed` 时**跳过候选**，不再把探测失败当空闲。当前 raw-socket 实现即便连接成功也不代表真实 ICMP 往返，因此同样返回 failed，避免误隔离健康地址。
 - **真实 Linux 测试**：280 个测试 pass、0 失败（`m2-v6-observation-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4548 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cd. V3.8 IPAM 导入预检与重放保护（2026-12-07，任务 task/v38-local-complete）
+
+- **实现**：预览返回 `fingerprint`，绑定上传字节 + 影响判定的 IPAM 状态（地址导入覆盖整个 parent，子网导入覆盖整个 space；同级行也会影响重叠/归属决策）。
+- 导入请求的 `fingerprint` 在**写事务内**重新计算；状态变化则拒绝，零行写入。未提供令牌时保留旧直接导入行为。
+- **修复有效性**：`TestAStalePreviewCannotBeReplayed` 在预览后插入新行并重放旧令牌，断言 `ErrImportPlanStale` 且没有写入；`TestAnUnchangedPreviewCanBeApplied` 断言未变化时可正常应用。
+- **真实 Linux 测试**：307 个测试 pass、0 失败（`m2-v6-csv-tests.json`）。
+- **环境注意**：容器以 root 运行，`TestInstallLicenseReportsAReadOnlyDirectory` 的只读目录前提不成立；证据命令用 `-skip` 显式排除这一与 CSV 无关的测试，未修改产品代码。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4550 通过 / 0 失败 / 1 个 race-only 跳过**。
