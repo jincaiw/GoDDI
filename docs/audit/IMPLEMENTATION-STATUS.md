@@ -2795,3 +2795,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **`encoding` 是契约必需但 `dhcp_options` 无该列**。用 codec 对 code+family 的定义作为权威来源；family 从 scope 的 subnet CIDR 推断。**codec 未定义的 code、或契约枚举无对应值的 kind，均排除而非编造 encoding**。
 - 产品的 `client_class` priority 映射到契约的 `class` level——同一决策，较短名称。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4773 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dy. V3.8 DNS policies 接入 v2 + ipam/spaces 缺口（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/dns/policies`、`{id}`（累计 34 个操作）。
+- 产品 action 为 allow/block/apply_lists，契约枚举为 allow/block/refuse/nxdomain。前两者直接映射；**`apply_lists` 是复合决策（继续进入具体名单）**，无契约对应值——**排除而非猜测为 refuse/block**，否则会把「未作终局决策」报成终局决策。
+- `pattern` 取策略的 source CIDR（产品据此匹配客户端地址）。
+- **`ipam/spaces` 未实现**：契约必需 `siteId`/`vrf`，产品既无 `ipam_sites` 表也无 `vrf` 列。**编造任一项会让响应看起来完整而数据实际不存在**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4774 通过 / 0 失败 / 1 个 race-only 跳过**。
