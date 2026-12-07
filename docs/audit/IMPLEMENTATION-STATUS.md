@@ -2704,3 +2704,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **测试中发现查询日志读取器的真实缺陷**：`upstream` 可为 NULL，而 `Scan` 到 string 会让**整页失败**。从 zone/缓存/拦截列表本地应答的查询没有 upstream，**一条这样的记录就让所有列表与导出失败**。已改为可空持有者（upstream、response code、protocol、client port、response time）。
 - 查询日志路由同时**脱敏客户端地址**，与 v1 导出一致。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4752 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dn. V3.8 备份接入 v2 + 路由文档守卫拦截（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/system/backups`、`{id}`（累计 17 个操作）。
+- **`kind` 只有 config/dr 两个枚举值**：产物还会生成 `security` 备份，那是配置快照（用户、角色、令牌），不是灾难恢复包——故报为 config。**称其为 dr 会宣称该作业并不提供的恢复保证**。
+- **`manifestHash` 是可选字段，只在真正记录了 manifest 时输出**。用作业元数据算出的值不是 manifest hash，发布它会让**不可验证的备份看起来可验证**。
+- **本轮发现并修正我自己的路由错误**：我最初把这些路由插进了 v1 组，注册出 `/api/v1/system/backups/{id}` 并触发了路由文档守卫。**守卫是对的**，路由已移入 v2 组。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4754 通过 / 0 失败 / 1 个 race-only 跳过**。
