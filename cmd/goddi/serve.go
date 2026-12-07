@@ -21,6 +21,7 @@ import (
 	goddiassets "github.com/jincaiw/GoDDI"
 	"github.com/jincaiw/GoDDI/internal/api"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/api/v2handler"
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/backup"
 	"github.com/jincaiw/GoDDI/internal/clustercoord"
@@ -712,6 +713,17 @@ func runServer(configPath string) error {
 			// Probing the peer once at startup closes that window. An
 			// unreachable peer changes nothing -- the node starts and then runs
 			// paused, because it has no second copy.
+			// The v2 lease view exposes the HA owner epoch. Install a reader
+			// bound to the lease-plane store so it reports the real value;
+			// without it the endpoint refuses rather than inventing an epoch.
+			v2handler.SetEpochReader(func() int64 {
+				n, err := ha.OwnerEpoch(store)
+				if err != nil {
+					return 0
+				}
+				return n
+			})
+
 			if haRole == config.HARolePrimary {
 				localEpoch, eerr := ha.OwnerEpoch(store)
 				if eerr != nil {

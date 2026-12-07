@@ -678,6 +678,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/resolver", v2handler.GetResolver)
 			})
 			r.Route("/dhcp", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases", v2handler.ListDHCPLeases)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options", v2handler.ListDHCPOptions)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options/{id}", v2handler.GetDHCPOption)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/pools", v2handler.ListDHCPPools)
