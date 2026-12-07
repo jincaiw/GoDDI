@@ -2166,3 +2166,16 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **M2 从 34/71 提升到 35/71 PASS_LOCAL**：`R11-017::main` 由真实测试支撑。
 - **官方 `check_evidence.py` 位置前移**：现在停在 `R11-018`。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4486 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1c6. V3.8 DHCPv6 池边界与排除（2026-12-07，任务 task/v38-local-complete）
+
+- **实现**：`R11-018` 的四类「不该成为候选」的理由全部落地：
+  - **排除段**成为池合同的一部分（`v6pool.Pool.Exclusions`），由分配器自己应用，而不是依赖调用方记得传入。
+  - **跨子网池**在加载时拒绝，不再静默裁剪到「能装下的部分」。
+  - **静态 IPAM 行、运营保留、活动 resource hold** 全部计入 taken，任何一类都不能变成普通候选。
+  - 排除段本身校验：必须在池内、有序、互不重叠；PD 排除必须对齐到委派单元。
+- **真实 Linux 测试**：73 个测试 pass、0 失败（`m2-v6-bounds-tests.json`）。
+- **修复有效性已验证**：移除分配器的排除应用后，`TestAnExcludedAddressIsNeverHandedOut` 与 `TestAnExcludedPrefixIsNeverHandedOut` 均失败（`address = 2001:db8:1::10, want the first address after the exclusion`）。
+- **M2 从 35/71 提升到 36/71 PASS_LOCAL**：`R11-018::main` 由真实测试支撑。
+- **官方 `check_evidence.py` 位置前移**：现在停在 `R11-019`。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4492 通过 / 0 失败 / 1 个 race-only 跳过**。
