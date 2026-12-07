@@ -2781,3 +2781,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **契约的条件约束**：`delegatedPrefixLength` 仅在 `kind=prefix_delegation` 时必需、否则禁止。表已把 kind 限定为两个枚举值，handler 遵循该条件，响应不会违反自身 schema。
 - exclusions 从产品排除表读取；主游标先关闭再逐行查，因存储为单连接。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4769 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dw. V3.8 IPAM addresses 接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/ipam/addresses`、`{id}`（累计 30 个操作）。
+- 契约 `plan` 是 5 值枚举，产品的 `status` 词汇不同。**映射遵循 plan 的语义而非字面**：static/reserved 各自映射；dhcp/used 归为 pool（动态分配）；gateway/excluded 归为 excluded（结构性不分配）；available/unknown 归为 unassigned。
+- **该映射不可逆**，v2 读结果不能回写存储——对只读视图可接受，两套词汇不应被静默当作同一字段。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4771 通过 / 0 失败 / 1 个 race-only 跳过**。
