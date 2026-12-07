@@ -2836,3 +2836,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - `configver.Publish` 使用同一幂等键，**重试不会铸出第二个 revision**。
 - **新增迁移 052** `v2_jobs`。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4788 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1e3. V3.8 任务查询接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/jobs`、`{id}`（累计 40 个操作），闭合 202 轮询。
+- 读回的 job 反映**已持久接受的状态**：pending job 的 `result`/`problem` 保持 `null`，**绝不给空对象让客户端误认为有真实结果**。状态就是存储中的值——在节点 receipt 到达前为 `pending`/`unknown`。**本 handler 不宣称系统尚未记录的进展**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4790 通过 / 0 失败 / 1 个 race-only 跳过**。
