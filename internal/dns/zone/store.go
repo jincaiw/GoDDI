@@ -687,6 +687,35 @@ func (s *Store) NameExists(zoneName, qname string) bool {
 			return true
 		}
 	}
+	zone := dns.Fqdn(strings.ToLower(zoneName))
+	// The apex always exists: the SOA is there even when no other record is.
+	if fqdn == zone {
+		return true
+	}
+	// An empty non-terminal exists. "a.b.example." is an ENT when the zone
+	// publishes "x.a.b.example." but nothing at "a.b.example." itself: the name
+	// is part of the zone's tree, so the answer is NODATA, never NXDOMAIN.
+	// Answering NXDOMAIN would let a resolver cache "this branch does not
+	// exist" and then refuse every name below it.
+	return hasDescendant(zd, zone, fqdn)
+}
+
+// hasDescendant reports whether any record exists strictly below qname inside
+// the zone. That is the whole definition of an empty non-terminal: the name
+// itself owns nothing, but something beneath it does.
+//
+// Asking "is any record below this name" rather than walking ancestors is what
+// keeps it correct at every depth, including one label below the apex, where
+// the only ancestor is the apex itself.
+func hasDescendant(zd *zoneData, zoneName, qname string) bool {
+	if !dns.IsSubDomain(zoneName, qname) {
+		return false
+	}
+	for name := range zd.records {
+		if name != qname && dns.IsSubDomain(qname, name) {
+			return true
+		}
+	}
 	return false
 }
 

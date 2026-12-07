@@ -415,6 +415,28 @@ func (s *Server) isRecursionAllowed(clientIP net.IP) bool {
 // the cache's prefetch callback: when a hot entry's remaining TTL drops
 // below the prefetch threshold, the cache calls this to re-resolve the
 // name upstream and refresh the entry without blocking the client.
+// answerFromCacheOnly answers a query from the cache without ever contacting an
+// upstream. It exists for the RD=0 path: a client that does not want recursion
+// may still be answered from data this server already holds, but the moment an
+// upstream would be needed the answer must be a refusal rather than a query.
+func (s *Server) answerFromCacheOnly(req *dns.Msg) *dns.Msg {
+	if s.cache == nil || len(req.Question) == 0 {
+		return nil
+	}
+	q := req.Question[0]
+	cached, found, _ := s.cache.Get(q.Name, q.Qtype)
+	if !found || cached == nil {
+		return nil
+	}
+	resp := cached.Copy()
+	resp.SetReply(req)
+	// A cached answer keeps its own rcode: SetReply resets it to NOERROR, and a
+	// cached NXDOMAIN answered as NOERROR would be a fabricated negative.
+	resp.Rcode = cached.Rcode
+	resp.RecursionAvailable = false
+	return resp
+}
+
 func (s *Server) Prefetch(qname string, qtype uint16) error {
 	if s.cache == nil {
 		return nil

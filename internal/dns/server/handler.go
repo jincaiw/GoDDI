@@ -207,6 +207,33 @@ func (h *DNSHandler) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		return
 	}
 
+	// RD=0 means the client does not want recursion, so this server must not
+	// send an upstream query on its behalf. Answering from the authoritative
+	// data already happened above; a name this server is not authoritative for
+	// is answered from the cache when possible and refused otherwise.
+	//
+	// Forwarding anyway would leak every internal name to the upstream, and it
+	// would answer a question the client did not ask -- the probe a resolver
+	// uses to learn whether a server is recursive.
+	if !req.RecursionDesired {
+		if cached := h.server.answerFromCacheOnly(req); cached != nil {
+			h.writeQueryLog(clientIP, clientPort, proto, qname, qtype,
+				dns.RcodeToString[cached.Rcode], start, "", true, false)
+			if err := h.writeResponse(w, req, cached); err != nil {
+				slog.Debug("dns_handler: write failed", "error", err)
+			}
+			return
+		}
+		resp := new(dns.Msg)
+		resp.SetRcode(req, dns.RcodeRefused)
+		AddEDE(resp, EDEFilteredPolicy, "recursion not desired by the client")
+		h.writeQueryLog(clientIP, clientPort, proto, qname, qtype, "REFUSED", start, "", false, false)
+		if err := h.writeResponse(w, req, resp); err != nil {
+			slog.Debug("dns_handler: write failed", "error", err)
+		}
+		return
+	}
+
 	// Step 3: Match client policy.
 	// (handled within filter.Check below)
 

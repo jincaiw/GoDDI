@@ -238,7 +238,11 @@ func serverFindRRSIG(rrs []dns.RR, covered uint16) *dns.RRSIG {
 
 func TestSignedNXDOMAINCarriesVerifiableDenialProof(t *testing.T) {
 	srv, dbh, zoneName := newSignedTestServer(t, true, dnssecTestSecret)
-	qname := "missing." + zoneName
+	// The name must be one that does not exist at all. The zone publishes
+	// www.<zone>, so <zone> itself is an empty non-terminal and anything one
+	// label below it is NODATA, not NXDOMAIN. Two labels down there is no
+	// record and no descendant, which is what NXDOMAIN means.
+	qname := "missing.deep." + zoneName
 
 	resp, denied, found := srv.lookupAuthoritative(qname, dns.TypeA, "192.0.2.1", true)
 	if denied || !found || resp == nil {
