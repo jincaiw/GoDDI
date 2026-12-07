@@ -2658,3 +2658,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **开发中确认**：数据面 store 不含 IPAM 表，IPAM 测试须用完整控制面迁移建库；子网外键要求先建 space。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4736 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **边界**：169 个操作中已完成 3 个。
+
+## 1di. V3.8 挂载 /api/v2 路由（2026-12-08，任务 task/v38-local-complete）
+
+- **真实缺口**：3 个 v2 GET handler 已实现但**不可达**——router 无挂载，客户端请求 `/api/v2/dns/zones` 得到 SPA catch-all。
+- **修复**：在真实路径挂载 v2 面。v2 handler 刻意与 v1 分离而非别名（v1 的 `{code,message,data,meta}` 被 v2 schema 禁止）；**认证、管理 allowlist、CSRF、RBAC 共享**——响应形状不同不是削弱访问控制的理由。
+- **路由测试检查关键的负方向**：未认证请求被 401/403 拒绝，**而非落到 SPA 的 200 text/html**；未知 v2 路径是 JSON 404。静默 fall-through 会破坏每一个 v2 客户端。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4741 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **边界**：挂载的是已实现的 3 个操作，不声称其余 166 个存在。
