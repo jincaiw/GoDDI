@@ -92,6 +92,10 @@ def main(evidence_root: Path) -> int:
                     errors.append(f"{ident}: metric {name} below minimum")
                 elif name.startswith("max") and value > limit:
                     errors.append(f"{ident}: metric {name} above maximum")
+        if data["environment"] == "native" and data["executionMode"] != "native_runtime":
+            errors.append(f"{ident}: native result must be native_runtime")
+        if data["environment"] != "native" and data["executionMode"] not in ("native_runtime", "emulated_runtime"):
+            errors.append(f"{ident}: container/guest result must be a runtime execution mode")
         if data["status"] == "PASS_LOCAL" and not data["assertion"]["passed"]:
             errors.append(f"{ident}: PASS_LOCAL with assertion.passed=false")
 

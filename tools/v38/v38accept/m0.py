@@ -81,6 +81,8 @@ class M0:
         assert spec["environment"] == environment, f"{subcase_id}: plan says {spec['environment']}"
         if target_arch == "any":
             target_arch = "not_applicable"
+        if environment == "native":
+            execution_mode = "native_runtime"
         expected = self.override.get(subcase_id, spec["assertion"]) if expected is None else expected
         manifest_ref = self.manifest(environment, target_arch, execution_mode, workload,
                                      executed_binary, extra)

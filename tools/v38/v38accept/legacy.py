@@ -73,7 +73,7 @@ def build_results(
         runtime_os="darwin",
         operator=operator,
         tool_versions=tool_versions,
-        execution_mode="static_check",
+        execution_mode="native_runtime",
     )
     manifest_ref = run_manifest_file(evidence_root, evidence_root / "runs", manifest)
 
@@ -102,7 +102,7 @@ def build_results(
             run_id=run_id,
             environment=row["environment"],
             target_arch="not_applicable" if row["targetArch"]=="any" else row["targetArch"],
-            execution_mode="static_check",
+            execution_mode="native_runtime",
             workload_profile="not_applicable",
             executed_binary_sha=None,
             commands=[{
