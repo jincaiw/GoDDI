@@ -1,0 +1,173 @@
+package v2contract
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func draftRequest(id, etag, key string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/api/v2/dns/zones", strings.NewReader("{}"))
+	if id != "" {
+		r.Header.Set("X-Draft-Id", id)
+	}
+	if etag != "" {
+		r.Header.Set("X-Draft-If-Match", etag)
+	}
+	if key != "" {
+		r.Header.Set("Idempotency-Key", key)
+	}
+	return r
+}
+
+const (
+	goodID   = "11111111-2222-3333-4444-555555555555"
+	goodETag = `"d:11111111-2222-3333-4444-555555555555:1"`
+	goodKey  = "abcdefghijklmnop"
+)
+
+// A mutation without a draft is a mutation of the live configuration by a
+// request that never went through review.
+func TestADraftMutationWithoutADraftIsRefused(t *testing.T) {
+	_, err := ParseDraftRef(draftRequest("", goodETag, goodKey))
+	fe, ok := err.(*FieldError)
+	if !ok {
+		t.Fatalf("err = %v, want a FieldError", err)
+	}
+	if fe.Status != http.StatusBadRequest || fe.Type != TypeDraftRequired {
+		t.Fatalf("problem = %+v", fe)
+	}
+}
+
+// A missing CAS token is a precondition failure, not a bad request: the request
+// is well formed but lacks the version the draft must be checked against.
+func TestADraftMutationWithoutACASIsRefused(t *testing.T) {
+	_, err := ParseDraftRef(draftRequest(goodID, "", goodKey))
+	fe, ok := err.(*FieldError)
+	if !ok {
+		t.Fatalf("err = %v, want a FieldError", err)
+	}
+	if fe.Status != http.StatusPreconditionRequired || fe.Type != TypeCASRequired {
+		t.Fatalf("problem = %+v", fe)
+	}
+}
+
+// A token from another draft is a failed precondition: it names a version the
+// caller did not read for this draft.
+func TestATokenFromAnotherDraftIsRefused(t *testing.T) {
+	other := `"d:99999999-2222-3333-4444-555555555555:1"`
+	_, err := ParseDraftRef(draftRequest(goodID, other, goodKey))
+	fe, ok := err.(*FieldError)
+	if !ok {
+		t.Fatalf("err = %v, want a FieldError", err)
+	}
+	if fe.Status != http.StatusPreconditionFailed || fe.Type != TypeCASFailed {
+		t.Fatalf("problem = %+v", fe)
+	}
+}
+
+func TestAValidDraftRefIsParsed(t *testing.T) {
+	ref, err := ParseDraftRef(draftRequest(goodID, goodETag, goodKey))
+	if err != nil {
+		t.Fatalf("a valid ref was refused: %v", err)
+	}
+	if ref.ID != goodID || ref.Version != 1 || ref.ETag != goodETag {
+		t.Fatalf("ref = %+v", ref)
+	}
+}
+
+// Multi-digit versions must parse: a draft edited more than nine times is not
+// an error.
+func TestAMultiDigitVersionIsParsed(t *testing.T) {
+	etag := `"d:11111111-2222-3333-4444-555555555555:123"`
+	ref, err := ParseDraftRef(draftRequest(goodID, etag, goodKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref.Version != 123 {
+		t.Fatalf("version = %d, want 123", ref.Version)
+	}
+}
+
+// A malformed id or token is refused rather than accepted and compared loosely.
+func TestMalformedHeadersAreRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, etag string
+		status         int
+	}{
+		{"not-a-uuid", "not-a-uuid", goodETag, http.StatusBadRequest},
+		{"bare-version", goodID, "1", http.StatusPreconditionRequired},
+		{"unquoted", goodID, "d:11111111-2222-3333-4444-555555555555:1", http.StatusPreconditionRequired},
+		{"zero-version", goodID, `"d:11111111-2222-3333-4444-555555555555:0"`, http.StatusPreconditionRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseDraftRef(draftRequest(tc.id, tc.etag, goodKey))
+			fe, ok := err.(*FieldError)
+			if !ok {
+				t.Fatalf("err = %v, want a FieldError", err)
+			}
+			if fe.Status != tc.status {
+				t.Fatalf("status = %d, want %d", fe.Status, tc.status)
+			}
+		})
+	}
+}
+
+// An idempotency key that is too short can collide by chance, so a retried
+// request could become a second command.
+func TestAnInvalidIdempotencyKeyIsRefused(t *testing.T) {
+	for _, key := range []string{"", "short", strings.Repeat("a", 129), "has space!"} {
+		_, err := IdempotencyKey(draftRequest(goodID, goodETag, key))
+		if err == nil {
+			t.Fatalf("key %q was accepted", key)
+		}
+	}
+	got, err := IdempotencyKey(draftRequest(goodID, goodETag, goodKey))
+	if err != nil || got != goodKey {
+		t.Fatalf("a valid key was refused: %q %v", got, err)
+	}
+}
+
+// The middleware writes a problem document on the wire, with the contract's
+// content type, so a client can tell a CAS refusal from a bad request.
+func TestTheMiddlewareWritesAnRFC9457Problem(t *testing.T) {
+	called := false
+	h := DraftMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, draftRequest(goodID, "", goodKey))
+	if called {
+		t.Fatal("the handler ran on a request with no CAS")
+	}
+	if rec.Code != http.StatusPreconditionRequired {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("content type = %q", ct)
+	}
+	var p Problem
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+		t.Fatalf("problem is not JSON: %v", err)
+	}
+	if p.Status != rec.Code || p.Field != "X-Draft-If-Match" {
+		t.Fatalf("problem = %+v", p)
+	}
+}
+
+// A well-formed request reaches the handler.
+func TestAValidRequestReachesTheHandler(t *testing.T) {
+	called := false
+	h := DraftMutation(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, draftRequest(goodID, goodETag, goodKey))
+	if !called || rec.Code != http.StatusNoContent {
+		t.Fatalf("called=%v status=%d", called, rec.Code)
+	}
+}
