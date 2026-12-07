@@ -646,6 +646,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// handler never opens its own connection or keeps a second store.
 	v2handler.SetDraftService(configdraft.New(db.DB))
 	v2handler.SetConfigverService(configver.NewService(db.DB))
+	v2handler.SetSessionDeps(jwtMgr.CSRFKey(), sessMgr)
 	// The status endpoint reports the same enforcement decision the router
 	// uses to gate writes. A node with no verifiable licence has no bound
 	// nodes to report, so boundNodes is zero rather than an invented count.
@@ -706,6 +707,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/cluster", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
 			})
+			r.Get("/auth/session", v2handler.GetAuthSession)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events", v2handler.ListAuditEvents)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events/{id}", v2handler.GetAuditEvent)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs", v2handler.ListJobs)
