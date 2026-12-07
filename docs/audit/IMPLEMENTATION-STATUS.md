@@ -2765,3 +2765,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **全仓扫描结果**：internal 357 + cmd 10 + pkg 5 = **372 个文件，零剩余发现**，证明授权路径那处是唯一一处。
 - 工具保留为守卫，使下一处**在发布前而非请求挂起后**被发现。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4766 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1du. V3.8 DHCP scopes 接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `GET /api/v2/dhcp/scopes`、`{id}`（累计 26 个操作）。
+- **必需的 `subnetId` 在 `dhcp_scopes` 无对应列**——该表只存 CIDR 文本。用**同 CIDR 的 active IPAM subnet** 反查，这正是产品自身对 scope 地址空间的映射语义。
+- **无 active subnet 的 scope 无法表示**：`subnetId` 是必需 UUID，空字符串违反 schema，编造会让客户端指向**不存在的 subnet**。列表中排除，详情路由明确报 problem。
+- 主查询先排空并关闭游标，**再**逐行查 subnet——单连接下嵌套查询会挂起。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4767 通过 / 0 失败 / 1 个 race-only 跳过**。
