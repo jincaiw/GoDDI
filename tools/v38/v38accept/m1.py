@@ -138,6 +138,7 @@ class M1:
         pragma = self._json("m1-pragmas.json")
         enospc = self._json("m1-enospc.json")
         latency = self._json("m1-latency.json")
+        failpoint = self._json("m1-failpoint-matrix.json")
         crash_verify = self._json("m1-crash-verify.json")
         gotests = self.root / "m1-go-tests-serial.log"
         gotest_cmd = ["docker", "run", "--rm", "--network", "none",
@@ -157,6 +158,10 @@ class M1:
         latency_cmd = ["docker", "run", "--rm", "--network", "none",
                        "-v", "<storagepoc>:/storagepoc:ro", ALPINE,
                        "/storagepoc", "latency", "/data", "500"]
+        failpoint_cmd = ["docker", "run", "--rm", "--network", "none",
+                         "-v", "<failpoint>:/failpoint:ro", ALPINE,
+                         "/failpoint", "matrix", "/data/leases.db",
+                         "/data/journal.txt", "20", "100"]
 
         def c(name: str, argv: list[str]):
             return self._cmd(argv, name)
@@ -214,16 +219,14 @@ class M1:
                 return "enospc"
             if argv == latency_cmd:
                 return "latency"
+            if argv == failpoint_cmd:
+                return "failpoint"
             return "crash"
 
         for subcase_id, (argv, observed, passed, arts) in mapping.items():
             cmd = c(label_for(argv), argv)
-            status = None
-            if subcase_id == "MAC-003::main":
-                status = "BLOCKED_LOCAL"
-                passed = False
             self.results.append(self.emit(subcase_id, commands=[cmd], artifacts=arts,
-                                          observed=observed, passed=passed, status=status))
+                                          observed=observed, passed=passed))
         return self.results
 
 
