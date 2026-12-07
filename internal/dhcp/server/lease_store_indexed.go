@@ -81,6 +81,10 @@ func (s *IndexedLeaseStore) CreateLease(scopeID, ip, mac, hostname string, durat
 	return value, err
 }
 
+func (s *IndexedLeaseStore) WithdrawOfferHold(mac, xid string) (int64, error) {
+	return s.primary.WithdrawOfferHold(mac, xid)
+}
+
 func (s *IndexedLeaseStore) ReserveAddress(scopeID, ip, mac, hostname string) (*lease.Lease, error) {
 	value, err := s.primary.ReserveAddress(scopeID, ip, mac, hostname)
 	if err == nil && value != nil {

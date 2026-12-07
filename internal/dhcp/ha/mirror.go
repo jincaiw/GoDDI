@@ -946,7 +946,7 @@ func (m *Mirror) recordWatermark(ctx context.Context, seq, factsSeq int64) error
 // repair whose result can be trusted.
 func upsertLeases(ctx context.Context, tx *sql.Tx, rows []LeaseRow) error {
 	stmt := `INSERT INTO dhcp_leases (` + strings.Join(leaseColumns, ", ") + `)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			scope_id    = excluded.scope_id,
 			ip_address  = excluded.ip_address,
@@ -957,7 +957,8 @@ func upsertLeases(ctx context.Context, tx *sql.Tx, rows []LeaseRow) error {
 			lease_end   = excluded.lease_end,
 			status      = excluded.status,
 			last_seen   = excluded.last_seen,
-			generation  = excluded.generation`
+			generation  = excluded.generation,
+			xid         = excluded.xid`
 	for _, row := range rows {
 		if row.ID == "" {
 			return fmt.Errorf("ha: a lease row arrived without an id; it cannot be identified or repaired")

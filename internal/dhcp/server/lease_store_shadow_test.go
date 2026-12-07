@@ -24,6 +24,7 @@ func (s *shadowStore) CreateLease(string, string, string, string, time.Duration)
 func (s *shadowStore) ReserveAddress(string, string, string, string) (*lease.Lease, error) {
 	return s.lease, s.err
 }
+func (s *shadowStore) WithdrawOfferHold(string, string) (int64, error) { return 0, nil }
 func (s *shadowStore) ActivateLease(string, time.Duration) (*lease.Lease, error) {
 	return s.lease, s.err
 }

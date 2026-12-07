@@ -171,6 +171,10 @@ type LeaseRow struct {
 	Status     string `json:"status"`
 	LastSeen   string `json:"last_seen"`
 	Generation int64  `json:"generation"`
+	// XID ties an offer hold to the transaction that created it. A replica
+	// that dropped it could not withdraw the right hold when a client selects
+	// another server, so it travels with the row.
+	XID string `json:"xid"`
 }
 
 // leaseColumns is the column order every statement in this package uses. It is
@@ -178,13 +182,13 @@ type LeaseRow struct {
 // column list and its VALUES is invisible to the compiler and to SQLite.
 var leaseColumns = []string{
 	"id", "scope_id", "ip_address", "mac_address", "hostname", "client_id",
-	"lease_start", "lease_end", "status", "last_seen", "generation",
+	"lease_start", "lease_end", "status", "last_seen", "generation", "xid",
 }
 
 func (l LeaseRow) values() []any {
 	return []any{
 		l.ID, l.ScopeID, l.IPAddress, l.MACAddress, l.Hostname, l.ClientID,
-		l.LeaseStart, l.LeaseEnd, l.Status, l.LastSeen, l.Generation,
+		l.LeaseStart, l.LeaseEnd, l.Status, l.LastSeen, l.Generation, l.XID,
 	}
 }
 

@@ -74,12 +74,16 @@ func heldStatusPlaceholders() (string, []interface{}) {
 // binding that has since been renewed to generation N+1. Without it, a delayed
 // delete could undo a renewal that happened while it was queued.
 type Lease struct {
-	ID         string      `json:"id"`
-	ScopeID    string      `json:"scope_id"`
-	IPAddress  string      `json:"ip_address"`
-	MACAddress string      `json:"mac_address"`
-	Hostname   string      `json:"hostname,omitempty"`
-	ClientID   string      `json:"client_id,omitempty"`
+	ID         string `json:"id"`
+	ScopeID    string `json:"scope_id"`
+	IPAddress  string `json:"ip_address"`
+	MACAddress string `json:"mac_address"`
+	Hostname   string `json:"hostname,omitempty"`
+	ClientID   string `json:"client_id,omitempty"`
+	// XID is the DHCP transaction an OFFER hold belongs to. Only offered rows
+	// carry one: a committed binding is not tied to the transaction that
+	// created it.
+	XID        string      `json:"xid,omitempty"`
 	LeaseStart string      `json:"lease_start"`
 	LeaseEnd   string      `json:"lease_end"`
 	Status     LeaseStatus `json:"status"`
@@ -132,6 +136,10 @@ func (m *Manager) CreateLease(scopeID, ip, mac, hostname string, duration time.D
 // the unique index on (scope_id, ip_address) guards the DISCOVER reservation
 // and the REQUEST confirmation alike.
 func (m *Manager) createLeaseWithStatus(scopeID, ip, mac, hostname string, duration time.Duration, status LeaseStatus) (*Lease, error) {
+	return m.createLeaseWithStatusXID(scopeID, ip, mac, hostname, duration, status, "")
+}
+
+func (m *Manager) createLeaseWithStatusXID(scopeID, ip, mac, hostname string, duration time.Duration, status LeaseStatus, xid string) (*Lease, error) {
 	id := uuid.New().String()
 	now := time.Now().UTC()
 	leaseEnd := now.Add(duration)
@@ -145,14 +153,14 @@ func (m *Manager) createLeaseWithStatus(scopeID, ip, mac, hostname string, durat
 
 	_, err := m.db.Exec(`
 		INSERT INTO dhcp_leases (id, scope_id, ip_address, mac_address, hostname, client_id,
-			lease_start, lease_end, status, last_seen, generation)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			lease_start, lease_end, status, last_seen, generation, xid)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, scopeID, ip, mac, hostname, "",
 		now.Format("2006-01-02T15:04:05Z"),
 		leaseEnd.Format("2006-01-02T15:04:05Z"),
 		string(status),
 		now.Format("2006-01-02T15:04:05Z"),
-		generation)
+		generation, xid)
 	if err != nil {
 		// A concurrent reservation of the same (scope, ip) loses the insert to
 		// the unique index. That is exactly "this address is taken" and the
@@ -183,6 +191,13 @@ func (m *Manager) createLeaseWithStatus(scopeID, ip, mac, hostname string, durat
 // rather than inserting a second row (which the unique index would reject), and
 // an address the client already holds as a confirmed binding is returned as-is.
 func (m *Manager) ReserveAddress(scopeID, ip, mac, hostname string) (*Lease, error) {
+	return m.ReserveAddressForTransaction(scopeID, ip, mac, hostname, "")
+}
+
+// ReserveAddressForTransaction records which transaction an offer hold belongs
+// to, so a client that later selects a different server can withdraw exactly
+// that hold and no other.
+func (m *Manager) ReserveAddressForTransaction(scopeID, ip, mac, hostname, xid string) (*Lease, error) {
 	held, err := m.GetHeldLeaseByIP(ip)
 	if err != nil {
 		return nil, err
@@ -192,11 +207,19 @@ func (m *Manager) ReserveAddress(scopeID, ip, mac, hostname string) (*Lease, err
 			return nil, ErrAddressTaken
 		}
 		if held.Status == LeaseStatusOffered {
+			// A refreshed hold keeps its own transaction: the offer this
+			// DISCOVER answered is still the one the client will select.
+			if xid != "" {
+				if _, err := m.db.Exec(`UPDATE dhcp_leases SET xid = ? WHERE id = ? AND status = ?`,
+					xid, held.ID, string(LeaseStatusOffered)); err != nil {
+					return nil, fmt.Errorf("failed to record offer transaction: %w", err)
+				}
+			}
 			return m.refreshHold(held.ID)
 		}
 		return held, nil
 	}
-	return m.createLeaseWithStatus(scopeID, ip, mac, hostname, offerHold, LeaseStatusOffered)
+	return m.createLeaseWithStatusXID(scopeID, ip, mac, hostname, offerHold, LeaseStatusOffered, xid)
 }
 
 // refreshHold extends an outstanding DISCOVER reservation.
@@ -960,4 +983,36 @@ func ProbeAddress(ip string) ProbeResult {
 
 func PingCheck(ip string) bool {
 	return ProbeAddress(ip) == ProbeInUse
+}
+
+// WithdrawOfferHold releases exactly the never-committed offer hold belonging
+// to one transaction.
+//
+// Three rules make this safe, and each one exists because of a specific way
+// releasing the wrong row breaks a client:
+//
+//   - Only 'offered' rows are touched. An active lease is a commitment the
+//     client already holds; a client that chose another server for a *new*
+//     address must not lose the binding it already has.
+//   - The transaction must match. Two OFFERs from the same client for
+//     different addresses are different transactions, and withdrawing one must
+//     not strand the other.
+//   - A missing row is a success. The hold may already have expired or been
+//     promoted, and neither is an error for a caller that only wants it gone.
+func (m *Manager) WithdrawOfferHold(mac, xid string) (int64, error) {
+	if mac == "" || xid == "" {
+		return 0, nil
+	}
+	res, err := m.db.Exec(`
+		UPDATE dhcp_leases SET status=?, last_seen=datetime('now')
+		WHERE mac_address=? AND xid=? AND status=?`,
+		string(LeaseStatusReleased), mac, xid, string(LeaseStatusOffered))
+	if err != nil {
+		return 0, fmt.Errorf("failed to withdraw offer hold: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("failed to verify offer withdrawal: %w", err)
+	}
+	return n, nil
 }

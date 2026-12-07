@@ -63,5 +63,6 @@ func RowOf(l *lease.Lease) LeaseRow {
 		Status:     string(l.Status),
 		LastSeen:   l.LastSeen,
 		Generation: l.Generation,
+		XID:        l.XID,
 	}
 }

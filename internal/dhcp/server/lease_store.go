@@ -35,6 +35,10 @@ type LeaseMutationOwner interface {
 type LeaseStore interface {
 	CreateLease(scopeID, ip, mac, hostname string, duration time.Duration) (*lease.Lease, error)
 	ReserveAddress(scopeID, ip, mac, hostname string) (*lease.Lease, error)
+	// WithdrawOfferHold releases the never-committed offer hold for one
+	// transaction. It is how a client that selected a different server gets
+	// its own pending offer back without touching any binding it already has.
+	WithdrawOfferHold(mac, xid string) (int64, error)
 	ActivateLease(id string, duration time.Duration) (*lease.Lease, error)
 	RenewLease(id string, duration time.Duration) (*lease.Lease, error)
 

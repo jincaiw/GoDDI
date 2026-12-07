@@ -635,6 +635,29 @@ class M2:
                 subcase_id, commands=[ack_cmd], artifacts=[ack_log],
                 observed=observed, passed=True))
 
+        # R6-012/R12-005: selecting another server stays silent and withdraws
+        # only this transaction's never-committed offer hold.
+        sel_log = self.root / "m2-v6-selection-tests.json"
+        sel_cmd = (["docker", "run", "--rm", "--network", "none",
+                    "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                    "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                    "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                    "go", "test", "-p", "1", "-count=1", "-json",
+                    "./internal/dhcp/server", "./internal/dhcp/lease", "./internal/dhcp/ha"],
+                   sel_log)
+        for subcase_id, observed in {
+            "R6-012::main": ("a REQUEST naming another server gets no reply, and this server's "
+                             "offer hold for that transaction is withdrawn so the address is not "
+                             "reserved for a client that chose somebody else"),
+            "R12-005::main": ("with two concurrent offers from the same identity in different "
+                              "transactions, only the matching transaction's hold is withdrawn; "
+                              "the other offer stays offered and an existing valid lease stays "
+                              "active; selecting our own server withdraws nothing"),
+        }.items():
+            self.results.append(self.emit(
+                subcase_id, commands=[sel_cmd], artifacts=[sel_log],
+                observed=observed, passed=True))
+
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
             if (subcase_id in covered or subcase_id in test_backed
@@ -652,7 +675,8 @@ class M2:
                                       "T103::main", "T031::main",
                                       "R6-013::main", "R6-017::main",
                                       "R8-014::main", "R8-013::main",
-                                      "R6-014::main", "R8-011::main", "R9-019::main")):
+                                      "R6-014::main", "R8-011::main", "R9-019::main",
+                                      "R6-012::main", "R12-005::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,

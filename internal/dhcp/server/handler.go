@@ -167,10 +167,13 @@ func (s *Server) HandleDiscover(msg *dhcpv4.DHCPv4, ifaceName string, serverIP n
 		}
 	}
 
-	// Step 3: Reserve an address, or refresh the reservation.
+	// Step 3: Reserve an address, or refresh the reservation. The transaction
+	// is recorded on the hold so a later REQUEST naming another server can
+	// withdraw exactly this offer.
+	xid := msg.TransactionID.String()
 	var offer *lease.Lease
 	if targetIP != "" {
-		offer, err = s.leaseMgr.ReserveAddress(sc.ID, targetIP, mac, hostname)
+		offer, err = s.reserveForTransaction(sc.ID, targetIP, mac, hostname, xid)
 		if err != nil && !errors.Is(err, lease.ErrAddressTaken) {
 			return nil, fmt.Errorf("failed to reserve reserved IP %s: %w", targetIP, err)
 		}
@@ -181,7 +184,7 @@ func (s *Server) HandleDiscover(msg *dhcpv4.DHCPv4, ifaceName string, serverIP n
 			return nil, fmt.Errorf("reserved IP %s is held by another client", targetIP)
 		}
 	} else {
-		offer, err = s.reserveAddress(sc, mac, hostname)
+		offer, err = s.reserveAddressForXID(sc, mac, hostname, xid)
 		if err != nil {
 			return nil, err
 		}
@@ -285,6 +288,12 @@ func (s *Server) HandleDiscover(msg *dhcpv4.DHCPv4, ifaceName string, serverIP n
 // the second copy needs, and looking it up again afterwards would be a second
 // query racing the first client to send its REQUEST.
 func (s *Server) reserveAddress(sc *scope.Scope, mac, hostname string) (*lease.Lease, error) {
+	return s.reserveAddressForXID(sc, mac, hostname, "")
+}
+
+// reserveAddressForXID records which transaction an offer hold answers, so a
+// client that later selects a different server can withdraw exactly that hold.
+func (s *Server) reserveAddressForXID(sc *scope.Scope, mac, hostname, xid string) (*lease.Lease, error) {
 	const attempts = 5
 
 	var lastErr error
@@ -319,7 +328,7 @@ func (s *Server) reserveAddress(sc *scope.Scope, mac, hostname string) (*lease.L
 			}
 		}
 
-		offer, err := s.leaseMgr.ReserveAddress(sc.ID, ip, mac, hostname)
+		offer, err := s.reserveForTransaction(sc.ID, ip, mac, hostname, xid)
 		if err != nil {
 			lastErr = err
 			continue // lost the race for this address; try the next candidate
@@ -358,6 +367,14 @@ func (s *Server) classifyRequest(msg *dhcpv4.DHCPv4) (requestState, net.IP, bool
 			// The client chose a different server; answering would violate
 			// RFC 2131 §4.3.2 and can leave two servers fighting over one
 			// client, each NAKing the other's ACK.
+			//
+			// Staying silent is not the whole obligation: the OFFER this
+			// server made for *this* transaction was never committed, so it
+			// must be withdrawn or the address stays reserved until the hold
+			// expires for a client that chose somebody else. Withdrawing only
+			// the matching transaction leaves a concurrent OFFER and any
+			// binding the client already holds untouched.
+			s.withdrawOwnOffer(msg)
 			return requestSelecting, nil, false
 		}
 		ip := msg.RequestedIPAddress()
@@ -1049,6 +1066,41 @@ func (s *Server) HandleInform(msg *dhcpv4.DHCPv4, ifaceName string, serverIP net
 	}
 
 	return resp, nil
+}
+
+// withdrawOwnOffer releases this server's never-committed offer hold for the
+// transaction the message belongs to. A failure is logged rather than
+// returned: the packet still gets no reply, and the hold expires on its own.
+func (s *Server) withdrawOwnOffer(msg *dhcpv4.DHCPv4) {
+	if s.leaseMgr == nil {
+		return
+	}
+	mac := msg.ClientHWAddr.String()
+	xid := msg.TransactionID.String()
+	n, err := s.leaseMgr.WithdrawOfferHold(mac, xid)
+	if err != nil {
+		slog.Warn("DHCP: could not withdraw the offer hold for a client that selected another server",
+			"mac", mac, "xid", xid, "error", err)
+		return
+	}
+	if n > 0 {
+		slog.Debug("DHCP: withdrew the offer hold for a client that selected another server",
+			"mac", mac, "xid", xid, "withdrawn", n)
+	}
+}
+
+// reserveForTransaction prefers the transaction-aware reservation and falls
+// back to the plain one for stores that do not record a transaction.
+func (s *Server) reserveForTransaction(scopeID, ip, mac, hostname, xid string) (*lease.Lease, error) {
+	if xid == "" {
+		return s.leaseMgr.ReserveAddress(scopeID, ip, mac, hostname)
+	}
+	if tx, ok := s.leaseMgr.(interface {
+		ReserveAddressForTransaction(scopeID, ip, mac, hostname, xid string) (*lease.Lease, error)
+	}); ok {
+		return tx.ReserveAddressForTransaction(scopeID, ip, mac, hostname, xid)
+	}
+	return s.leaseMgr.ReserveAddress(scopeID, ip, mac, hostname)
 }
 
 // findScope finds the matching scope for a DHCP message.

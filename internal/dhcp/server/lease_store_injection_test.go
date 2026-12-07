@@ -19,6 +19,8 @@ func (p *leaseStoreProbe) CreateLease(scopeID, ip, mac, hostname string, duratio
 	return p.manager.CreateLease(scopeID, ip, mac, hostname, duration)
 }
 
+func (p *leaseStoreProbe) WithdrawOfferHold(string, string) (int64, error) { return 0, nil }
+
 func (p *leaseStoreProbe) ReserveAddress(scopeID, ip, mac, hostname string) (*lease.Lease, error) {
 	return p.manager.ReserveAddress(scopeID, ip, mac, hostname)
 }

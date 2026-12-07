@@ -521,3 +521,26 @@ func loadAddressPools(ctx context.Context, db *sql.DB) ([]AddressPool, error) {
 	}
 	return pools, srows.Err()
 }
+
+// WithdrawOfferHold releases exactly the never-committed offer hold for one
+// transaction. The rules match the SQLite path: only 'offered' rows, only the
+// matching transaction, and a missing row is a success.
+func (s *WALLeaseStore) WithdrawOfferHold(mac, xid string) (int64, error) {
+	if mac == "" || xid == "" {
+		return 0, nil
+	}
+	var withdrawn int64
+	for _, l := range s.pipeline.Index().Snapshot() {
+		if l.MACAddress != mac || l.XID != xid || l.Status != LeaseStatusOffered {
+			continue
+		}
+		after := l
+		after.Status = LeaseStatusReleased
+		after.LastSeen = s.now().Format(leaseTimeLayout)
+		if _, err := s.admit(context.Background(), MutationRelease, &l, after); err != nil {
+			return withdrawn, fmt.Errorf("failed to withdraw offer hold %s: %w", l.ID, err)
+		}
+		withdrawn++
+	}
+	return withdrawn, nil
+}

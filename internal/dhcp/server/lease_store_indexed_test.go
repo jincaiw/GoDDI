@@ -38,7 +38,8 @@ func (s *indexedProbeStore) FindAvailableIP(string) (string, error) {
 	s.calls++
 	return s.available, nil
 }
-func (s *indexedProbeStore) ReleaseLease(string) error { return nil }
+func (s *indexedProbeStore) WithdrawOfferHold(string, string) (int64, error) { return 0, nil }
+func (s *indexedProbeStore) ReleaseLease(string) error                       { return nil }
 func (s *indexedProbeStore) QuarantineIP(string, string, string) (*lease.Lease, error) {
 	return s.value, nil
 }

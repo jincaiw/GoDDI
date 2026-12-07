@@ -1002,11 +1002,17 @@ func (r *Replicator) sendSnapshot(ctx context.Context, conn net.Conn) (int64, in
 	var out []LeaseRow
 	for rows.Next() {
 		var l LeaseRow
+		// xid is only populated for offer holds, so it is NULL on every
+		// committed binding. Scanning it straight into a string would fail the
+		// whole snapshot for the ordinary case.
+		var xid sql.NullString
 		if err := rows.Scan(&l.ID, &l.ScopeID, &l.IPAddress, &l.MACAddress, &l.Hostname,
-			&l.ClientID, &l.LeaseStart, &l.LeaseEnd, &l.Status, &l.LastSeen, &l.Generation); err != nil {
+			&l.ClientID, &l.LeaseStart, &l.LeaseEnd, &l.Status, &l.LastSeen, &l.Generation,
+			&xid); err != nil {
 			rows.Close()
 			return 0, 0, 0, fmt.Errorf("ha: scanning a lease for the snapshot: %w", err)
 		}
+		l.XID = xid.String
 		out = append(out, l)
 	}
 	if err := rows.Err(); err != nil {
