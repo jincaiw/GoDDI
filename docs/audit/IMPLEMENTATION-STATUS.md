@@ -3003,3 +3003,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `POST /api/v2/security/roles`（累计 68 个操作）。**安全对象直接写入，不走配置草案**。
 - **每个具名权限在写入前解析**。未知权限**拒绝而非静默丢弃**——否则运营以为角色授予了它实际没有的访问权限。角色与授权在**同一事务**写入，写操作以会话中的真实 actor 记入审计。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4835 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1eq. V3.8 创建安全用户接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/security/users`（累计 69 个操作）。契约无 password 字段且 `enabled: const false`——用户创建时**无凭证、必须 provision 后才能使用**。
+- `password_hash` 为 NOT NULL，未 provision 的用户存一个**任何真实 hash 都不可能等于的值**（以 `!` 开头，bcrypt/argon 从不以此开头）。**可猜测的占位符就是后门**。
+- 未知 roleId **写入前拒绝**，用户不会被留下一个指向不存在角色的授权。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4838 通过 / 0 失败 / 1 个 race-only 跳过**。
