@@ -2359,3 +2359,18 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   - **开发中修正的真实缺陷**：围栏生效时 `Acquire` 拒绝返回 nil，被当成「无许可模型」而走旧路径，**围栏节点仍会发包**。现区分「无 gate」与「gate 拒绝」，拒绝即静默。
 - **真实 Linux 测试**：179 个测试 pass、0 失败（`m2-v6-state-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4585 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cl. V3.8 DDNS 与投影 cursor 原子性（2026-12-07，任务 task/v38-local-complete）
+
+- **缺口**：记录变更在自己的事务提交，cursor 在**第二个事务**推进。崩溃会留下「改了但没记进度」的窗口——重放会重复应用，期间到达的 delete 可能删掉新 owner 已写的记录。
+- **实现**：`ApplyOneTx` 加入调用方事务；消费者在**同一事务**内完成记录变更 + watermark + inbox + hash chain。zone NOTIFY 仅在提交后发出——回滚后通知 secondary 去取不存在的状态是不允许的。
+- **开发中暴露的真实缺陷（5 处事务内连接池读取）**：单连接 SQLite 下，事务内经连接池发语句会**永久等待**（无错误、无超时）。以下每处都必须改用事务句柄：
+  1. lease 行查询
+  2. scope domain（`qualifyName`）
+  3. zone 查找（forward / reverse）
+  4. 审计读回（`recordsOwnedBy`）
+  5. 审计写入（`auditlog.Append` → 新增 `AppendIn(Execer)`）
+  - 症状是 `TestApplyCreate_PublishesForwardAndReverse` 死锁；纯单元测试不会发现。
+- **原子性证明**：回滚后无前向记录、无 journal 行；提交后恰好 1 条记录。
+- **真实 Linux 测试**：19 个测试 pass、0 失败（`m2-v6-atomic-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4587 通过 / 0 失败 / 1 个 race-only 跳过**。
