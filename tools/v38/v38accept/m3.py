@@ -170,6 +170,17 @@ PROVEN: dict[str, tuple[str, str]] = {
         "a draft whose base has moved is refused because the change was designed for a state that "
         "is no longer active, and it is accepted against the base it was started from",
         "./internal/configdraft"),
+    "R8-008::main": (
+        "a release that wrote the resource and failed only to announce it is retried as an "
+        "announcement: the recorded resource_applied flag decides what the attempt may do, and the "
+        "apply counter stays at zero across the retry, so the change is not activated a second time",
+        "./internal/configver"),
+    "R8-009::main": (
+        "partial is its own terminal state, excluded from the failed count and retried through its "
+        "own path; Reconcile compares the control-plane revision and content hash against what the "
+        "data plane reports, writes nothing, and treats an absent observation as a disagreement "
+        "rather than agreement; a resource the control plane never published says so",
+        "./internal/configver"),
     "R12-003::main": (
         "a query with RD=0 triggers no upstream recursion and is not answered with a fabricated "
         "NXDOMAIN: it is served from the cache when possible and refused otherwise",
@@ -241,8 +252,13 @@ class M3:
     def run_all(self) -> list[dict[str, str]]:
         log = self.root / "m3-dns-tests.json"
         draft_log = self.root / "m3-draft-tests.json"
+        partial_log = self.root / "m3-partial-tests.json"
         for subcase_id, (observed, packages) in PROVEN.items():
-            out = draft_log if packages == "./internal/configdraft" else log
+            out = log
+            if packages == "./internal/configdraft":
+                out = draft_log
+            elif packages == "./internal/configver" and subcase_id in ("R8-008::main", "R8-009::main"):
+                out = partial_log
             cmd = (["docker", "run", "--rm", "--network", "none",
                     "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
                     "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
