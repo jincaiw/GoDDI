@@ -79,6 +79,8 @@ class M0:
              status_override: str | None = None) -> dict[str, str]:
         spec = self.cases[subcase_id]
         assert spec["environment"] == environment, f"{subcase_id}: plan says {spec['environment']}"
+        if target_arch == "any":
+            target_arch = "not_applicable"
         expected = self.override.get(subcase_id, spec["assertion"]) if expected is None else expected
         manifest_ref = self.manifest(environment, target_arch, execution_mode, workload,
                                      executed_binary, extra)
