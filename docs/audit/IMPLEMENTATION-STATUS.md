@@ -2424,3 +2424,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
   5. **REBIND 广播到达新主并获 ACK**，携带新 server identifier，逐次记录往返延迟（实测 67–148ms）。
 - **未修改产品代码**：本项是纯真实双节点取证；takeover 守卫与 standby 不自提升均为既有正确行为。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4594 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cr. V3.8 M3 首批：RD 门禁与空非终端（2026-12-08，任务 task/v38-local-complete）
+
+- **M3 盘点**（子代理，63 项）：COVERED 8 / PARTIAL 30 / MISSING 20 / INFRA 5。
+- **修正真实缺陷 1 — RD=0 仍触发上游递归**（影响 T009/T111/R6-003/R12-003）：递归 ACL 检查后仍无条件转发，`RD=0` 的内部名会泄漏到上游。现 `RD=0` 只从缓存应答，否则 REFUSED；缓存 rcode 保留，缓存的 NXDOMAIN 不会被答成 NOERROR。
+- **修正真实缺陷 2 — 空非终端误答 NXDOMAIN**（R6-002）：`NameExists` 只查精确名与通配符，zone 发布 `x.a.b.example.` 时 `a.b.example.` 被判不存在，解析器会缓存「该分支不存在」并拒绝其下所有名字。现按「该名字之下是否有记录」判定，答案为 NODATA。
+- **修正一个期望错误的既有测试**：`TestSignedNXDOMAINCarriesVerifiableDenialProof` 对 apex 下一标签断言 NXDOMAIN，但按 RFC 1034 那是 ENT。改为查询真正无后代的名字。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4598 通过 / 0 失败 / 1 个 race-only 跳过**。
