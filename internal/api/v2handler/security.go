@@ -262,3 +262,86 @@ func parseTimestamp(raw string) string {
 	}
 	return ""
 }
+
+// GetSecurityUser handles GET /api/v2/security/users/{id}.
+func GetSecurityUser(w http.ResponseWriter, r *http.Request) {
+	db, ok := controlDB()
+	if !ok {
+		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if _, err := uuid.Parse(id); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "user id must be a UUID")
+		return
+	}
+	var u SecurityUser
+	var enabled int
+	if err := db.QueryRow(`
+		SELECT id, username, COALESCE(display_name, username), enabled
+		FROM users WHERE id = ?`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &enabled); err != nil {
+		writeV2Error(w, http.StatusNotFound, "user not found")
+		return
+	}
+	u.Enabled = enabled != 0
+	u.RoleIDs = []string{}
+	roleRows, err := db.Query(`SELECT role_id FROM user_roles WHERE user_id = ? ORDER BY role_id`, id)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading user roles failed")
+		return
+	}
+	defer roleRows.Close()
+	for roleRows.Next() {
+		var rid string
+		if err := roleRows.Scan(&rid); err != nil {
+			writeV2Error(w, http.StatusInternalServerError, "reading a role id failed")
+			return
+		}
+		if _, err := uuid.Parse(rid); err == nil {
+			u.RoleIDs = append(u.RoleIDs, rid)
+		}
+	}
+	u.Revision = "0"
+	writeV2JSON(w, http.StatusOK, u)
+}
+
+// GetSecurityRole handles GET /api/v2/security/roles/{id}.
+func GetSecurityRole(w http.ResponseWriter, r *http.Request) {
+	db, ok := controlDB()
+	if !ok {
+		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if _, err := uuid.Parse(id); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "role id must be a UUID")
+		return
+	}
+	var role SecurityRole
+	if err := db.QueryRow(`SELECT id, name FROM roles WHERE id = ?`, id).
+		Scan(&role.ID, &role.Name); err != nil {
+		writeV2Error(w, http.StatusNotFound, "role not found")
+		return
+	}
+	role.Permissions = []string{}
+	prows, err := db.Query(`
+		SELECT p.resource || ':' || p.action FROM permissions p
+		JOIN role_permissions rp ON rp.permission_id = p.id
+		WHERE rp.role_id = ? ORDER BY 1`, id)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading role permissions failed")
+		return
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var perm string
+		if err := prows.Scan(&perm); err != nil {
+			writeV2Error(w, http.StatusInternalServerError, "reading a permission failed")
+			return
+		}
+		role.Permissions = append(role.Permissions, perm)
+	}
+	role.Revision = "0"
+	writeV2JSON(w, http.StatusOK, role)
+}

@@ -679,6 +679,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			})
 			r.Route("/dhcp", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases", v2handler.ListDHCPLeases)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases/{id}", v2handler.GetDHCPLease)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options", v2handler.ListDHCPOptions)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options/{id}", v2handler.GetDHCPOption)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/pools", v2handler.ListDHCPPools)
@@ -697,13 +698,16 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/license/status", v2handler.GetLicenseStatus)
 			r.Route("/security", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/users", v2handler.ListSecurityUsers)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/users/{id}", v2handler.GetSecurityUser)
 				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles", v2handler.ListSecurityRoles)
+				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles/{id}", v2handler.GetSecurityRole)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/tokens", v2handler.ListTokens)
 			})
 			r.Route("/cluster", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
 			})
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events", v2handler.ListAuditEvents)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events/{id}", v2handler.GetAuditEvent)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs", v2handler.ListJobs)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs/{id}", v2handler.GetJob)
 			r.Route("/system", func(r chi.Router) {

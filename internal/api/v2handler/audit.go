@@ -108,3 +108,45 @@ func ListAuditEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	writeV2JSON(w, http.StatusOK, AuditEventList{Items: items, NextCursor: next})
 }
+
+// GetAuditEvent handles GET /api/v2/audit/events/{id}.
+//
+// A row with no chain hash is not found rather than returned without one: the
+// contract requires a hash, and a recomputed value would not be the recorded
+// integrity link.
+func GetAuditEvent(w http.ResponseWriter, r *http.Request) {
+	if handler.SystemServices == nil || handler.SystemServices.DB == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if _, err := uuid.Parse(id); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "event id must be a UUID")
+		return
+	}
+	var e AuditEvent
+	var created string
+	var success int
+	var hash sql.NullString
+	if err := handler.SystemServices.DB.QueryRow(`
+		SELECT id, COALESCE(username, user_id, ''), action, COALESCE(resource_id, ''),
+		       created_at, success, COALESCE(entry_hash, '')
+		FROM audit_logs WHERE id = ?`, id).
+		Scan(&e.ID, &e.Actor, &e.Action, &e.ObjectID, &created, &success, &hash); err != nil {
+		writeV2Error(w, http.StatusNotFound, "audit event not found")
+		return
+	}
+	if !hash.Valid || len(hash.String) != 64 {
+		writeV2Error(w, http.StatusNotFound,
+			"this event predates the hash chain and has no recorded integrity link")
+		return
+	}
+	e.Hash = hash.String
+	e.CreatedAt = auditCreatedAt(created)
+	if e.CreatedAt == "" {
+		writeV2Error(w, http.StatusInternalServerError, "the event has no readable timestamp")
+		return
+	}
+	e.Result = v2AuditResult(success != 0)
+	writeV2JSON(w, http.StatusOK, e)
+}

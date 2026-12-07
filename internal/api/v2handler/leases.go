@@ -121,3 +121,47 @@ func ListDHCPLeases(w http.ResponseWriter, r *http.Request) {
 	}
 	writeV2JSON(w, http.StatusOK, DHCPLeaseList{Items: items, NextCursor: next})
 }
+
+// GetDHCPLease handles GET /api/v2/dhcp/leases/{id}.
+func GetDHCPLease(w http.ResponseWriter, r *http.Request) {
+	if handler.DNSServices == nil || handler.DNSServices.DB == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "DHCP services are not initialized")
+		return
+	}
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if _, err := uuid.Parse(id); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "lease id must be a UUID")
+		return
+	}
+	if epochReader == nil {
+		writeV2Error(w, http.StatusServiceUnavailable,
+			"the HA owner epoch is not available on this node")
+		return
+	}
+	var l DHCPLease
+	var status, end string
+	var generation int64
+	if err := handler.DNSServices.DB.QueryRow(`
+		SELECT id, scope_id, ip_address, COALESCE(mac_address, ''), status,
+		       COALESCE(lease_end, ''), COALESCE(generation, 1)
+		FROM dhcp_leases WHERE id = ?`, id).
+		Scan(&l.ID, &l.ScopeID, &l.Address, &l.ClientKey, &status, &end, &generation); err != nil {
+		writeV2Error(w, http.StatusNotFound, "DHCP lease not found")
+		return
+	}
+	state := v2LeaseState(status)
+	if state == "" {
+		writeV2Error(w, http.StatusNotFound,
+			"this lease is in a state the contract does not represent")
+		return
+	}
+	l.State = state
+	l.ExpiresAt = parseTimestamp(end)
+	if l.ExpiresAt == "" {
+		writeV2Error(w, http.StatusInternalServerError, "the lease has no readable expiry")
+		return
+	}
+	l.Epoch = strconv.FormatInt(epochReader(), 10)
+	l.Version = strconv.FormatInt(generation, 10)
+	writeV2JSON(w, http.StatusOK, l)
+}
