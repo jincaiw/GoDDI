@@ -2292,3 +2292,18 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **R8-013 无界租期**：`internal/dhcp/leasepolicy` 判定 0xffffffff（三种历史写法）为不可回收；缺失或不可解析的期限保持隔离而非猜测已过期。过期清扫 SQL 显式排除全部哨兵写法。真实测试证明无界租约不被清扫、其地址不会被分配给其他客户端。
 - **真实 Linux 测试**：393 个测试 pass、0 失败（`m2-v6-noncommit-tests.json`）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4561 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1cg. V3.8 控制台与 API 事实一致性（2026-12-07，任务 task/v38-local-complete）
+
+R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」，导致列永久空白：
+
+| 位置 | 问题 | 处理 |
+|---|---|---|
+| `/dhcp/leases` | 前端 `ip`/`mac`/`scope_name`，后端 `ip_address`/`mac_address` 且无 `scope_name` | 后端 JOIN scope 名并返回；前端列键对齐 |
+| `/logs/dhcp` | 前端 `client_mac`/`client_ip`/`hostname` | 前两列对齐；`hostname` **无数据源**，删除该列而非留空 |
+| `/logs/audit` | 前端 `resource`/`details`/`ip` | 对齐为 `resource_type`/`detail`/`source_ip` |
+| `/dhcp/scopes` | 前端 `active_leases`/`total_addresses`，`Scope` 结构无此字段 | 列表接口计算并返回真实占用 |
+
+- **`ErrLeaseAuthoritative` 未映射 HTTP**：上一轮引入的哨兵会落到 500「释放IP失败」。现映射为 **409**——地址被活跃租约持有是状态冲突，不是服务器故障。
+- **架构守卫再次生效**：我最初在 handler 内直接 `lease.NewManager(db)` 计算占用，`TestDefaultMutationPathsRetainExplicitMigrationBoundary` 正确拒绝——管理面不得构造 lease 写入者。改为给 `LeaseReader` 增加只读 `ScopeUtilization()`。
+- **验证**：`go test ./...` **4561 通过 / 0 失败 / 1 跳过**；`pnpm typecheck` 通过。
