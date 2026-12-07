@@ -2275,3 +2275,12 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 
 - **工具缺陷（同类第三次）**：CSV 专用结果再次被通用 BLOCKED 循环覆盖，因为排除列表漏了三个新 ID。已修正并复核；M2 达到 **49/71 PASS_LOCAL**。
 - **官方 `check_evidence.py` 位置前移**：现在停在 `R11-030`（DDI 端到端闭环）。
+
+## 1ce. V3.8 租约权威与历史可追溯（2026-12-07，任务 task/v38-local-complete）
+
+- **T035/T115/R6-021 租约权威**：`TransitionAddress` 在地址处于 `dhcp` 且持活跃 `dhcp_lease_id`、调用方非 DHCP 来源时拒绝（`ErrLeaseAuthoritative`）。记录冲突仍允许——冲突是事实而非分配决策。DHCP 自身仍可退役自己的绑定。
+- **T103 RELEASE 身份**：RELEASE 原先**仅按 MAC** 查找租约，忽略 option 61。同一 MAC 下不同 client-id 可释放他人租约。现校验 client-id 归属，不匹配则拒绝并记日志，绑定保持 active；无 option 61 时保留 MAC 语义（客户端从未发送则无法要求）。
+- **T031 历史可追溯**：`dhcp_logs` 新增 `source` 列（控制面 `047`、数据面副本 `023`），查询返回来源，使自动转换与运营操作可区分。
+- **开发中修正的真实缺陷**：数据面迁移编号出现空号（023 被删后直接写 024），`TestMigrationNumberingIsContiguousAcrossAllSets` 正确拒绝；已重排为连续编号。
+- **真实 Linux 测试**：228 个测试 pass、0 失败（`m2-v6-authority-tests.json`）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4553 通过 / 0 失败 / 1 个 race-only 跳过**。
