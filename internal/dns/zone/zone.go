@@ -235,6 +235,21 @@ func (m *ZoneManager) CreateZone(opts ZoneOptions) (*Zone, error) {
 	if !isValidZoneType(opts.Type) {
 		return nil, fmt.Errorf("invalid zone type: %s", opts.Type)
 	}
+	// R11-012: a zone type whose whole function is to reach another server
+	// cannot be created without telling it where that server is. Accepting one
+	// would leave a secondary that can never sync and a forward zone that
+	// silently answers nothing, and the operator would only find out when a
+	// name failed to resolve.
+	//
+	// The primary address lives in transfer_policy, which is also where the
+	// TSIG credentials go, so an empty policy is the exact "not configured"
+	// condition.
+	switch ZoneType(opts.Type) {
+	case ZoneTypeSecondary, ZoneTypeStub:
+		if strings.TrimSpace(opts.TransferPolicy) == "" {
+			return nil, fmt.Errorf("a %s zone requires transfer_policy naming its primary server", opts.Type)
+		}
+	}
 	if opts.ACL != nil && !validQueryAccess(opts.ACL.QueryAccess) {
 		return nil, fmt.Errorf("invalid query_access: %s", opts.ACL.QueryAccess)
 	}

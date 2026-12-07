@@ -164,6 +164,9 @@ func (m *RecordManager) CreateRecord(zoneID string, opts RecordOptions) (*Record
 	if err != nil {
 		return nil, fmt.Errorf("zone not found: %w", err)
 	}
+	if err := guardZoneWritable(zone); err != nil {
+		return nil, err
+	}
 
 	// Normalize record name.
 	name := normalizeRecordName(opts.Name, zone.Name)
@@ -873,6 +876,12 @@ func (m *RecordManager) BatchCreateRecords(zoneID string, records []RecordOption
 	// can be normalized without holding the transaction open.
 	zone, err := m.zoneMgr.GetZone(zoneID)
 	if err != nil {
+		return nil, err
+	}
+	// The batch path inlines the insert, so it needs the same read-only guard
+	// CreateRecord applies -- otherwise a secondary zone is writable through
+	// the batch endpoint alone.
+	if err := guardZoneWritable(zone); err != nil {
 		return nil, err
 	}
 
@@ -1622,4 +1631,31 @@ func NormalizeRecordName(name, zoneName string) string {
 // lists, and answers nothing.
 func ValidateRecordValue(rtype, value string, priority, weight, port *int, tag string, flag *int) error {
 	return validateRecordValue(rtype, value, priority, weight, port, tag, flag)
+}
+
+// guardZoneWritable refuses a write to a zone whose content this server does
+// not own.
+//
+// R11-012: a secondary's records come from its primary, and the next refresh
+// replaces whatever a local write added. Accepting the write would report
+// success and then quietly undo it, and in between the name would resolve
+// differently here than everywhere else. Forward and stub zones hold no
+// authoritative records at all.
+func guardZoneWritable(z *Zone) error {
+	if z == nil {
+		return fmt.Errorf("zone not found")
+	}
+	switch ZoneType(z.Type) {
+	case ZoneTypeSecondary, ZoneTypeForward, ZoneTypeStub:
+		return fmt.Errorf("a %s zone is read-only: its records come from %s",
+			z.Type, secondarySource(z))
+	}
+	return nil
+}
+
+func secondarySource(z *Zone) string {
+	if strings.TrimSpace(z.TransferPolicy) != "" {
+		return "its primary"
+	}
+	return "its configured upstream"
 }

@@ -36,8 +36,11 @@ func (m *RecordManager) assertEditable(id string) error {
 		return fmt.Errorf("record id is required")
 	}
 	var authoredLocally int
+	var zoneType, transferPolicy string
 	err := m.db.QueryRow(
-		`SELECT authored_locally FROM dns_records WHERE id = ?`, id).Scan(&authoredLocally)
+		`SELECT r.authored_locally, z.type, COALESCE(z.transfer_policy, '')
+		 FROM dns_records r JOIN dns_zones z ON z.id = r.zone_id
+		 WHERE r.id = ?`, id).Scan(&authoredLocally, &zoneType, &transferPolicy)
 	if err == sql.ErrNoRows {
 		// Not this function's error to raise: the caller's own lookup reports
 		// the missing record, and saying "not yours" about a row that does not
@@ -49,6 +52,14 @@ func (m *RecordManager) assertEditable(id string) error {
 	}
 	if authoredLocally != 0 {
 		return fmt.Errorf("%w: %s", ErrOwnedByTheDataPlane, id)
+	}
+	// R11-012: a secondary's records belong to its primary and the next
+	// refresh replaces them, so a local edit would report success and then be
+	// quietly undone. Forward and stub zones hold no authoritative records.
+	switch ZoneType(zoneType) {
+	case ZoneTypeSecondary, ZoneTypeForward, ZoneTypeStub:
+		return fmt.Errorf("a %s zone is read-only: its records come from %s",
+			zoneType, secondarySource(&Zone{Type: zoneType, TransferPolicy: transferPolicy}))
 	}
 	return nil
 }
