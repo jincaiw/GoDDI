@@ -166,6 +166,12 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 	revisionID := ""
 	if res.Revision != nil {
 		revisionID = res.Revision.ID
+		// Mark the draft as the audit record of this publish. From now on it
+		// cannot be discarded, and its v2 view reports the revision it made.
+		if err := ds.MarkPublished(draftID.String(), res.Revision.Revision); err != nil {
+			writeV2Error(w, http.StatusInternalServerError, "recording the published revision failed")
+			return
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	j := &Job{

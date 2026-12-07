@@ -9,7 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/jincaiw/GoDDI/internal/api/v2contract"
+	"github.com/jincaiw/GoDDI/internal/configdraft"
 )
 
 // idempotentResult is a recorded response to a retried mutation.
@@ -150,4 +153,34 @@ func controlDBForDrafts() *sql.DB {
 		return svc.DB()
 	}
 	return nil
+}
+
+// DeleteDraft handles DELETE /api/v2/config/drafts/{id}.
+//
+// A published draft is an audit record, not scratch work, and is refused with
+// a conflict: deleting it would erase the link to the revision it produced.
+func DeleteDraft(w http.ResponseWriter, r *http.Request) {
+	svc := draftService()
+	if svc == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration drafts are not available")
+		return
+	}
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if _, err := uuid.Parse(id); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "draft id must be a UUID")
+		return
+	}
+	if err := svc.Delete(id); err != nil {
+		if errors.Is(err, configdraft.ErrAlreadyPublished) {
+			writeV2Error(w, http.StatusConflict, err.Error())
+			return
+		}
+		if errors.Is(err, configdraft.ErrNotFound) {
+			writeV2Error(w, http.StatusNotFound, "draft not found")
+			return
+		}
+		writeV2Error(w, http.StatusInternalServerError, "discarding the draft failed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

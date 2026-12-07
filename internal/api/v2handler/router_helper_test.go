@@ -17,6 +17,7 @@ func chiRouter(routes map[string]http.HandlerFunc) http.Handler {
 		r.Get(pattern, h)
 		r.Patch(pattern, h)
 		r.Post(pattern, h)
+		r.Delete(pattern, h)
 	}
 	return r
 }

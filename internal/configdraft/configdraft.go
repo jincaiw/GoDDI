@@ -272,8 +272,12 @@ func (s *Service) PublishCheck(id string, expectedVersion int64, validationID, c
 	return d, nil
 }
 
-// Delete discards an uncommitted draft.
+// Delete discards an uncommitted draft. A published draft is an audit record
+// and is refused: deleting it would erase the trace of what was published.
 func (s *Service) Delete(id string) error {
+	if s.PublishedRevision(id) != 0 {
+		return ErrAlreadyPublished
+	}
 	res, err := s.db.Exec(`DELETE FROM config_drafts WHERE draft_id = ?`, id)
 	if err != nil {
 		return err
@@ -379,4 +383,39 @@ func (s *Service) ValidateCut(id string, version int64, contentHash string, vali
 			ErrCutMoved, d.Version, d.ContentHash, version, contentHash)
 	}
 	return s.Validate(id, valid, errs, actor)
+}
+
+// ErrAlreadyPublished means a draft produced a revision and can no longer be
+// discarded: it is an audit record of what was published, not scratch work.
+var ErrAlreadyPublished = errors.New("config draft: draft was published and cannot be discarded")
+
+// MarkPublished records the revision a draft produced. Once set, the draft is
+// immutable as an audit record.
+func (s *Service) MarkPublished(id string, revision int64) error {
+	res, err := s.db.Exec(`
+		UPDATE config_drafts SET published_revision = ?
+		WHERE draft_id = ? AND published_revision IS NULL`, revision, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrAlreadyPublished
+	}
+	return nil
+}
+
+// PublishedRevision returns the revision this draft produced, or 0 if it has
+// not been published.
+func (s *Service) PublishedRevision(id string) int64 {
+	var rev sql.NullInt64
+	if err := s.db.QueryRow(
+		`SELECT published_revision FROM config_drafts WHERE draft_id = ?`, id).Scan(&rev); err != nil {
+		return 0
+	}
+	if rev.Valid {
+		return rev.Int64
+	}
+	return 0
 }

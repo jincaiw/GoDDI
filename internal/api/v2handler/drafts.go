@@ -64,6 +64,7 @@ func currentValidation(s *configdraft.Service, d *configdraft.Draft) *string {
 }
 
 func v2Draft(s *configdraft.Service, d *configdraft.Draft) Draft {
+	published := s.PublishedRevision(d.ID)
 	label := d.Actor
 	if label == "" {
 		label = "draft-" + d.ID[:8]
@@ -76,11 +77,28 @@ func v2Draft(s *configdraft.Service, d *configdraft.Draft) Draft {
 		ID: d.ID, BaseRevision: strconv.FormatInt(d.BaseRevision, 10),
 		DraftVersion: strconv.FormatInt(d.Version, 10),
 		Label:        label, ContentHash: d.ContentHash,
-		State:             draftState(currentValidation(s, d)),
+		State:             draftStateFor(s, d, published),
 		ValidationID:      currentValidation(s, d),
-		PublishedRevision: nil,
+		PublishedRevision: publishedRevisionString(published),
 		UpdatedAt:         updated,
 	}
+}
+
+func publishedRevisionString(rev int64) *string {
+	if rev < 1 {
+		return nil
+	}
+	v := strconv.FormatInt(rev, 10)
+	return &v
+}
+
+// draftStateFor reports "published" only when a real revision was recorded. A
+// saved draft that merely validated is still "validated", never "published".
+func draftStateFor(s *configdraft.Service, d *configdraft.Draft, published int64) string {
+	if published > 0 {
+		return "published"
+	}
+	return draftState(currentValidation(s, d))
 }
 
 // draftService returns the configured draft service. It is installed by the
