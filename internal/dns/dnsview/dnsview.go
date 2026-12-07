@@ -18,10 +18,14 @@
 package dnsview
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ErrUnknownView means the query named a view this server does not serve.
@@ -132,4 +136,137 @@ func CacheKey(view, qname string, qtype uint16, typeName string) string {
 
 func normalize(s string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), ".")
+}
+
+// StoredView is one view loaded from the control-plane store.
+type StoredView struct {
+	ID          string
+	Name        string
+	SourceCIDRs []string
+	Priority    int
+	Revision    int64
+}
+
+// Store loads views from the database and selects the one that claims a
+// client. It is safe for concurrent reads after Load.
+type Store struct {
+	mu    sync.RWMutex
+	views []StoredView
+}
+
+// NewStore returns an empty store. With no views loaded, every zone is visible
+// and the resolver behaves exactly as it did before views existed.
+func NewStore() *Store { return &Store{} }
+
+// Load replaces the loaded views from a database. An error leaves the previous
+// set in place, so a failed reload cannot silently drop visibility rules.
+func (s *Store) Load(db *sql.DB) error {
+	rows, err := db.Query(`
+		SELECT id, name, source_cidrs, priority, revision
+		FROM dns_views ORDER BY priority DESC, name`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var loaded []StoredView
+	for rows.Next() {
+		var v StoredView
+		var raw string
+		if err := rows.Scan(&v.ID, &v.Name, &raw, &v.Priority, &v.Revision); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(raw), &v.SourceCIDRs); err != nil {
+			return fmt.Errorf("view %s has invalid source CIDRs: %w", v.Name, err)
+		}
+		loaded = append(loaded, v)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.views = loaded
+	s.mu.Unlock()
+	return nil
+}
+
+// Views returns the loaded views, newest priority first.
+func (s *Store) Views() []StoredView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]StoredView, len(s.views))
+	copy(out, s.views)
+	return out
+}
+
+// Match selects the view for a client address. A view claims a client when the
+// address falls in one of its source CIDRs. Among claiming views, the highest
+// priority wins; ties are broken by the load order, which is name-sorted so
+// the result is deterministic.
+//
+// A valid IP with an explicit prefix length in a stored CIDR is required: an
+// unparseable entry is ignored rather than treated as matching everything.
+func (s *Store) Match(clientIP string) *StoredView {
+	ip, err := netip.ParseAddr(strings.TrimSpace(clientIP))
+	if err != nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var best *StoredView
+	bestBits := -1
+	for i := range s.views {
+		v := &s.views[i]
+		for _, cidr := range v.SourceCIDRs {
+			prefix, err := netip.ParsePrefix(cidr)
+			if err != nil {
+				continue
+			}
+			if !prefix.Contains(ip) {
+				continue
+			}
+			if v.Priority > bestPriority(best) ||
+				(v.Priority == bestPriority(best) && prefix.Bits() > bestBits) {
+				best, bestBits = v, prefix.Bits()
+			}
+		}
+	}
+	return best
+}
+
+func bestPriority(v *StoredView) int {
+	if v == nil {
+		return -1
+	}
+	return v.Priority
+}
+
+// Allows reports whether a client may see a zone.
+//
+// A zone with no view_id is global and visible to everyone. A zone bound to a
+// view is visible only to clients that view claims. With no views loaded at
+// all, every zone is visible: an unconfigured server behaves exactly as it did
+// before split-horizon DNS existed.
+//
+// An unreadable zone binding denies visibility. Silently treating an unknown
+// binding as global could leak an internal zone to an external client.
+func (s *Store) Allows(db *sql.DB, clientIP, zoneName string) bool {
+	s.mu.RLock()
+	configured := len(s.views) > 0
+	s.mu.RUnlock()
+	if !configured {
+		return true
+	}
+	var viewID sql.NullString
+	if err := db.QueryRow(
+		`SELECT view_id FROM dns_zones WHERE name = ?`, zoneName).Scan(&viewID); err != nil {
+		return false
+	}
+	if !viewID.Valid || strings.TrimSpace(viewID.String) == "" {
+		return true // global zone
+	}
+	v := s.Match(clientIP)
+	if v == nil {
+		return false
+	}
+	return v.ID == viewID.String
 }

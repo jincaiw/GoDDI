@@ -17,6 +17,7 @@ import (
 	dnsquerylog "github.com/jincaiw/GoDDI/internal/dns"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssec"
+	"github.com/jincaiw/GoDDI/internal/dns/dnsview"
 	"github.com/jincaiw/GoDDI/internal/dns/dynamic_update"
 	"github.com/jincaiw/GoDDI/internal/dns/filter"
 	"github.com/jincaiw/GoDDI/internal/dns/forwarder"
@@ -41,6 +42,7 @@ type Server struct {
 	conditional *forwarder.ConditionalForwarderManager
 	queryLog    *dnsquerylog.QueryLogger
 	zoneStore   *zone.Store
+	viewStore   *dnsview.Store
 
 	// Optional modules wired by the bootstrap.
 	rateLimiter   *RateLimiter
@@ -247,6 +249,10 @@ func (s *Server) LogExternalQuery(name string, qtype uint16, rcode, upstream str
 		Blocked:        blocked,
 	})
 }
+
+// SetViewStore attaches the split-horizon view store. A nil store, or one with
+// no views loaded, leaves zone visibility unchanged.
+func (s *Server) SetViewStore(v *dnsview.Store) { s.viewStore = v }
 
 func (s *Server) SetRecursionEnabled(enabled bool) {
 	s.cfg.DNS.Recursion.Enabled = enabled
@@ -1157,6 +1163,14 @@ func (s *Server) lookupAuthoritative(qname string, qtype uint16, clientIP string
 		}
 
 		zoneName := s.zoneStore.MatchingZone(qname)
+
+		// Split-horizon: a zone bound to a view is visible only to clients
+		// that view claims. An empty view store is a no-op, so a server that
+		// never configured views answers exactly as before.
+		if zoneName != "" && s.viewStore != nil && s.zoneStore != nil &&
+			!s.viewStore.Allows(s.zoneStore.DB(), clientIP, zoneName) {
+			return nil, false, false
+		}
 
 		// A secondary zone past its SOA EXPIRE must not answer from its local
 		// copy (RFC 1035 §6.3). The copy is not merely old: the primary may

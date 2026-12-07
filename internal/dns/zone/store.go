@@ -65,6 +65,11 @@ type Store struct {
 	expired map[string]time.Time // key: lowercase zone name; value: expire time
 }
 
+// DB returns the store's database handle for read-only callers that need to
+// consult related tables (for example a view binding). Callers must not close
+// it; the store owns the handle.
+func (s *Store) DB() *sql.DB { return s.db }
+
 // NewStore creates a new zone store and loads data from the database.
 func NewStore(db *sql.DB) *Store {
 	s := &Store{
