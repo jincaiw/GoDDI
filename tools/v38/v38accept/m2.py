@@ -293,7 +293,8 @@ class M2:
 
         # Every remaining M2 subcase is honestly not exercised by this lab run.
         for subcase_id in self.cases:
-            if subcase_id in covered or subcase_id == "MAC-005::main" or subcase_id in test_backed:
+            if (subcase_id in covered or subcase_id in test_backed
+                    or subcase_id in ("MAC-005::main", "MAC-006::main")):
                 continue
             self.results.append(self.emit(
                 subcase_id,
