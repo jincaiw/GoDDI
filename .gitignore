@@ -99,3 +99,7 @@ dnsprobe
 
 # pnpm local store (test/build runs)
 /.pnpm-store/
+
+# V3.8 acceptance harness
+__pycache__/
+*.pyc
