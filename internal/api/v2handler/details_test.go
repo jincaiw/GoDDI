@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/api/v2handler"
 	"github.com/jincaiw/GoDDI/internal/configdraft"
+	"github.com/jincaiw/GoDDI/internal/configver"
 )
 
 func chiReq(path string) *http.Request {
@@ -199,5 +201,96 @@ func TestADraftListWithoutAResourceIsRefused(t *testing.T) {
 	v2handler.ListDrafts(rec, httptest.NewRequest(http.MethodGet, "/api/v2/config/drafts", nil))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
+// The v2 Revision maps the control-plane status onto the contract enum and
+// never invents a node receipt.
+func TestGetRevisionReturnsTheContractShape(t *testing.T) {
+	db := newControlServices(t)
+	svc := configver.NewService(db)
+	v2handler.SetConfigverService(svc)
+	t.Cleanup(func() { v2handler.SetConfigverService(nil) })
+
+	// Publish a real revision so the row is genuine.
+	if err := svc.Register(configver.NewDHCPScopeAdapter()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES ('scope-r', 'scope-r', '192.0.2.0/24', '192.0.2.10', '192.0.2.20')`); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Publish(configver.PublishRequest{
+		ResourceType: configver.ResourceDHCPScope, ResourceID: "scope-r",
+		Content: json.RawMessage(`{"schema":1,"name":"scope-r","subnet":"192.0.2.0/24",` +
+			`"start_ip":"192.0.2.10","end_ip":"192.0.2.200"}`),
+		ExpectedRevision: 0, Actor: "alice",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/config/revisions/{id}": v2handler.GetRevision,
+	})
+	h.ServeHTTP(rec, chiReq("/api/v2/config/revisions/"+res.Revision.ID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"id", "revision", "hash", "state", "nodeReceipts"} {
+		if _, ok := raw[k]; !ok {
+			t.Fatalf("revision is missing %q: %v", k, raw)
+		}
+	}
+	if len(raw) != 5 {
+		t.Fatalf("revision has %d properties, want the 5 the contract declares: %v", len(raw), raw)
+	}
+	if raw["state"] != "partial" {
+		t.Fatalf("a staged revision has state %v, want partial", raw["state"])
+	}
+	receipts, _ := raw["nodeReceipts"].([]any)
+	if len(receipts) != 0 {
+		t.Fatalf("node receipts were invented: %v", receipts)
+	}
+}
+
+// parseLogTime produces the contract's date-time. An unreadable value is
+// dropped, not emitted as an invalid date-time.
+func TestQueryLogTimestampsAreRFC3339(t *testing.T) {
+	db := newControlServices(t)
+	if _, err := db.Exec(`
+		INSERT INTO dns_query_logs (id, client_ip, client_port, protocol, query_name,
+			query_type, response_code, response_time_ms, created_at)
+		VALUES ('11111111-2222-3333-4444-555555555555', '192.0.2.137', 53000, 'udp',
+			'www.example.test.', 'A', 'NOERROR', 1.5, '2026-01-01 00:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	v2handler.ListQueryLogs(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dns/query-logs", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Items []v2handler.QueryLog `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(body.Items))
+	}
+	it := body.Items[0]
+	if _, err := time.Parse(time.RFC3339, it.ReceivedAt); err != nil {
+		t.Fatalf("receivedAt = %q is not RFC 3339: %v", it.ReceivedAt, err)
+	}
+	// The client address is redacted in a v2 export too.
+	if it.Client == "192.0.2.137" {
+		t.Fatal("the query log leaked the full client address")
 	}
 }

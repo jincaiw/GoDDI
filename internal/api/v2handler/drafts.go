@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/configdraft"
+	"github.com/jincaiw/GoDDI/internal/configver"
 )
 
 // Draft is the v2 Draft object. The contract declares nine required fields and
@@ -138,4 +139,40 @@ func GetDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeV2JSON(w, http.StatusOK, v2Draft(s, d))
+}
+
+// configverService is installed by the router from the control-plane database.
+var configverService *configver.Service
+
+// SetConfigverService installs the revision service for the v2 routes.
+func SetConfigverService(s *configver.Service) { configverService = s }
+
+func revisionService() *configver.Service { return configverService }
+
+// configverListFilter is the subset of configver.ListFilter the v2 route fills.
+type configverListFilter = configver.ListFilter
+
+// responsePage reads the contract's limit parameter, falling back to v1's
+// page/page_size for a client that has not migrated. The ceiling is the
+// contract's 200.
+func responsePage(r *http.Request) (page, pageSize int) {
+	page, _ = strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			pageSize = n
+		}
+	}
+	if pageSize < 1 {
+		pageSize, _ = strconv.Atoi(r.URL.Query().Get("page_size"))
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 200 {
+		pageSize = 200
+	}
+	return page, pageSize
 }

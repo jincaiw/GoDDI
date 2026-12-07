@@ -17,6 +17,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/clustercoord"
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/configdraft"
+	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/license"
 	"github.com/jincaiw/GoDDI/internal/metrics"
@@ -643,6 +644,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// config routes. It is built here from the control-plane database so the
 	// handler never opens its own connection or keeps a second store.
 	v2handler.SetDraftService(configdraft.New(db.DB))
+	v2handler.SetConfigverService(configver.NewService(db.DB))
 
 	r.Route("/api/v2", func(r chi.Router) {
 		r.Use(handler.EnterpriseStaticProblems)
@@ -659,6 +661,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/records/{id}", v2handler.GetRecord)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/forwarders", v2handler.ListForwarders)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/forwarders/{id}", v2handler.GetForwarder)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/query-logs", v2handler.ListQueryLogs)
 			})
 			r.Route("/dhcp", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/reservations", v2handler.ListReservations)
@@ -671,6 +674,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/config", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts", v2handler.ListDrafts)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}", v2handler.GetDraft)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions", v2handler.ListRevisions)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions/{id}", v2handler.GetRevision)
 			})
 		})
 	})

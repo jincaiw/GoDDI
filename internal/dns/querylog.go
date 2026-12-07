@@ -446,7 +446,16 @@ func queryLogRows(ctx context.Context, db *sql.DB, whereClause string, args []in
 	}
 	for rows.Next() {
 		var e QueryLogEntry
-		if err := rows.Scan(&e.ID, &e.ClientIP, &e.ClientPort, &e.Protocol, &e.QueryName, &e.QueryType, &e.ResponseCode, &e.ResponseTimeMs, &e.Upstream, &e.Cached, &e.Blocked, &e.CreatedAt); err != nil {
+		// upstream is nullable: a query answered locally from a zone, the
+		// cache or a block list has no upstream, and scanning NULL into a
+		// string fails the whole page. One locally-answered query would
+		// otherwise make every listing and export fail.
+		var upstream, responseCode, protocol sql.NullString
+		var clientPort sql.NullInt64
+		var responseTime sql.NullFloat64
+		if err := rows.Scan(&e.ID, &e.ClientIP, &clientPort, &protocol, &e.QueryName,
+			&e.QueryType, &responseCode, &responseTime, &upstream, &e.Cached, &e.Blocked,
+			&e.CreatedAt); err != nil {
 			return nil, err
 		}
 		if consumer != nil {
