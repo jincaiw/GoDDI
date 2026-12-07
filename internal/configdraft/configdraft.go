@@ -332,3 +332,26 @@ func (s *Service) CreateFromContent(resourceType, resourceID string, baseRevisio
 	}
 	return d.ID, nil
 }
+
+// ValidationsFor returns the validation records for one draft, newest first.
+func (s *Service) ValidationsFor(draftID string) ([]Validation, error) {
+	rows, err := s.db.Query(`
+		SELECT validation_id, draft_id, draft_version, content_hash, base_revision,
+		       valid, errors, actor, expires_at, created_at
+		FROM config_draft_validations WHERE draft_id = ?
+		ORDER BY rowid DESC`, draftID)
+	if err != nil {
+		return nil, fmt.Errorf("config draft: list validations: %w", err)
+	}
+	defer rows.Close()
+	var out []Validation
+	for rows.Next() {
+		var v Validation
+		if err := rows.Scan(&v.ID, &v.DraftID, &v.DraftVersion, &v.ContentHash,
+			&v.BaseRevision, &v.Valid, &v.Errors, &v.Actor, &v.ExpiresAt, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

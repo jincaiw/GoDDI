@@ -1,0 +1,141 @@
+package v2handler
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/jincaiw/GoDDI/internal/configdraft"
+)
+
+// Draft is the v2 Draft object. The contract declares nine required fields and
+// forbids extras, so the internal configdraft record is mapped explicitly.
+type Draft struct {
+	ID                string  `json:"id"`
+	BaseRevision      string  `json:"baseRevision"`
+	DraftVersion      string  `json:"draftVersion"`
+	Label             string  `json:"label"`
+	ContentHash       string  `json:"contentHash"`
+	State             string  `json:"state"`
+	ValidationID      *string `json:"validationId"`
+	PublishedRevision *string `json:"publishedRevision"`
+	UpdatedAt         string  `json:"updatedAt"`
+}
+
+// DraftList is the GET /api/v2/config/drafts response.
+type DraftList struct {
+	Items      []Draft `json:"items"`
+	NextCursor *string `json:"nextCursor"`
+}
+
+// draftState derives the contract's state from what the draft actually holds.
+//
+// A draft with a current validation is "validated"; one without is "editing".
+// publishing/published/failed/discarded are not inferable from the row alone,
+// so they are never claimed: reporting "published" for a draft that was only
+// ever saved would tell an operator a lie about what reached the data plane.
+func draftState(validationID *string) string {
+	if validationID != nil {
+		return "validated"
+	}
+	return "editing"
+}
+
+// currentValidation returns the id of the validation that describes the draft's
+// current version and content, or nil. An older validation does not make the
+// draft validated: it describes a cut that no longer exists.
+func currentValidation(s *configdraft.Service, d *configdraft.Draft) *string {
+	rows, err := s.ValidationsFor(d.ID)
+	if err != nil {
+		return nil
+	}
+	for i := range rows {
+		v := &rows[i]
+		if v.DraftVersion == d.Version && v.ContentHash == d.ContentHash && v.Valid {
+			id := v.ID
+			return &id
+		}
+	}
+	return nil
+}
+
+func v2Draft(s *configdraft.Service, d *configdraft.Draft) Draft {
+	label := d.Actor
+	if label == "" {
+		label = "draft-" + d.ID[:8]
+	}
+	updated := d.UpdatedAt
+	if updated == "" {
+		updated = time.Now().UTC().Format(time.RFC3339)
+	}
+	return Draft{
+		ID: d.ID, BaseRevision: strconv.FormatInt(d.BaseRevision, 10),
+		DraftVersion: strconv.FormatInt(d.Version, 10),
+		Label:        label, ContentHash: d.ContentHash,
+		State:             draftState(currentValidation(s, d)),
+		ValidationID:      currentValidation(s, d),
+		PublishedRevision: nil,
+		UpdatedAt:         updated,
+	}
+}
+
+// draftService returns the configured draft service. It is installed by the
+// router, which owns the control-plane database.
+func draftService() *configdraft.Service { return v2DraftService }
+
+// v2DraftService is set once at router construction. A nil service means the
+// draft subsystem is not available and every draft route fails closed.
+var v2DraftService *configdraft.Service
+
+// SetDraftService installs the draft service for the v2 routes.
+func SetDraftService(s *configdraft.Service) { v2DraftService = s }
+
+// ListDrafts handles GET /api/v2/config/drafts.
+func ListDrafts(w http.ResponseWriter, r *http.Request) {
+	s := draftService()
+	if s == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration drafts are not available")
+		return
+	}
+	// The contract scopes the list to a resource. Without a resource filter a
+	// draft from any resource would be visible, which is a cross-resource read.
+	rt := strings.TrimSpace(r.URL.Query().Get("resourceType"))
+	rid := strings.TrimSpace(r.URL.Query().Get("resourceId"))
+	if rt == "" || rid == "" {
+		writeV2Error(w, http.StatusBadRequest, "resourceType and resourceId are required")
+		return
+	}
+	all, err := s.List(rt, rid)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "listing drafts failed")
+		return
+	}
+	items := make([]Draft, 0, len(all))
+	for i := range all {
+		items = append(items, v2Draft(s, &all[i]))
+	}
+	writeV2JSON(w, http.StatusOK, DraftList{Items: items, NextCursor: nil})
+}
+
+// GetDraft handles GET /api/v2/config/drafts/{id}.
+func GetDraft(w http.ResponseWriter, r *http.Request) {
+	s := draftService()
+	if s == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration drafts are not available")
+		return
+	}
+	id := strings.TrimSpace(chiParam(r, "id"))
+	if _, err := uuid.Parse(id); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "draft id must be a UUID")
+		return
+	}
+	d, err := s.Get(id)
+	if err != nil {
+		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	writeV2JSON(w, http.StatusOK, v2Draft(s, d))
+}

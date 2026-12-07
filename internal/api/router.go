@@ -16,6 +16,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/clustercoord"
 	"github.com/jincaiw/GoDDI/internal/config"
+	"github.com/jincaiw/GoDDI/internal/configdraft"
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/license"
 	"github.com/jincaiw/GoDDI/internal/metrics"
@@ -638,6 +639,11 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// from the v1 ones rather than aliases. Authentication, the admin allowlist
 	// and RBAC are shared: a different response shape is not a reason to weaken
 	// who can reach the data.
+	// The draft service owns the config_drafts tables and is read by the v2
+	// config routes. It is built here from the control-plane database so the
+	// handler never opens its own connection or keeps a second store.
+	v2handler.SetDraftService(configdraft.New(db.DB))
+
 	r.Route("/api/v2", func(r chi.Router) {
 		r.Use(handler.EnterpriseStaticProblems)
 		r.Use(middleware.AdminAllowList(cfg.Security.AdminAllowCIDRs))
@@ -661,6 +667,10 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/ipam", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets", v2handler.ListSubnets)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/subnets/{id}", v2handler.GetSubnet)
+			})
+			r.Route("/config", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts", v2handler.ListDrafts)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}", v2handler.GetDraft)
 			})
 		})
 	})
