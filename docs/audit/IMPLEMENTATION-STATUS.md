@@ -2000,3 +2000,10 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **M0 状态（诚实）**：16 个 M0 子项中 13 个 PASS_LOCAL；`ORB-002/ORB-003`（需真实双实例 Linux 产品）与 `R9-005`（需 Linux 容器中的许可证拒绝）当前 BLOCKED_LOCAL。证据根 `.agents/v38/evidence`（不在仓库内）：`m0-status.json`、`repo-inventory.json`、`orb-capability-report.json`、`route-contract-map.csv`、`history-inventory.json`、`results/`。
 - **历史 union 缺口**：V2.1.9-R1 146 用例原件在仓库与全部嵌套归档中均不存在（命令见 `repo-inventory.json.historicalUnion`），按 SPEC §8 记 BLOCKED_LOCAL，不伪造用例；当前历史清单由仓库真实测试 + 浏览器/e2e 断言生成 2232 行。
 - **未宣称**：M0 未完成、M1–M9 未开始、无 `EVIDENCE_COVERAGE_OK`；生产硬件/物理围栏/法务许可/GA 仍 `DEFERRED_EXTERNAL`。
+
+## 1bs. V3.8 M0 完成与历史 union 复核（2026-12-07，任务 task/v38-local-complete）
+
+- **M0 16/16 PASS_LOCAL**：ORB-002 用两个真实 GoDDI Linux 容器 + 两个内部 HA 网络 + 专用 TCP proxy 完成；管理网直连 peer 被内核拒绝（connection refused），仅 proxy 路径出现 `mirror connected to its primary`。ORB-003 以独立命名卷 `v38m0-data-a2/b2`、不同 node ID、无宿主目录数据挂载证明实例独立。R9-005 用隔离收据 issue/validate/stale 负例证明 nonce 变化后拒绝启动 DHCP；该用例绑定 Linux 候选二进制。全部证据在 `.agents/v38/evidence`。
+- **历史 union**：2229 行全部 PASS_LOCAL —— Go 全量测试、24 个浏览器套件（TOTAL_FAILS=0）、3 个 Playwright 规格（4+8 tests）；macOS 上因 `127.0.0.2` 不可用而跳过的 `TestDeniedSourceAndOversize` 在真实 Linux 容器中重跑通过。V2.1.9-R1 146 用例原件仍缺失，保持 BLOCKED_LOCAL，不伪造。
+- **候选**：`candidateSha256=31fd84ae…`（源码、双架构 Linux ELF、历史清单绑定）。官方 `check_evidence.py` 的 partial 运行已从“结果结构错误”推进到“缺少 M1–M9 固定用例”，说明当前结果结构与候选绑定正确。
+- **边界**：M1–M9 未执行；未提升生产门禁；未 push；实验室容器/网络/卷已全部清理。

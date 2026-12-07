@@ -62,10 +62,21 @@ router. M0 must record the real mapping instead of assuming compatibility.
 - Rollback: revert the task branch to `19a4c15`; licence/coordinator/retention
   picks are independent commits and can be reverted one by one.
 
+## Round 2 update (2026-12-07)
+
+- M0 is now **16/16 PASS_LOCAL** with real evidence: two independent product
+  containers on separate internal HA networks, direct mgmt peer dial refused,
+  proxy-only peer path connected, separate named volumes/node IDs, and a stale
+  isolation-receipt negative control that refuses DHCP start.
+- The 2229 legacy rows are PASS_LOCAL: real Go suite, 24 browser suites
+  (TOTAL_FAILS=0) and 3 Playwright specs (4+8 tests) against the isolated
+  candidate server; the one macOS-skipped Linux-only test was re-run in a real
+  Linux container and passed.
+- The official evidence checker now advances past all present results to the
+  missing M1–M9 fixed cases, as expected.
+
 ## Open blockers
 
 - V2.1.9-R1 146-case original missing (BLOCKED_LOCAL).
 - `/api/v2` surface: 78 operations need implementation (new+block).
-- M0 two-node product subcases ORB-002/003 are BLOCKED_LOCAL until the lab
-  two-instance run exists; R9-005 licence refusal similarly needs the Linux
-  product container.
+- M1–M9 are not yet executed.
