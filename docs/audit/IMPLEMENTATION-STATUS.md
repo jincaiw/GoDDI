@@ -1989,3 +1989,14 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **变更**：沿用项目既有的 `pnpm.overrides` 安全钉版机制，新增 `cross-spawn: ^7.1.1`，`minimatch` 由 `^11.0.1` 升至 `^11.0.10`（lockfile 解析为 7.1.2 / 11.0.10）。**未**削弱 `pnpm audit` 门禁（未改 `--audit-level`、未加 ignore），未改受保护写门禁。
 - **证据**：`pnpm audit` → `No known vulnerabilities found`（exit 0）；`pnpm install --frozen-lockfile` exit 0；`make verify` = `verify: OK`；浏览器 23 套件 `TOTAL_FAILS=0`；e2e exit 0；PR #13 的 12 个 check run 全绿（`test` 作业内 Build frontend / Go tests / Go vet / DNS dig / API suite / 两套浏览器回归均 success）。已 squash 合入 `main`（`34047d1`）。
 - **边界**：仅开发期依赖，无应用代码 / Go / API / 数据库改动；生产构建产物不含这两包。
+
+## 1br. V3.8 本地验收基线（2026-12-07，任务 task/v38-local-complete）
+
+- **范围**：按 `design/goddi-v3.8`（V3.8-READY）执行 M0 起的本地验收；设计包只读，绑定 `MANIFEST.sha256`（`designSha256=5d2ea337…`），不改写。
+- **基线**：`19a4c15`（v0.25.4）之上建立 `task/v38-local-complete`。M0 实际审计（本工作树、真实命令）：220 条注册路由，216 条 `/api/v1` 文档操作，0 条 PATCH，无 `/api/v2` 路由；迁移连续（控制 001–039、数据面 001–019、参考 001–002）；控制库 62 表/185 索引/37 触发器；10 个 `ErrNoAuthority` 哨兵门禁全关闭；51 目标页面中 10 条逐字命中、41 条需适配/新建；78 功能仅模块级存在，未做功能级通过声明。
+- **保留成果**：V3.8 需要但尚未在 `main` 的离线许可证（控制面到期限制）、ADR-0005 协调器与保留策略，按单提交 cherry-pick 接入（许可证 `fef51d2…8e68fbc`、协调器 `6fe2196…15a6586`、保留 `fd346fc/d9b149b/ec8401c`、设置生命周期 `8198ed5`、迁移计数 `7db5176`）；未整体合并 `task/enterprise-acceptance`，未 push，未改受保护门禁。
+- **真实门禁**：`go build`/`go vet`/`go test ./...` 全通过（4200+ 测试函数，0 失败，1 个仅 race 构建跳过）；前端 `pnpm lint/typecheck/build` 通过；设计检查 `--strict` 通过（含专用 OpenAPI validator）。
+- **验收工具**：新增 `tools/v38`（候选清单、真实命令运行器、负例断言语义、M0 执行器、部分证据校验器）；候选 `candidateSha256=95ea705c…` 绑定源码树、双架构 Linux ELF、历史清单。
+- **M0 状态（诚实）**：16 个 M0 子项中 13 个 PASS_LOCAL；`ORB-002/ORB-003`（需真实双实例 Linux 产品）与 `R9-005`（需 Linux 容器中的许可证拒绝）当前 BLOCKED_LOCAL。证据根 `.agents/v38/evidence`（不在仓库内）：`m0-status.json`、`repo-inventory.json`、`orb-capability-report.json`、`route-contract-map.csv`、`history-inventory.json`、`results/`。
+- **历史 union 缺口**：V2.1.9-R1 146 用例原件在仓库与全部嵌套归档中均不存在（命令见 `repo-inventory.json.historicalUnion`），按 SPEC §8 记 BLOCKED_LOCAL，不伪造用例；当前历史清单由仓库真实测试 + 浏览器/e2e 断言生成 2232 行。
+- **未宣称**：M0 未完成、M1–M9 未开始、无 `EVIDENCE_COVERAGE_OK`；生产硬件/物理围栏/法务许可/GA 仍 `DEFERRED_EXTERNAL`。
