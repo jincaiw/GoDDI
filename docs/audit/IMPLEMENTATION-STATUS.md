@@ -2646,3 +2646,15 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **修复**：字段级失败改经 `Params`（契约的公共安全插值处，键模式允许标识符）；每种拒绝带稳定机器码（`DRAFT_REQUIRED`/`CAS_REQUIRED`/`CAS_FAILED`/`INVALID_IDEMPOTENCY_KEY`/`INVALID_DRAFT`）。
 - **测试双向断言**：必需属性存在**且**禁止属性缺席。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4733 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dh. V3.8 第三个 /api/v2 操作（2026-12-08，任务 task/v38-local-complete）
+
+- **`GET /api/v2/ipam/subnets` 落地**，读真实 IPAM 子网表。
+- **两处契约细节决定形状**：
+  - `container` 在 schema 是布尔，而存储的 `kind` 是字符串——**派生而非照抄**。
+  - `spaceId` 与 `id` 声明为 UUID。非 UUID 的存储 id **不能输出**：响应会违反自身 schema，校验型客户端会拒绝**整页而非单行**。此类行被排除，使遗漏可见而非页面静默变短。
+- **条目恰含 schema 要求的 6 个属性**。
+- **测试**：契约形状与 6 属性、CONTAINER/SUBNET 正确派生、非 UUID 行被排除且不泄漏、未初始化返回 problem 文档。
+- **开发中确认**：数据面 store 不含 IPAM 表，IPAM 测试须用完整控制面迁移建库；子网外键要求先建 space。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4736 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **边界**：169 个操作中已完成 3 个。
