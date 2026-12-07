@@ -18,6 +18,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
 	"github.com/jincaiw/GoDDI/internal/dhcp/scope"
 	"github.com/jincaiw/GoDDI/internal/metrics"
+	"golang.org/x/net/ipv4"
 
 	"github.com/jincaiw/GoDDI/internal/config"
 	dhcpinternal "github.com/jincaiw/GoDDI/internal/dhcp"
@@ -374,6 +375,109 @@ type dhcpRequest struct {
 	serverIP  net.IP
 }
 
+// dhcpSocket is the UDP socket the server reads from and replies on.
+//
+// A DHCP reply to a client that has no address yet is a broadcast to
+// 255.255.255.255, and on Linux that destination has no route unless the
+// packet names the interface and source address it must leave from. A plain
+// wildcard socket therefore cannot send it at all ("network is unreachable"),
+// and on a multi-homed host it would have no way to choose the right NIC even
+// if the kernel allowed it. The same control message answers the second half
+// of the problem on the receive path: a packet read from a wildcard socket
+// says nothing about which interface it arrived on, so with one shared socket
+// and one reader per interface the attribution is whichever goroutine won the
+// race -- and the interface decides which scope may answer.
+//
+// So the socket carries an IPv4 control message in both directions. When the
+// underlying connection is not an IPv4 socket (the unit tests use a plain
+// loopback UDPConn) pkt is nil and both paths fall back to plain reads and
+// writes, which is exactly what those tests exercise.
+type dhcpSocket struct {
+	net.PacketConn
+	pkt *ipv4.PacketConn
+	// ifaceIndex maps an interface name to its kernel index, and indexName the
+	// other way, so a received control message can be turned into the name the
+	// rest of the server already speaks.
+	ifaceIndex map[string]int
+	indexName  map[int]string
+}
+
+// writeTo sends b to dest as if it left ifaceName from src.
+func (c *dhcpSocket) writeTo(b []byte, dest net.Addr, ifaceName string, src net.IP) error {
+	if c.pkt == nil {
+		_, err := c.PacketConn.WriteTo(b, dest)
+		return err
+	}
+	cm := &ipv4.ControlMessage{Src: src}
+	if idx, ok := c.ifaceIndex[ifaceName]; ok {
+		cm.IfIndex = idx
+	}
+	_, err := c.pkt.WriteTo(b, cm, dest)
+	return err
+}
+
+// readFrom returns the packet and the interface it arrived on. The interface
+// is empty when the connection cannot report it.
+func (c *dhcpSocket) readFrom(b []byte) (int, net.Addr, string, error) {
+	if c.pkt == nil {
+		n, addr, err := c.PacketConn.ReadFrom(b)
+		return n, addr, "", err
+	}
+	n, cm, addr, err := c.pkt.ReadFrom(b)
+	if err != nil {
+		return n, addr, "", err
+	}
+	name := ""
+	if cm != nil {
+		name = c.indexName[cm.IfIndex]
+	}
+	return n, addr, name, err
+}
+
+// newDHCPSocket wraps a wildcard UDP socket so replies can name their interface
+// and source. A connection that is not an IPv4 socket keeps the plain path.
+func newDHCPSocket(conn net.PacketConn) net.PacketConn {
+	udp, ok := conn.(*net.UDPConn)
+	if !ok {
+		return conn
+	}
+	pkt := ipv4.NewPacketConn(udp)
+	if err := pkt.SetControlMessage(ipv4.FlagInterface|ipv4.FlagSrc, true); err != nil {
+		slog.Warn("DHCP server: the socket cannot report its interface; interface attribution falls back to the configured name",
+			"error", err)
+		return conn
+	}
+	index := map[string]int{}
+	name := map[int]string{}
+	if ifaces, err := net.Interfaces(); err == nil {
+		for _, iface := range ifaces {
+			index[iface.Name] = iface.Index
+			name[iface.Index] = iface.Name
+		}
+	}
+	return &dhcpSocket{PacketConn: conn, pkt: pkt, ifaceIndex: index, indexName: name}
+}
+
+// readFromConn reads one packet and reports the interface it arrived on when
+// the connection can say.
+func readFromConn(conn net.PacketConn, b []byte) (int, net.Addr, string, error) {
+	if sock, ok := conn.(*dhcpSocket); ok {
+		return sock.readFrom(b)
+	}
+	n, addr, err := conn.ReadFrom(b)
+	return n, addr, "", err
+}
+
+// writeResponse sends one reply on conn, binding it to the interface and source
+// address it belongs to when the connection supports it.
+func writeResponse(conn net.PacketConn, b []byte, dest net.Addr, ifaceName string, src net.IP) error {
+	if sock, ok := conn.(*dhcpSocket); ok {
+		return sock.writeTo(b, dest, ifaceName, src)
+	}
+	_, err := conn.WriteTo(b, dest)
+	return err
+}
+
 // New creates a new DHCP server.
 //
 // Everything the request path touches -- scopes, leases, reservations, options,
@@ -584,15 +688,17 @@ func (s *Server) Start(ctx context.Context) error {
 	// Start bounded request workers before receive loops can admit packets.
 	s.startWorkers()
 
-	// Bind the DHCP socket exactly once. Binding 0.0.0.0:67 once per
-	// interface is impossible (EADDRINUSE from the second bind on) — the
-	// single socket receives broadcasts arriving on any interface, and each
-	// served interface only contributes its IPv4 address for DHCP option
-	// fields (giaddr, sname, etc.).
-	conn, err := net.ListenPacket("udp4", "0.0.0.0:67")
+	// Bind the DHCP socket exactly once. Binding <ip>:67 once per interface is
+	// impossible (EADDRINUSE from the second bind on), so one wildcard socket
+	// serves every interface and each interface contributes its IPv4 address
+	// for DHCP option fields. The socket is wrapped so a reply leaves through
+	// the interface it was decided on -- see dhcpSocket for why a plain
+	// wildcard socket cannot send a broadcast at all.
+	rawConn, err := net.ListenPacket("udp4", "0.0.0.0:67")
 	if err != nil {
 		return fmt.Errorf("failed to listen on :67: %w", err)
 	}
+	conn := newDHCPSocket(rawConn)
 	s.listeners = append(s.listeners, conn)
 
 	// Register per-interface server IPs and start a receive loop per
@@ -684,7 +790,7 @@ func (s *Server) receiveLoop(conn net.PacketConn, ifaceName string, serverIP net
 		}
 
 		conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-		n, addr, err := conn.ReadFrom(buf)
+		n, addr, arrivedOn, err := readFromConn(conn, buf)
 		if err != nil {
 			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
 				continue
@@ -703,9 +809,22 @@ func (s *Server) receiveLoop(conn net.PacketConn, ifaceName string, serverIP net
 			continue
 		}
 
+		// The interface the packet arrived on decides which scope may answer,
+		// so it must come from the kernel rather than from whichever receive
+		// goroutine happened to win the race. The fallback keeps the unit
+		// tests' plain loopback sockets working.
+		iface := ifaceName
+		ip := serverIP
+		if arrivedOn != "" {
+			iface = arrivedOn
+			if known, ok := s.serverIPs[arrivedOn]; ok {
+				ip = known
+			}
+		}
+
 		// Admission is non-blocking. A saturated queue fails closed: the client
 		// receives no reply and will retry, while the receive loop keeps reading.
-		s.admitRequest(dhcpRequest{msg: msg, addr: addr, conn: conn, ifaceName: ifaceName, serverIP: serverIP}, ifaceName)
+		s.admitRequest(dhcpRequest{msg: msg, addr: addr, conn: conn, ifaceName: iface, serverIP: ip}, iface)
 	}
 }
 
@@ -847,7 +966,7 @@ func (s *Server) handleMessage(msg *dhcpv4.DHCPv4, addr net.Addr, conn net.Packe
 			slog.Error("DHCP: HandleDiscover error", "mac", mac, "error", err)
 			return
 		}
-		s.sendResponse(resp, msg, addr, conn, serverIP)
+		s.sendResponse(resp, msg, addr, conn, ifaceName, serverIP)
 
 	case dhcpv4.MessageTypeRequest:
 		resp, err := s.HandleRequest(msg, ifaceName, serverIP)
@@ -865,7 +984,7 @@ func (s *Server) handleMessage(msg *dhcpv4.DHCPv4, addr net.Addr, conn net.Packe
 			// server, or the state requires silence (RFC 2131 §4.3.2).
 			return
 		}
-		s.sendResponse(resp, msg, addr, conn, serverIP)
+		s.sendResponse(resp, msg, addr, conn, ifaceName, serverIP)
 
 	case dhcpv4.MessageTypeRelease:
 		if err := s.HandleRelease(msg); err != nil {
@@ -883,7 +1002,7 @@ func (s *Server) handleMessage(msg *dhcpv4.DHCPv4, addr net.Addr, conn net.Packe
 			slog.Error("DHCP: HandleInform error", "mac", mac, "error", err)
 			return
 		}
-		s.sendResponse(resp, msg, addr, conn, serverIP)
+		s.sendResponse(resp, msg, addr, conn, ifaceName, serverIP)
 	}
 
 	// Log the event after processing (scope is determined within each handler).
@@ -893,7 +1012,7 @@ func (s *Server) handleMessage(msg *dhcpv4.DHCPv4, addr net.Addr, conn net.Packe
 }
 
 // sendResponse sends a DHCP response packet.
-func (s *Server) sendResponse(resp *dhcpv4.DHCPv4, req *dhcpv4.DHCPv4, addr net.Addr, conn net.PacketConn, serverIP net.IP) {
+func (s *Server) sendResponse(resp *dhcpv4.DHCPv4, req *dhcpv4.DHCPv4, addr net.Addr, conn net.PacketConn, ifaceName string, serverIP net.IP) {
 	// Determine destination.
 	var dest net.Addr
 	if req.GatewayIPAddr != nil && !req.GatewayIPAddr.IsUnspecified() {
@@ -919,8 +1038,9 @@ func (s *Server) sendResponse(resp *dhcpv4.DHCPv4, req *dhcpv4.DHCPv4, addr net.
 	}
 
 	data := resp.ToBytes()
-	if _, err := conn.WriteTo(data, dest); err != nil {
-		slog.Error("DHCP server: failed to send response", "dest", dest, "error", err)
+	if err := writeResponse(conn, data, dest, ifaceName, serverIP); err != nil {
+		slog.Error("DHCP server: failed to send response", "dest", dest,
+			"interface", ifaceName, "source", serverIP, "error", err)
 	}
 }
 

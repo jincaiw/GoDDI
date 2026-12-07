@@ -29,21 +29,21 @@ func TestSendAuthorizationGuardBlocksAllReplies(t *testing.T) {
 	srvIP := net.IPv4(10, 77, 3, 1)
 
 	// No guard installed: historical single-node behaviour is unchanged.
-	s.sendResponse(req, req, addr, conn, srvIP)
+	s.sendResponse(req, req, addr, conn, "eth0", srvIP)
 	if got := conn.count(); got != 1 {
 		t.Fatalf("no guard: writes = %d, want 1", got)
 	}
 
 	// Guard present and allowing: still exactly one write.
 	s.SetSendAuthorizationGuard(func() error { return nil })
-	s.sendResponse(req, req, addr, conn, srvIP)
+	s.sendResponse(req, req, addr, conn, "eth0", srvIP)
 	if got := conn.count(); got != 2 {
 		t.Fatalf("allowing guard: writes = %d, want 2", got)
 	}
 
 	// Guard denies: no write at all, and no NAK written by this path.
 	s.SetSendAuthorizationGuard(func() error { return errors.New("write authority revoked") })
-	s.sendResponse(req, req, addr, conn, srvIP)
+	s.sendResponse(req, req, addr, conn, "eth0", srvIP)
 	if got := conn.count(); got != 2 {
 		t.Fatalf("denied guard: writes = %d, want unchanged 2", got)
 	}
@@ -64,9 +64,9 @@ func TestSendAuthorizationIsRecheckedPerPacket(t *testing.T) {
 		}
 		return nil
 	})
-	s.sendResponse(req, req, addr, conn, srvIP)
+	s.sendResponse(req, req, addr, conn, "eth0", srvIP)
 	authorized = false
-	s.sendResponse(req, req, addr, conn, srvIP)
+	s.sendResponse(req, req, addr, conn, "eth0", srvIP)
 	if got := conn.count(); got != 1 {
 		t.Fatalf("writes = %d, want 1 (second packet must be withheld)", got)
 	}
