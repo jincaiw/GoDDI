@@ -2890,3 +2890,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 过期时间读真实 session，CSRF token 用与中间件校验**相同的 key 与 sessionID** 生成；响应带 `Cache-Control: no-store`（含 CSRF token）。
 - `mfaRequired=false`、`challengeId=null`，与契约 allOf 对 authenticated 的要求一致——产品无 preauth/challenge 阶段可供本端点报告。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4802 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ea. V3.8 丢弃草稿接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `DELETE /api/v2/config/drafts/{id}`（累计 50 个操作）。
+- **已发布草稿是审计记录，不是草稿**：删除会抹掉到其产生 revision 的链接。为此 `config_drafts` 新增 `published_revision`（迁移 056），发布时登记。
+- v2 视图仅在真实值存在时报 `state=published` 与 revision；**仅验证过的草稿从未发布，仍报 validated**。
+- 未发布草稿 204 丢弃；已发布草稿 409 且保留。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4804 通过 / 0 失败 / 1 个 race-only 跳过**。
