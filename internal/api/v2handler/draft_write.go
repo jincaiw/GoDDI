@@ -1,0 +1,153 @@
+package v2handler
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/jincaiw/GoDDI/internal/api/v2contract"
+)
+
+// idempotentResult is a recorded response to a retried mutation.
+type idempotentResult struct {
+	Status  int
+	Body    []byte
+	Headers map[string]string
+}
+
+// findIdempotent reads a previous result for a key. A key that was never seen
+// returns (nil, nil).
+func findIdempotent(db *sql.DB, scope, key string) (*idempotentResult, error) {
+	var status int
+	var body []byte
+	err := db.QueryRow(
+		`SELECT status, response FROM v2_idempotency WHERE scope = ? AND key = ?`,
+		scope, key).Scan(&status, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &idempotentResult{Status: status, Body: body}, nil
+}
+
+// saveIdempotent records a result. A concurrent retry that saved first keeps
+// its result: the INSERT is a no-op on conflict, so both callers return the
+// same answer and the command ran once.
+func saveIdempotent(db *sql.DB, scope, key string, status int, body []byte) error {
+	_, err := db.Exec(`
+		INSERT INTO v2_idempotency (scope, key, status, response)
+		VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO NOTHING`,
+		scope, key, status, body)
+	return err
+}
+
+// createDraftRequest is the POST /config/drafts body.
+type createDraftRequest struct {
+	BaseRevision string `json:"baseRevision"`
+	Label        string `json:"label"`
+}
+
+// CreateDraft handles POST /config/drafts.
+//
+// The idempotency key is the contract's retry guard: a client that reuses the
+// same key with the same input gets the same draft back, never a second one.
+// The key is stored before the response is written, so a retry after a crash
+// still finds it.
+func CreateDraft(w http.ResponseWriter, r *http.Request) {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	svc := draftService()
+	if svc == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration drafts are not available")
+		return
+	}
+	db := controlDBForDrafts()
+	if db == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "the control-plane store is not available")
+		return
+	}
+	scope := "post-config-drafts"
+	if prior, err := findIdempotent(db, scope, key); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the idempotency record failed")
+		return
+	} else if prior != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Idempotency-Replayed", "true")
+		w.WriteHeader(prior.Status)
+		_, _ = w.Write(prior.Body)
+		return
+	}
+
+	var body createDraftRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body with baseRevision and label is required")
+		return
+	}
+	base, err := strconv.ParseInt(strings.TrimSpace(body.BaseRevision), 10, 64)
+	if err != nil || base < 0 {
+		writeV2Error(w, http.StatusBadRequest, "baseRevision must be a canonical non-negative decimal")
+		return
+	}
+	if strings.TrimSpace(body.Label) == "" || len(body.Label) > 128 {
+		writeV2Error(w, http.StatusBadRequest, "label must be 1-128 characters")
+		return
+	}
+	rt := strings.TrimSpace(r.URL.Query().Get("resourceType"))
+	rid := strings.TrimSpace(r.URL.Query().Get("resourceId"))
+	if rt == "" || rid == "" {
+		writeV2Error(w, http.StatusBadRequest, "resourceType and resourceId are required")
+		return
+	}
+
+	// A draft starts empty: the contract's create body has no content field,
+	// and content is supplied by the resource edit that names this draft.
+	d, err := svc.Create(rt, rid, base, json.RawMessage(`{}`), body.Label)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, fmt.Sprintf("creating the draft failed: %v", err))
+		return
+	}
+	payload, err := json.Marshal(v2Draft(svc, d))
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the draft failed")
+		return
+	}
+	if err := saveIdempotent(db, scope, key, http.StatusCreated, payload); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "recording the idempotency key failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Draft-ETag", d.ETag())
+	w.Header().Set("Location", "/api/v2/config/drafts/"+d.ID)
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write(payload)
+}
+
+// mustV2Problem converts a contract field error to a wire problem.
+func mustV2Problem(err error) v2contract.Problem {
+	var fe *v2contract.FieldError
+	if errors.As(err, &fe) {
+		return fe.Problem()
+	}
+	return v2contract.Problem{
+		Type: "about:blank", Status: http.StatusInternalServerError,
+		Title: http.StatusText(http.StatusInternalServerError),
+		Code:  "INTERNAL_ERROR", RequestID: "",
+	}
+}
+
+// controlDBForDrafts returns the control-plane DB the draft service uses.
+func controlDBForDrafts() *sql.DB {
+	if svc := draftService(); svc != nil {
+		return svc.DB()
+	}
+	return nil
+}

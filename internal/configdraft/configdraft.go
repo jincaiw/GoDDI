@@ -355,3 +355,8 @@ func (s *Service) ValidationsFor(draftID string) ([]Validation, error) {
 	}
 	return out, rows.Err()
 }
+
+// DB exposes the store handle for callers that must write auxiliary records
+// (such as the v2 idempotency key) in the same database. It is read-only in
+// the sense that it hands out the handle; callers must not close it.
+func (s *Service) DB() *sql.DB { return s.db }
