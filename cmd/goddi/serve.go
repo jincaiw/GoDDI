@@ -41,6 +41,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/dns/client"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssec"
+	"github.com/jincaiw/GoDDI/internal/dns/dnsview"
 	"github.com/jincaiw/GoDDI/internal/dns/dynamic_update"
 	"github.com/jincaiw/GoDDI/internal/dns/filter"
 	"github.com/jincaiw/GoDDI/internal/dns/forwarder"
@@ -395,8 +396,22 @@ func runServer(configPath string) error {
 	// Declared here so the periodic secondary refresh can be started after the
 	// background context exists, further down.
 	var secondarySync *transfer.SecondarySync
+	// viewStore is shared with the data-plane apply callback so a published
+	// view change is picked up when the DNS domain is applied.
+	var viewStore *dnsview.Store
 	if servesDNS {
 		dnsSrv = dnsserver.New(cfg, dnsCache, filterEngine, fwdGroup, condManager, queryLog, zoneStore)
+
+		// Split-horizon views. A load failure is logged but does not stop the
+		// server: with no views loaded the resolver answers every zone as
+		// before, which is safer than refusing to serve DNS because a view
+		// table could not be read.
+		viewStore = dnsview.NewStore()
+		if err := viewStore.Load(dnsDataDB); err != nil {
+			slog.Warn("dns_server: could not load views; serving without view restrictions",
+				"error", err)
+		}
+		dnsSrv.SetViewStore(viewStore)
 
 		// Query rate limiting (QPS + RRL). Values can be hot-updated via
 		// the dns_rate_limit_qps setting.
@@ -509,6 +524,11 @@ func runServer(configPath string) error {
 					}
 					if d == dataplane.DomainDNS {
 						zoneStore.ReloadNow()
+						if viewStore != nil {
+							if err := viewStore.Load(dnsDataDB); err != nil {
+								slog.Warn("dns_server: could not reload views", "error", err)
+							}
+						}
 						if len(changedPrimaryZones) > 0 {
 							zonesToNotify := append([]string(nil), changedPrimaryZones...)
 							go func() {
