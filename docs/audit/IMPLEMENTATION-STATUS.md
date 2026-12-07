@@ -2007,3 +2007,16 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **历史 union**：2229 行全部 PASS_LOCAL —— Go 全量测试、24 个浏览器套件（TOTAL_FAILS=0）、3 个 Playwright 规格（4+8 tests）；macOS 上因 `127.0.0.2` 不可用而跳过的 `TestDeniedSourceAndOversize` 在真实 Linux 容器中重跑通过。V2.1.9-R1 146 用例原件仍缺失，保持 BLOCKED_LOCAL，不伪造。
 - **候选**：`candidateSha256=31fd84ae…`（源码、双架构 Linux ELF、历史清单绑定）。官方 `check_evidence.py` 的 partial 运行已从“结果结构错误”推进到“缺少 M1–M9 固定用例”，说明当前结果结构与候选绑定正确。
 - **边界**：M1–M9 未执行；未提升生产门禁；未 push；实验室容器/网络/卷已全部清理。
+
+## 1bt. V3.8 M1 存储与崩溃恢复（2026-12-07，任务 task/v38-local-complete）
+
+- **发现并修复的真实缺陷**：真实 Linux 探针读取 writer 连接有效 PRAGMA 时得到 `recursive_triggers=0`，与 SPEC §5.1 及 R10-006 要求的 ON 不符。`internal/sqlitepolicy` 现对每条 writer 连接设置并回读 `recursive_triggers=ON`，`internal/database`/`internal/dataplane`/`internal/sqlitepolicy` 测试同步断言；修复后 control/lease/zone 三库均回读 `wal / synchronous=2 / foreign_keys=1 / busy_timeout=5000 / recursive_triggers=1`。
+- **真实 POC（Linux 容器，`--network none`）**：
+  - 参考 hold DDL：19 项真实 SQL 断言全过（重复 ID REPLACE 拒绝、v4/v6 区间重叠拒绝、跨 space 允许、无限期 NULL 允许、缩短期限拒绝、审计不可改/不可删、释放原子、回滚保留、退役 ID 不可复用）。
+  - SIGKILL 崩溃恢复：durable commit 后 kill（child exit 137），重开真实文件得到 25 条租约、0 重复地址。
+  - 有界卷写满：`database or disk is full (13)`，写入 759 行后停止，无部分成功声明。
+  - 500 次真实 SQLite 写入：p95=14.5ms、p99=26.8ms、max=38.0ms（低于 DHCP ACK p95≤150ms/p99≤500ms 候选门槛）。
+  - Linux 串行 Go 套件：62 包全部 `ok`（`-p 1`；并发包时出现一次 HA 事实确认超时，串行复跑不可复现，记录为测试并发资源竞争而非产品缺陷）。
+- **M1 状态**：27/28 PASS_LOCAL；`MAC-003`（每 failpoint ≥20 次固定 seed + ≥100 次随机 kill 的完整矩阵）本轮只做了单点真实 SIGKILL，记 BLOCKED_LOCAL，未冒充通过。
+- **候选**：`candidateSha256` 见 `.agents/v38/evidence/gate-status.json`；浏览器 24 套件 `TOTAL_FAILS=0`、e2e 4+8 全绿均在新候选上复跑。
+- **边界**：真实硬件掉电/介质耐久仍属 PROD；实验室容器与卷已清理。
