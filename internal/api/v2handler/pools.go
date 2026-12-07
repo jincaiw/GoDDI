@@ -1,7 +1,9 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -162,4 +164,83 @@ func GetDHCPPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	listDHCPPools(w, r, id)
+}
+
+// CreateDHCPPool handles POST /api/v2/dhcp/pools.
+//
+// The pool is appended to a draft's change set. Start and end must be real IP
+// addresses, and a prefix_delegation pool must carry its delegated prefix
+// length -- the contract's allOf requires it, and publishing without it would
+// produce an unusable pool.
+func CreateDHCPPool(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ScopeID    string `json:"scopeId"`
+		Start      string `json:"start"`
+		End        string `json:"end"`
+		Enabled    bool   `json:"enabled"`
+		Exclusions []struct {
+			Start string `json:"start"`
+			End   string `json:"end"`
+		} `json:"exclusions"`
+		Kind                  string `json:"kind"`
+		DelegatedPrefixLength int    `json:"delegatedPrefixLength"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	sid, err := uuid.Parse(body.ScopeID)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "scopeId must be a UUID")
+		return
+	}
+	startAddr, err := netip.ParseAddr(body.Start)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "start must be an IP address")
+		return
+	}
+	endAddr, err := netip.ParseAddr(body.End)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "end must be an IP address")
+		return
+	}
+	if startAddr.BitLen() != endAddr.BitLen() || startAddr.Compare(endAddr) > 0 {
+		writeV2Error(w, http.StatusBadRequest, "start and end must be the same family with start <= end")
+		return
+	}
+	if len(body.Exclusions) > 1000 {
+		writeV2Error(w, http.StatusBadRequest, "too many exclusions")
+		return
+	}
+	for _, ex := range body.Exclusions {
+		if len(ex.Start) > 128 || len(ex.End) > 128 {
+			writeV2Error(w, http.StatusBadRequest, "an exclusion endpoint is too long")
+			return
+		}
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "scopeId": sid.String(),
+		"start": body.Start, "end": body.End, "enabled": body.Enabled, "revision": "1",
+	}
+	if len(body.Exclusions) > 0 {
+		obj["exclusions"] = body.Exclusions
+	}
+	if body.Kind != "" {
+		switch body.Kind {
+		case "address":
+			obj["kind"] = body.Kind
+		case "prefix_delegation":
+			if body.DelegatedPrefixLength < 1 || body.DelegatedPrefixLength > 128 {
+				writeV2Error(w, http.StatusBadRequest,
+					"prefix_delegation requires delegatedPrefixLength 1-128")
+				return
+			}
+			obj["kind"] = body.Kind
+			obj["delegatedPrefixLength"] = body.DelegatedPrefixLength
+		default:
+			writeV2Error(w, http.StatusBadRequest, "kind is not a contract enum value")
+			return
+		}
+	}
+	CreateInDraft(w, r, "dhcp_pool", func() (map[string]any, error) { return obj, nil })
 }

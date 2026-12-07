@@ -1,7 +1,9 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -144,4 +146,117 @@ func GetDHCPScope(w http.ResponseWriter, r *http.Request) {
 		scope.DirectInterfaces = []string{iface}
 	}
 	writeV2JSON(w, http.StatusOK, scope)
+}
+
+// CreateDHCPScope handles POST /api/v2/dhcp/scopes.
+//
+// The scope is appended to a draft's change set; the live table is untouched
+// until validate and publish. Numeric ranges and the ddnsMode enum are checked
+// here so a draft cannot carry a scope the publish path would reject.
+func CreateDHCPScope(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SubnetID          string   `json:"subnetId"`
+		Name              string   `json:"name"`
+		LeaseSeconds      int      `json:"leaseSeconds"`
+		Enabled           bool     `json:"enabled"`
+		RelayCidrs        []string `json:"relayCidrs"`
+		DirectInterfaces  []string `json:"directInterfaces"`
+		T1Seconds         int      `json:"t1Seconds"`
+		T2Seconds         int      `json:"t2Seconds"`
+		PreferredLifetime int      `json:"preferredLifetimeSeconds"`
+		ServerIdentifier  string   `json:"serverIdentifier"`
+		DDNSMode          string   `json:"ddnsMode"`
+		DDNSZoneID        string   `json:"ddnsZoneId"`
+		DDNSReverseZoneID string   `json:"ddnsReverseZoneId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	sid, err := uuid.Parse(body.SubnetID)
+	if err != nil {
+		writeV2Error(w, http.StatusBadRequest, "subnetId must be a UUID")
+		return
+	}
+	if strings.TrimSpace(body.Name) == "" || len(body.Name) > 4096 {
+		writeV2Error(w, http.StatusBadRequest, "name must be 1-4096 characters")
+		return
+	}
+	if body.LeaseSeconds < 300 || body.LeaseSeconds > 86400 {
+		writeV2Error(w, http.StatusBadRequest, "leaseSeconds must be 300-86400")
+		return
+	}
+	if len(body.RelayCidrs) > 1000 || len(body.DirectInterfaces) > 64 {
+		writeV2Error(w, http.StatusBadRequest, "a list exceeds the contract max items")
+		return
+	}
+	for _, c := range body.RelayCidrs {
+		if _, err := netip.ParsePrefix(c); err != nil {
+			writeV2Error(w, http.StatusBadRequest, "a relay CIDR is invalid")
+			return
+		}
+	}
+	for _, i := range body.DirectInterfaces {
+		if len(i) < 1 || len(i) > 128 {
+			writeV2Error(w, http.StatusBadRequest, "a direct interface is invalid")
+			return
+		}
+	}
+	if body.T1Seconds < 0 || body.T1Seconds > 86400 ||
+		body.T2Seconds < 0 || body.T2Seconds > 86400 ||
+		body.PreferredLifetime < 0 || body.PreferredLifetime > 86400 {
+		writeV2Error(w, http.StatusBadRequest, "a timer is out of range")
+		return
+	}
+	if len(body.ServerIdentifier) > 128 {
+		writeV2Error(w, http.StatusBadRequest, "serverIdentifier is too long")
+		return
+	}
+	if body.DDNSMode != "" {
+		switch body.DDNSMode {
+		case "disabled", "server", "negotiated":
+		default:
+			writeV2Error(w, http.StatusBadRequest, "ddnsMode is not a contract enum value")
+			return
+		}
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "subnetId": sid.String(), "name": body.Name,
+		"leaseSeconds": body.LeaseSeconds, "enabled": body.Enabled, "revision": "1",
+	}
+	if len(body.RelayCidrs) > 0 {
+		obj["relayCidrs"] = body.RelayCidrs
+	}
+	if len(body.DirectInterfaces) > 0 {
+		obj["directInterfaces"] = body.DirectInterfaces
+	}
+	if body.T1Seconds > 0 {
+		obj["t1Seconds"] = body.T1Seconds
+	}
+	if body.T2Seconds > 0 {
+		obj["t2Seconds"] = body.T2Seconds
+	}
+	if body.PreferredLifetime > 0 {
+		obj["preferredLifetimeSeconds"] = body.PreferredLifetime
+	}
+	if body.ServerIdentifier != "" {
+		obj["serverIdentifier"] = body.ServerIdentifier
+	}
+	if body.DDNSMode != "" {
+		obj["ddnsMode"] = body.DDNSMode
+	}
+	for _, pair := range []struct{ key, val string }{
+		{"ddnsZoneId", body.DDNSZoneID},
+		{"ddnsReverseZoneId", body.DDNSReverseZoneID},
+	} {
+		if pair.val != "" {
+			v, err := uuid.Parse(pair.val)
+			if err != nil {
+				writeV2Error(w, http.StatusBadRequest, pair.key+" must be a UUID")
+				return
+			}
+			obj[pair.key] = v.String()
+		}
+	}
+	CreateInDraft(w, r, "dhcp_scope", func() (map[string]any, error) { return obj, nil })
 }
