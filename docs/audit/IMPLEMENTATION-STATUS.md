@@ -2500,3 +2500,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **修复**：`startDoTWithListener` 用 `tls.NewListener` 包装。**DoH 不受影响**（经 `http.Server.ServeTLS`，其自身会包装）。
 - **测试**：DoT 与 DoH 各自完成**真实握手并应答真实查询**；且各有一个测试证明**无信任锚的客户端被拒**——若监听器照答，会给人「信道已认证」的错觉。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4657 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1d1. V3.8 各类型 RDATA 端到端断言（2026-12-08，任务 task/v38-local-complete）
+
+- **T006/T010/T107**：既有覆盖只断言「有应答」，不断言**应答正确**。编码器若发出零 MX preference 或错误 SRV port，这类测试照样通过，而邮件会静默停止投递。
+- **实现**：每种类型均经**真实 pack/unpack 往返**后断言客户端实际收到的内容——A/AAAA 地址、MX preference 与目标、CNAME 目标、SRV priority/weight/port/target、TXT 字符串、SOA 名称与各计时器。
+- **否定应答**：NXDOMAIN 必须携带 SOA（否则解析器无法按正确时长缓存）；存在的名字查询其没有的类型必须是 **NODATA 而非 NXDOMAIN**——弄错会让解析器为存在的名字缓存「不存在」。
+- **委派**：子区 NS 以 referral 返回且不置 AA。
+- **开发中确认的存储契约**：preference/weight/port 存于**独立列**，`value` 只存目标；记录名必须为 FQDN。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4667 通过 / 0 失败 / 1 个 race-only 跳过**。
