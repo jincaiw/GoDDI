@@ -2131,3 +2131,12 @@ TLS 为**可选**（nil=旧明文+token，兼容既有部署）；生产环境�
 - **开发中修正**：库 API 与我最初的假设不同（`AddOption` 而非 `Add`、`MessageOptions` 访问器、`DUID.ToBytes()`、`OptRequestedOption(...)`、`OptionUnicast`），以及一个 `iana` 变量遮蔽包名的编译错误。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4472 通过 / 0 失败 / 1 个 race-only 跳过**。
 - **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。处理器已就绪，但**尚未**在隔离 netns 中用真实 `udhcpc6` 取证，因此 `T032`/`ORB-008`/`R9-011`/`R11-022` 仍是 BLOCKED。
+
+## 1c3. V3.8 DHCPv6 服务接入（2026-12-07，任务 task/v38-local-complete）
+
+- **配置门**：新增 `dhcp_v6`（`enabled/interfaces/lab_only/trusted_relay_link_cidrs`），默认关闭。`Config.Validate` 在启用时强制：显式 `lab_only=true`、显式接口、`lease_store != wal`（WAL/MemoryIndex 当前仅 IPv4）。测试覆盖四项拒绝/接受。
+- **真实监听**：`server6.ListenAndServe` 绑定标准端口 UDP 547，加入 `ff02::1:2` 与 `ff05::1:3`，用 `ipv6.ControlMessage` 的到达接口作为唯一回复接口；不可解析报文丢弃计数，不向伪造源反射错误。
+- **SQL Store**：`server6.SQLStore` 从 `dhcp_v6_pools` 加载池，用 `v6pool`/`v6alloc` 决策，绑定写入 `dhcp_v6_bindings`。测试用迁移同形真实表验证加载、分配、提交、回读与释放。
+- **启动接线**：仅在角色 DHCP + 显式 lab 开关时构造并启动；日志明确警告「不是生产放行」。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4474 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **M2 状态不变（诚实）**：30/71 PASS_LOCAL、41 BLOCKED_LOCAL。代码路径已就绪但**尚未**在隔离 netns 中用真实 `udhcpc6` 取证，因此四个 DHCPv6 子用例仍为 BLOCKED。
