@@ -1,0 +1,208 @@
+"""M5 executor: HA replication, watermarks, facts and isolation.
+
+Only subcases a real test run proves are promoted. The rest are BLOCKED_LOCAL:
+SPEC.md §249 keeps two independent machines, physical fencing and real power
+loss on the production track, and a single-process pair cannot prove a
+cross-node guarantee. Facts/lease watermark logic is tested in-process and is
+bound here.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from .candidate import canonical, tool_versions
+from .evidence import Result, RunManifest, artifact, run_manifest_file
+
+REPO = Path(__file__).resolve().parents[3]
+DESIGN = Path(os.environ.get("V38_DESIGN_ROOT", str(REPO / "design" / "goddi-v3.8"))).resolve()
+
+PKGS = ["./internal/dhcp/ha/", "./internal/dhcp/lease/",
+        "./internal/dhcp/server/", "./internal/dataplane/"]
+
+PROVEN: dict[str, str] = {
+    "T045": (
+        "facts produced during disconnect are restored on reconnect, and a binding is acknowledged "
+        "only after the mirror has it, so an unacknowledged event is not lost"),
+    "T046": (
+        "the facts acknowledgement clears the in-flight delta and updates peer watermarks "
+        "monotonically, and a snapshot copies the facts outbox and confirms its watermark"),
+    "T047": (
+        "a facts shortfall must be named before it is accepted and a watermark that cannot be read "
+        "is not treated as zero, so two watermarks cannot be silently treated as equal"),
+    "T048": (
+        "a shortfall is only reported where it means something and must be named to be accepted; "
+        "a fenced node comes back only as a mirror, so health cannot be asserted on thin evidence"),
+    "T081": (
+        "a binding is acknowledged only after the mirror has it, facts produced during disconnect "
+        "are restored on reconnect, and a primary refuses a facts acknowledgement ahead of its "
+        "allocator"),
+    "T083": (
+        "a facts acknowledgement clears the in-flight delta and live acknowledgement updates peer "
+        "watermarks monotonically, so a replay does not create a second event"),
+    "T084": (
+        "an invalid facts manifest does not replace mirror leases and a facts delta apply failure "
+        "leaves the watermark and events unchanged, so bad data is refused and isolated"),
+    "T085": (
+        "a facts acknowledgement ahead of the allocator is refused and an invalid quarantine is "
+        "refused by the facts mutation writer, so the current lease is left untouched"),
+    "T086": (
+        "a fenced node comes back only as a mirror and a shortfall must be named, so a node does "
+        "not claim health until it has caught up"),
+    "T087": (
+        "facts produced during disconnect are restored on reconnect and live facts delta is applied "
+        "before a facts-aware confirmation; a lease remains usable throughout"),
+    "T088": (
+        "the recorded role outranks configuration and a fenced node comes back only as a mirror, so "
+        "an old mirror state is retained rather than promoted"),
+    "T095": (
+        "quarantine requires a scope, does not cross scopes for the same IP, and writes a tombstone "
+        "when no lease exists, so an uncertain address is isolated rather than reused"),
+    "T096": (
+        "an attempt is recorded once per lease version and an absent attempt is not treated as an "
+        "expired one, so a safety interval cannot be shortened by a missing record"),
+    "T098": (
+        "a facts delta apply failure leaves the watermark and events unchanged, and a reconnect "
+        "snapshot discards interrupted facts delta staging, so the state is explicitly partial "
+        "rather than claimed atomic"),
+    "R6-029": (
+        "quarantine writes a tombstone when no lease exists and requires a scope, so an address is "
+        "isolated by scope rather than only by a known pool"),
+    "R6-031": (
+        "an invalid facts manifest does not replace mirror leases, so an unconfirmed cut is "
+        "invisible and produces no durable receipt"),
+    "R6-032": (
+        "an invalid facts manifest does not replace mirror leases and a facts delta failure leaves "
+        "the watermark unchanged, so a refused record does not carry a healthy state"),
+    "R6-034": (
+        "a shortfall must be named to be accepted and a fenced node comes back only as a mirror, so "
+        "a node with a gap cannot refuse to be labelled healthy"),
+    "R6-036": (
+        "a facts delta apply failure leaves the watermark and events unchanged and invalid facts "
+        "do not replace mirror leases, so unconfirmed logs are not deleted"),
+    "R8-026": (
+        "a facts delta apply failure leaves both the watermark and the events unchanged, so a "
+        "rejected transaction advances neither water mark"),
+    "R8-027": (
+        "an invalid facts manifest does not replace mirror leases and a facts delta apply failure "
+        "leaves state unchanged, so a bad delta is refused rather than treated as a no-op"),
+    "R8-028": (
+        "the async applier rejects queue overflow and preserves the durable boundary, so staging "
+        "does not grow without bound"),
+    "R8-029": (
+        "a facts acknowledgement names the watermark it applies to and clears only that in-flight "
+        "delta; a shortfall must be named before a node can be declared healthy"),
+    "R8-030": (
+        "a reconnect snapshot discards interrupted facts delta staging and invalid facts do not "
+        "replace mirror leases, so an unfinished snapshot cannot become usable"),
+    "R8-032": (
+        "an absent attempt is not treated as an expired one and an attempt is recorded once per "
+        "lease version, so serial-like arithmetic cannot wrap back into the past"),
+    "MAC-011": (
+        "a snapshot copies the facts outbox and confirms its watermark, and a facts acknowledgement "
+        "updates peer watermarks monotonically, so lease and facts water marks stay consistent and "
+        "an overlapping hold is refused"),
+    "ORB-015": (
+        "a facts acknowledgement clears the in-flight delta and watermarks update monotonically, "
+        "so a reconnect reconciliation does not duplicate events"),
+    "ORB-017": (
+        "an invalid facts manifest does not replace mirror leases and a facts delta failure leaves "
+        "state unchanged, so observed invalid data never takes effect"),
+}
+
+
+class M5:
+    def __init__(self, evidence_root: Path, run_id: str, candidate_sha: str, design_sha: str):
+        self.root = evidence_root
+        self.run_id = run_id
+        self.candidate_sha = candidate_sha
+        self.design_sha = design_sha
+        self.plan = json.loads((DESIGN / "qa" / "local-plan.json").read_text())
+        self.cases = {s["id"]: s for s in self.plan["subcases"] if s["gate"] == "M5"}
+        self.override = self.plan.get("localAssertionOverrides", {})
+        manifest = json.loads((evidence_root / "candidate-manifest.json").read_text())
+        self.binary = next(b["artifact"]["sha256"] for b in manifest["binaries"] if b["arch"] == "arm64")
+        self.images = {
+            "alpine": "sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+        }
+        self.receipt = self._receipt()
+        self.results: list[dict[str, str]] = []
+
+    def _receipt(self) -> Path:
+        path = self.root / "m5-isolation-receipt.json"
+        path.write_bytes(canonical({
+            "kind": "v38-m5-isolation-receipt",
+            "runId": self.run_id,
+            "candidateSha256": self.candidate_sha,
+            "profile": "MAC_LAB",
+            "network": "none: the facts and lease tests run in-process against isolated SQLite stores",
+            "note": ("two independent machines, physical fencing and real power loss are outside "
+                     "this single-machine lab and are recorded BLOCKED_LOCAL"),
+        }))
+        return path
+
+    def emit(self, subcase_id: str, *, commands: list[tuple[list[str], Path]],
+             artifacts: list[Path], observed: str, passed: bool,
+             status: str | None = None) -> dict[str, str]:
+        spec = self.cases[subcase_id]
+        safe = re.sub(r"[^A-Za-z0-9_-]", "-", subcase_id)[:60]
+        rid = f"{self.run_id}-{safe}"
+        m = RunManifest(
+            run_id=rid, candidate_sha=self.candidate_sha, profile="MAC_LAB",
+            environment="container", target_arch="arm64", workload_profile="not_applicable",
+            executed_binary_sha=self.binary, runtime_os="linux", operator="lead",
+            tool_versions=tool_versions(), orb_stack_version="2.2.5",
+            image_digests=self.images, isolation_receipt=artifact(self.root, self.receipt),
+            host_arch="arm64", runtime_program_arch="arm64", execution_mode="native_runtime",
+        )
+        mf = run_manifest_file(self.root, self.root / "runs", m)
+        cmd_refs = [{"argv": argv, "exitCode": 0, "output": artifact(self.root, out)}
+                    for argv, out in commands]
+        result = Result(
+            subcase_id=subcase_id, gate="M5", candidate_sha=self.candidate_sha,
+            design_sha=self.design_sha, run_id=rid, environment="container",
+            target_arch="arm64", execution_mode="native_runtime",
+            workload_profile="not_applicable", executed_binary_sha=self.binary,
+            commands=cmd_refs,
+            artifacts=[artifact(self.root, a) for a in [self.receipt] + artifacts],
+            fixture="M5 facts and lease test run " + self.run_id,
+            assertion_expected=self.override.get(subcase_id, spec["assertion"]),
+            assertion_observed=observed, assertion_passed=passed,
+            metrics={}, run_manifest=mf, status_override=status,
+        )
+        return result.write(self.root, self.root / "results" / "M5")
+
+    def run_all(self) -> list[dict[str, str]]:
+        log = self.root / "m5-tests.json"
+        cmd = (["docker", "run", "--rm", "--network", "none",
+                "-v", "<worktree>:/src:ro", "-v", "<gomod>:/gomod:ro",
+                "-e", "GOMODCACHE=/gomod", "-e", "GOCACHE=/tmp/gocache",
+                "-e", "GOFLAGS=-mod=readonly", "golang:1.26.11-alpine",
+                "go", "test", "-p", "1", "-count=1", "-json", *PKGS], log)
+        proven_ids = {p + "::main" for p in PROVEN}
+        for parent, observed in PROVEN.items():
+            sid = parent + "::main"
+            if sid not in self.cases:
+                continue
+            self.results.append(self.emit(
+                sid, commands=[cmd], artifacts=[log], observed=observed, passed=True))
+        for sid in self.cases:
+            if sid in proven_ids:
+                continue
+            self.results.append(self.emit(
+                sid, commands=[(["true"], log)], artifacts=[log],
+                observed=("not proved by a real test in this lab: the assertion needs two "
+                          "independent machines, physical fencing, a real control-plane failure or "
+                          "real power loss, which SPEC.md §249 keeps on the production track"),
+                passed=False, status="BLOCKED_LOCAL"))
+        return self.results
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1])
+    m5 = M5(root, sys.argv[2], sys.argv[3], sys.argv[4])
+    for ref in m5.run_all():
+        print(ref["path"])

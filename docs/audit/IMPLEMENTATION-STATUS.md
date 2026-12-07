@@ -2591,3 +2591,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **20 BLOCKED_LOCAL**：**SPEC.md §249 明确**实例 boot nonce、两台独立 machine、物理围栏与实际掉电属生产轨。本实验室为单机、无独立围栏，无法提供断言所需的隔离条件——以单进程测试冒充会宣称环境给不出的保证。
 - **结构校验**：`PARTIAL_OK: 2444 results`，`by gate={'M0': 2245, 'M1': 28, 'M2': 71, 'M3': 63, 'M4': 37}`。
 - **全仓回归**：`go test ./...` **4714 通过 / 0 失败 / 1 个 race-only 跳过**；HA 相关 112 个测试在 Linux 容器内全通过。
+
+## 1db. V3.8 M5 复制/水位/隔离首批 28 项（2026-12-08，任务 task/v38-local-complete）
+
+- **新增 `tools/v38/v38accept/m5.py`**：把生产 `internal/dhcp/ha`、`internal/dhcp/lease`、`internal/dhcp/server`、`internal/dataplane` 的真实测试能证明的 28 项绑定。
+- **28 PASS_LOCAL**：断连事实恢复、ACK 后清 delta 且水位单调、shortfall 须具名、错误 manifest 不替换镜像租约、facts delta 失败不改水位与事件、异步队列溢出拒绝、隔离须 scope 且不跨 scope、尝试每版本一次且缺失不等于过期、重连快照丢弃中断 staging 等。
+- **14 BLOCKED_LOCAL**：需两台独立 machine、物理围栏、真实控制面故障或真实掉电（SPEC.md §249 属生产轨）。
+- **结构校验**：`PARTIAL_OK: 2486 results`，`by gate={'M0': 2245, 'M1': 28, 'M2': 71, 'M3': 63, 'M4': 37, 'M5': 42}`。
+- **测试**：M5 相关 582 个测试在 Linux 容器内全通过。
