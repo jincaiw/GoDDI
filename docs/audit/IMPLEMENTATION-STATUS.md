@@ -2803,3 +2803,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - `pattern` 取策略的 source CIDR（产品据此匹配客户端地址）。
 - **`ipam/spaces` 未实现**：契约必需 `siteId`/`vrf`，产品既无 `ipam_sites` 表也无 `vrf` 列。**编造任一项会让响应看起来完整而数据实际不存在**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4774 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1dz. V3.8 首个 v2 写操作：创建草案 + 幂等（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/config/drafts`（累计 35 个操作），把**已存在但未接线的幂等键中间件**与**已存在但无 HTTP 面的 configdraft 服务**接通。
+- **同 key 重放返回同一草案，绝不创建第二个**。键在响应写出前存储，崩溃后重试仍能找到；INSERT 冲突时 no-op，两个并发调用者得到同一答案。
+- **契约创建体无 content 字段**：草案初始为空，内容由后续命名该草案的资源编辑提供。`resourceType`/`resourceId` 为必需 query 参数——否则可为任何资源创建无作用域草案。
+- **新增迁移 051** `v2_idempotency`（scope+key 主键，scope 防止跨端点碰撞）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4780 通过 / 0 失败 / 1 个 race-only 跳过**。
+- **边界**：169 个操作中已完成 35 个；写路径首次端到端跑通。
