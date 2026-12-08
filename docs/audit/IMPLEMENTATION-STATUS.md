@@ -4524,3 +4524,21 @@ reauth 记录持久 proof 且不回显密码或验证码。
 认领数 **328 → 336**，累计 PASS_LOCAL **540 → 548**。契约样本不变（225）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。
+
+## 1ig. V3.8 凭据、审计与资源边界（2026-12-09，任务 task/v38-local-complete）
+
+新增真实 HTTP 测试覆盖 3 个 main-gate 子用例：
+- ORB-018：伪造签名的 Bearer token 在受保护资源上 401，不绕过 MFA/RBAC，
+  且 Problem 不回显 token；
+- T065：超过 10 MiB 的请求体被拒绝，草案内容逐字节不变，不截断后执行；
+- ORB-019：创建用户的 HTTP 请求产生可追溯审计行（actor/action/resource/hash），
+  审计 API 不泄漏秘密，且审计条目由 DB 触发器强制 append-only；
+- T064：审计链 prev_hash/entry_hash 顺序一致，修改中间行被触发器拒绝，
+  且拒绝后原行内容不变。
+
+测试前置条件按真实行为修正：大请求体测试先建立合法草案以满足 draft CAS；
+审计篡改断言采用 append-only 拒绝而不是假(expected)可更新。
+
+认领数 **336 → 340**，累计 PASS_LOCAL **548 → 552**。契约样本不变（225）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。

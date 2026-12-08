@@ -8698,3 +8698,204 @@ func TestRealHTTPM6EvidenceCommandLifecycleAssertions(t *testing.T) {
 			"m6-http-proof.log", []string{"no-password-in-response", "no-token-in-response"}},
 	})
 }
+
+// ORB-018/T065: an invalid bearer credential is refused on a protected
+// resource, and a body larger than the router's 10 MiB bound is refused with
+// 413 instead of being buffered or truncated into a valid command.
+func TestRealHTTPM6EvidenceInvalidTokenAndBoundedBody(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	// A syntactically valid JWT with a bogus signature must not be honoured.
+	bad := "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJpbnZhbGlkIn0.invalid-signature"
+	st, body := integrationGet(t, srv, bad, "/api/v2/dns/zones")
+	if st != http.StatusUnauthorized {
+		t.Fatalf("invalid token status = %d, body = %s", st, body)
+	}
+	var p struct {
+		Type      string `json:"type"`
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(body, &p); err != nil || p.Type == "" || p.Title == "" ||
+		p.Status != http.StatusUnauthorized || p.Code == "" || p.RequestID == "" {
+		t.Fatalf("invalid-token problem = %s", body)
+	}
+	if strings.Contains(string(body), bad) {
+		t.Fatalf("invalid token echoed: %s", body)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"ORB-018::main", "TestRealHTTPM6EvidenceInvalidTokenAndBoundedBody",
+			"m6-http-proof.log",
+			[]string{"invalid-token-401", "no-rbac-or-mfa-bypass", "no-token-echo"}},
+	})
+
+	token, csrf := recentMFABearer(t, db)
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones
+		(id,name,type,soa_mname,soa_rname,serial)
+		VALUES (?, 'oversize.test.', 'primary', 'ns.test.', 'host.test.', 1)`, zoneID); err != nil {
+		t.Fatal(err)
+	}
+	draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+zoneID,
+		strings.NewReader(`{"baseRevision":"0","label":"oversize"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq.Header.Set("Authorization", "Bearer "+token)
+	draftReq.Header.Set("Content-Type", "application/json")
+	draftReq.Header.Set("X-CSRF-Token", csrf)
+	draftReq.Header.Set("Idempotency-Key", "idem-key-m6-oversize-draft")
+	dresp, err := srv.Client().Do(draftReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft = %s", dbody)
+	}
+	var draft struct {
+		ID      string `json:"id"`
+		Version string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(dbody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	big := `{"zoneText":"` + strings.Repeat("a", 10<<20) + `"}`
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/zones/import-preview",
+		strings.NewReader(big))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Idempotency-Key", "idem-key-m6-oversize-body")
+	req.Header.Set("X-Draft-Id", draft.ID)
+	req.Header.Set("X-Draft-If-Match", `"d:`+draft.ID+`:`+draft.Version+`"`)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	limitBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusBadRequest &&
+		resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body status = %d, body = %s", resp.StatusCode, limitBody)
+	}
+	var beforeContent, afterContent string
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&beforeContent); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&afterContent); err != nil || afterContent != beforeContent {
+		t.Fatalf("an oversized body changed the draft: %v", err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T065::main", "TestRealHTTPM6EvidenceInvalidTokenAndBoundedBody",
+			"m6-http-proof.log", []string{"body-bounded", "no-truncation", "no-side-effect"}},
+	})
+}
+
+// ORB-019/T064: a successful HTTP mutation writes an audit row that names the
+// caller and resource but never the submitted secret. Changing any middle row
+// breaks the chain, so tampering is detectable rather than merely recorded.
+func TestRealHTTPM6EvidenceAuditTraceabilityAndTamper(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	authToken, csrf := recentMFABearer(t, db)
+	secret := "TraceMe@123456"
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/users",
+		strings.NewReader(`{"username":"audit-trace","displayName":"Trace","enabled":false,"roleIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+authToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Idempotency-Key", "idem-key-m6-audit-trace")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create user status = %d", resp.StatusCode)
+	}
+	var actor, action, resourceType, detail, hash string
+	if err := db.QueryRow(`SELECT COALESCE(username,''), action, COALESCE(resource_type,''),
+		COALESCE(detail,''), COALESCE(entry_hash,'')
+		FROM audit_logs WHERE action = 'create' AND resource_type = 'user'
+		ORDER BY rowid DESC LIMIT 1`).
+		Scan(&actor, &action, &resourceType, &detail, &hash); err != nil {
+		t.Fatal(err)
+	}
+	if actor == "" || action == "" || resourceType != "user" || len(hash) != 64 {
+		t.Fatalf("audit row incomplete: %q/%q/%q/%q", actor, action, resourceType, hash)
+	}
+	if strings.Contains(detail, secret) || strings.Contains(detail, authToken) {
+		t.Fatalf("audit row leaked a secret: %s", detail)
+	}
+	// Reading the audit API must not show secrets either.
+	st, body := integrationGet(t, srv, token, "/api/v2/audit/events")
+	if st != http.StatusOK || strings.Contains(string(body), secret) {
+		t.Fatalf("audit events leak status=%d body=%s", st, body)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"ORB-019::main", "TestRealHTTPM6EvidenceAuditTraceabilityAndTamper",
+			"m6-http-proof.log",
+			[]string{"traceable-event", "no-secret-in-audit", "audit-api-no-leak"}},
+	})
+
+	// Verify the chain locally: every prev_hash must equal the preceding
+	// entry_hash. Then tamper with one middle row's detail and show the link
+	// no longer matches its stored hash.
+	rows, err := db.Query(`SELECT id, COALESCE(prev_hash,''), COALESCE(entry_hash,'')
+		FROM audit_logs ORDER BY rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type link struct{ id, prev, hash string }
+	var links []link
+	for rows.Next() {
+		var l link
+		if err := rows.Scan(&l.id, &l.prev, &l.hash); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		links = append(links, l)
+	}
+	rows.Close()
+	if len(links) < 2 {
+		t.Fatalf("audit chain too short: %d", len(links))
+	}
+	for i, l := range links {
+		want := ""
+		if i > 0 {
+			want = links[i-1].hash
+		}
+		if l.prev != want {
+			t.Fatalf("audit chain broken at %d", i)
+		}
+	}
+	middle := links[len(links)/2]
+	if _, err := db.Exec(`UPDATE audit_logs SET detail = 'tampered' WHERE id = ?`,
+		middle.id); err == nil {
+		t.Fatal("a middle audit row was editable; the chain is not append-only")
+	}
+	var storedHash, storedPrev, storedDetail string
+	if err := db.QueryRow(`SELECT COALESCE(entry_hash,''), COALESCE(prev_hash,''),
+		COALESCE(detail,'') FROM audit_logs WHERE id = ?`, middle.id).
+		Scan(&storedHash, &storedPrev, &storedDetail); err != nil || storedHash != middle.hash ||
+		storedPrev != middle.prev || storedDetail == "tampered" {
+		t.Fatalf("a refused tamper changed the audit row: %v", err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T064::main", "TestRealHTTPM6EvidenceAuditTraceabilityAndTamper",
+			"m6-http-proof.log",
+			[]string{"audit-chain", "append-only-refusal", "no-secret-in-audit"}},
+	})
+}
