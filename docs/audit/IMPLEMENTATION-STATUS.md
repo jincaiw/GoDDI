@@ -3056,3 +3056,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `POST /api/v2/ipam/subnets/{id}/ddi-draft`（累计 81 个操作）。用产品已有的 `GenerateDHCPScope` 从真实 CIDR 与可用主机范围派生 scope，追加到草案变更集并返回 job。**不激活 scope**：lease authority 在 publish 时校验 active/hold/quarantine，起草不能绕过租约约束。
 - **首版有一个真实 bug**：调用 `CreateInDraft`（它会写 201 响应）后又写 202 job——**一个请求两个响应**。已重写为直接追加草案内容。测试现断言响应体是**单一 job 对象**，防止该 bug 静默重现。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ey. V3.8 响应契约 schema 校验（2026-12-08，任务 task/v38-local-complete）
+
+- 单元测试证明字段存在，**不等于证明响应满足自身契约**：`additionalProperties:false`、enum、pattern 正是手写 handler 易错处。
+- 测试在 `V38_RESPONSE_DUMP` 设置时落盘真实响应。`contract_check.py` 从 openapi.yaml **自动提取**每个 operationId 的成功响应 schema（200/201/202，内联或 `$ref`），**schema 绝不手写**——猜测的 schema 名会把失败变成假 PASS，比不检查更糟。
+- 当前 4 个落盘响应全部满足 schema；无提取到 schema 的操作报 UNKNOWN 而非静默通过。
+- `dhcp_classes` 评估为 BLOCKED：`matchExpression` 语法与 client_class 求值接入点均未定义，建表会产生「有 class 但不影响行为」的假象，且自定义语法等于猜测协议。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
