@@ -171,3 +171,18 @@ func PatchDNSPolicy(w http.ResponseWriter, r *http.Request) {
 func PatchDHCPOption(w http.ResponseWriter, r *http.Request) {
 	PatchDraft(w, r, "dhcp_option", chiParam(r, "id"))
 }
+
+// PatchDHCPPool handles PATCH /api/v2/dhcp/pools/{id}.
+func PatchDHCPPool(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dhcp_pool", chiParam(r, "id"))
+}
+
+// PatchDNSResolver handles PATCH /api/v2/dns/resolver.
+//
+// Resolver settings are global, so the draft's resource id is "global". There
+// is no configver resolver adapter yet, so such a draft can be edited but not
+// published; refusing at publish is correct rather than writing settings the
+// normal validation path never saw.
+func PatchDNSResolver(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dns_resolver", "global")
+}
