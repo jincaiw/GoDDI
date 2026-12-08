@@ -37,6 +37,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/database"
+	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 )
 
@@ -108,7 +109,10 @@ func integrationServer(t *testing.T) (*httptest.Server, *sql.DB, string) {
 	// main does. A real HTTP test has to install them the same way, otherwise
 	// the handler answers 503 and the test proves nothing about the route.
 	prevDNS := handler.DNSServices
-	handler.DNSServices = &handler.DNSServiceContainer{DB: db, Config: cfg}
+	handler.DNSServices = &handler.DNSServiceContainer{
+		DB: db, Config: cfg,
+		Cache: cache.New(cache.Config{MaxEntries: 100, MinTTL: 1, MaxTTL: 300}),
+	}
 	prevSystem := handler.SystemServices
 	handler.SystemServices = &handler.SystemServiceContainer{DB: db}
 	prevIPAM := handler.IPAMServices
@@ -244,14 +248,21 @@ func TestRealHTTPMutationWritesAnAuditRow(t *testing.T) {
 		n, _ := resp.Body.Read(buf)
 		t.Fatalf("status = %d, body = %s", resp.StatusCode, buf[:n])
 	}
-	var count int
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM audit_logs WHERE resource_type = 'role' AND action = 'create'`).
-		Scan(&count); err != nil {
-		t.Fatalf("reading the audit log: %v", err)
+	// The row must name what changed. An audit row with an empty resource is
+	// present but useless: it cannot answer the question the trail exists for.
+	var resourceType, resourceID string
+	if err := db.QueryRow(`
+		SELECT resource_type, resource_id FROM audit_logs
+		WHERE action = 'create' ORDER BY created_at DESC LIMIT 1`).
+		Scan(&resourceType, &resourceID); err != nil {
+		t.Fatalf("reading the audit row: %v", err)
 	}
-	if count == 0 {
-		t.Fatal("the role creation wrote no audit row")
+	if resourceType == "" || resourceID == "" {
+		t.Fatalf("the audit row does not name the resource: type=%q id=%q",
+			resourceType, resourceID)
+	}
+	if resourceType != "role" {
+		t.Fatalf("audit resourceType = %q, want role", resourceType)
 	}
 }
 
@@ -268,5 +279,38 @@ func dumpResponse(t *testing.T, operationID string, body []byte) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, operationID+".json"), body, 0o644); err != nil {
 		t.Fatalf("dumping the response: %v", err)
+	}
+}
+
+// A mutation whose handler does not write its own audit row must still be
+// attributed correctly by the middleware. This exercises the v2 path parser
+// through the assembled router rather than in isolation.
+func TestRealHTTPMiddlewareAuditNamesTheV2Resource(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/cache/flush", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Idempotency-Key", "idem-key-http-flush-001")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("sending the request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	var resourceType, resourceID string
+	if err := db.QueryRow(`
+		SELECT resource_type, resource_id FROM audit_logs
+		WHERE action = 'create' ORDER BY created_at DESC LIMIT 1`).
+		Scan(&resourceType, &resourceID); err != nil {
+		t.Fatalf("reading the audit row: %v", err)
+	}
+	if resourceType == "" {
+		t.Fatal("the middleware wrote an audit row with no resource type")
 	}
 }
