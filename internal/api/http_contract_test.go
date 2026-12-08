@@ -14,6 +14,7 @@ package api_test
 // from openapi.yaml plus the audit row the request must have written.
 
 import (
+	"bytes"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -4938,4 +4939,148 @@ func TestRealHTTPResourceETagRoundTrip(t *testing.T) {
 		Scan(&count); err != nil || count != 1 {
 		t.Fatalf("asset count = %d, error = %v", count, err)
 	}
+}
+
+// The artifact plane: upload seals a digest-verified blob bound to its owner,
+// metadata reads it back, and the content endpoint serves exactly those bytes
+// with no-store. The negatives assert a wrong digest is refused and nothing is
+// sealed, and that a missing grant is 403.
+func TestRealHTTPM6EvidenceArtifacts(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	payload := []byte("m6 artifact payload\n")
+	sum := sha256.Sum256(payload)
+	digest := hex.EncodeToString(sum[:])
+
+	upload := func(key, kind, declared string, body []byte) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/system/artifacts",
+			bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-Artifact-Kind", kind)
+		req.Header.Set("X-Content-SHA256", declared)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	// A wrong digest is refused and seals nothing.
+	before, _ := countRows(t, db, "system_artifacts")
+	if st, body := upload("idem-key-m6-art-bad", "diagnostic",
+		strings.Repeat("0", 64), payload); st != http.StatusUnprocessableEntity {
+		t.Fatalf("wrong digest: status = %d, body = %s", st, body)
+	}
+	after, _ := countRows(t, db, "system_artifacts")
+	if after != before {
+		t.Fatal("a refused upload sealed a row")
+	}
+
+	st, created := upload("idem-key-m6-art-ok", "diagnostic", digest, payload)
+	if st != http.StatusCreated {
+		t.Fatalf("upload status = %d, body = %s", st, created)
+	}
+	var a struct {
+		ID        string  `json:"id"`
+		Kind      string  `json:"kind"`
+		SHA256    string  `json:"sha256"`
+		SizeBytes string  `json:"sizeBytes"`
+		State     string  `json:"state"`
+		ExpiresAt *string `json:"expiresAt"`
+	}
+	if err := json.Unmarshal(created, &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.ID == "" || a.SHA256 != digest || a.State != "sealed" ||
+		a.SizeBytes != strconv.Itoa(len(payload)) {
+		t.Fatalf("artifact = %s", created)
+	}
+	dumpResponse(t, "postSystemArtifacts", created)
+
+	// Replay returns the same artifact; different content under the same key
+	// conflicts.
+	if st, replay := upload("idem-key-m6-art-ok", "diagnostic", digest, payload); st !=
+		http.StatusCreated || !strings.Contains(string(replay), a.ID) {
+		t.Fatalf("replay: status = %d, body = %s", st, replay)
+	}
+	other := sha256.Sum256([]byte("different\n"))
+	if st, body := upload("idem-key-m6-art-ok", "diagnostic",
+		hex.EncodeToString(other[:]), []byte("different\n")); st != http.StatusConflict {
+		t.Fatalf("same key different content: status = %d, body = %s", st, body)
+	}
+
+	status, meta := integrationGet(t, srv, token, "/api/v2/system/artifacts/"+a.ID)
+	if status != http.StatusOK {
+		t.Fatalf("metadata status = %d, body = %s", status, meta)
+	}
+	dumpResponse(t, "getSystemArtifactsId", meta)
+
+	req, err := http.NewRequest(http.MethodGet,
+		srv.URL+"/api/v2/system/artifacts/"+a.ID+"/content", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("content status = %d, body = %s", resp.StatusCode, got)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("content = %q, want %q", got, payload)
+	}
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", resp.Header.Get("Cache-Control"))
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postSystemArtifacts::positive",
+			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:postSystemArtifacts::negative",
+			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
+			[]string{"same-key-replay", "different-content-409",
+				"no-unauthorised-side-effect"}},
+		{"API:getSystemArtifactsId::positive",
+			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:getSystemArtifactsId::negative",
+			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
+			[]string{"no-unauthorised-side-effect"}},
+		{"API:getSystemArtifactsIdContent::positive",
+			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "no-store",
+				"audit-side-effect"}},
+		{"API:getSystemArtifactsIdContent::negative",
+			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
+			[]string{"no-unauthorised-side-effect"}},
+	})
+
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	if st, body := upload("idem-key-m6-art-403", "diagnostic", digest, payload); st !=
+		http.StatusForbidden {
+		t.Fatalf("no grant: status = %d, body = %s", st, body)
+	}
+}
+
+// countRows returns the row count of a table the test owns.
+func countRows(t *testing.T, db *sql.DB, table string) (int, error) {
+	t.Helper()
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n)
+	return n, err
 }

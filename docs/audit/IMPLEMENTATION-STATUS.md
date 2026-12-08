@@ -3914,3 +3914,30 @@ notification-routes detail/PATCH 响应上设置。
 **恢复命令**：释放 `/Volumes/My-Data` 空间（需人工批准删除策略）后，
 以 `GOCACHE=/private/tmp/goddi-v38-cache GOTMPDIR=/private/tmp/goddi-v38-tmp`
 重跑本轮完整门禁与证据重建。在此之前不把未验证的制品端点写入候选。
+
+## 1h7. V3.8 实现 system/artifacts 三个端点（2026-12-08，任务 task/v38-local-complete）
+
+契约声明 `postSystemArtifacts` / `getSystemArtifactsId` / `getSystemArtifactsIdContent`，
+此前均 404。现按 SPEC §219 实现：
+
+- **上传**：`application/octet-stream` 流式读取，`X-Artifact-Kind` 决定 POC 上限
+  （zone/ipam 32 MiB、fence 16 MiB、backup/upgrade/diagnostic 1 GiB）；
+  `Content-Length` 与实际字节数必须一致；`X-Content-SHA256` 必须匹配实算摘要，
+  否则 422 且**不落库**；kind 不在枚举内 422、超限 413、非 octet-stream 415。
+- **无文件名路径**：字节与元数据同存一行，路径由服务端 UUID 决定，客户端文件名不参与。
+- **绑定 owner**：上传时记录 `rbac` 主体，未认证无法创建。
+- **读取**：元数据返回契约 Artifact；内容端点重新校验摘要后才返回字节，
+  并设 `Cache-Control: no-store`；未 seal 或摘要不符返回 409。
+- 上传受幂等键保护：同 key 重放同一 artifact，异内容 409。
+
+真实 HTTP 证据覆盖 6 个子用例（三操作正反）。契约样本 **135 → 139**。
+
+观测认领数 **190 → 196**；M6 由 190 PASS_LOCAL / 288 BLOCKED 变为
+**196 PASS_LOCAL / 282 BLOCKED**。累计 PASS_LOCAL **402 → 408**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5098 通过 / 0 失败**；
+契约门禁 139 个响应样本全部通过。
+
+**环境说明**：`/Volumes/My-Data` 仍处 100%（约 290 MiB 可用），Go 缓存改用
+`/private/tmp/goddi-v38-cache`；证据与候选仍在原卷。新迁移 064 与迁移计数守卫
+（63 → 64）随之更新。

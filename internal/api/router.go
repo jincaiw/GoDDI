@@ -853,6 +853,9 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/system", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/presentation", v2handler.GetPresentation)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/time-zones", v2handler.GetTimeZoneCatalog)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/artifacts", v2handler.CreateArtifact)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/artifacts/{id}", v2handler.GetArtifact)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/artifacts/{id}/content", v2handler.GetArtifactContent)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/diagnostics", v2handler.DiagnoseSystem)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write"),
 					v2contract.DraftMutation).Patch("/presentation", v2handler.PatchPresentation)

@@ -49,8 +49,8 @@ func splitLegacyAndCurrent(t *testing.T) (legacyDir, currentDir string, legacyNa
 	// path unnoticed. 040 is the coordinator state table; 041/042 add and
 	// repair the DHCPv6 pool tables; 043 adds the scoped reservation identity
 	// map required by R11-020.
-	if len(names) != 63 {
-		t.Fatalf("this drill pins the migration split: got %d files, want 63 (25 legacy + 38 current)", len(names))
+	if len(names) != 64 {
+		t.Fatalf("this drill pins the migration split: got %d files, want 64 (25 legacy + 39 current)", len(names))
 	}
 	legacyDir = t.TempDir()
 	currentDir = t.TempDir()
