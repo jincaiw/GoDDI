@@ -4277,8 +4277,10 @@ artifactId 做 import-preview，得到 422 且 detail 指明 owner 绑定。
 真实 HTTP 测试：无 provider → 503；安装由真实数据库支撑的 provider → 200，
 断言 draftId/digest/count 规范十进制、blocked 与 reasons 一致。
 
-**认领处理**：两个 positive 子用例的断言都要求「审计副作用」，而 GET 不写审计行；
-negative 断言要求权限拒绝，本轮未测。因此**不认领**任何子用例，认领数保持 215。
-测试导出响应后契约样本 **181 → 184**。
+**认领处理（更正）**：两个 positive 子用例的断言都要求「审计副作用」，而 GET
+不写审计行，因此**不认领 positive**。两个 negative 断言仅为「schema/权限拒绝」，
+已由既有批量读负例测试在撤销读权限后真实覆盖（返回 403 Problem），故计入认领。
+最终认领 **215 → 217**（仅两个 negative），累计 PASS_LOCAL **427 → 429**。
+契约样本 **181 → 184**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 184 样本全部通过。
