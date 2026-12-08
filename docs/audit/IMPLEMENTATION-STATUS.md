@@ -4135,3 +4135,16 @@ BLOCKED 283 → 281；累计 PASS_LOCAL **407 → 409**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5104 通过 / 0 失败**；
 契约门禁 171 个响应样本全部通过。
+
+## 1hi. V3.8 补齐 reauth/logout 的普通 bearer 拒绝证据（2026-12-09，任务 task/v38-local-complete）
+
+两个认证 negative 子用例要求「schema/权限拒绝；无未授权副作用」。现用真实 HTTP 证明：
+持有有效 bearer 但**没有浏览器 session** 的调用访问 `reauth`/`logout` 时得到 403 Problem
+（四个必填字段齐全），且不能删除另一操作员已有的 session。
+
+过程中修正测试自身缺陷：为模拟受害者 session 需要先插入被 FK 引用的 user 行，
+否则 SQLite 直接拒绝 session 创建。
+
+契约样本 **171 → 173**，认领数 **200 → 202**，累计 PASS_LOCAL **412 → 414**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 173 样本全部通过。

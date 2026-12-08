@@ -5746,3 +5746,71 @@ func mustHashPassword(t *testing.T, password string) string {
 	}
 	return h
 }
+
+// Reauth and logout are browser-session operations. A service-account bearer
+// credential has no session, so it must be refused with a v2 Problem and must
+// not terminate another operator's session.
+func TestRealHTTPM6EvidenceAuthSessionNegative(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	sessMgr := auth.NewSessionManager(db)
+	otherID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users (id, username, password_hash, display_name, enabled)
+		VALUES (?, 'auth-victim', 'h', 'Victim', 1)`, otherID); err != nil {
+		t.Fatal(err)
+	}
+	raw, session, err := sessMgr.CreateSession(otherID, "127.0.0.1", "victim-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sessMgr.DeleteSession(session.ID) })
+	_ = raw
+
+	for _, tc := range []struct {
+		op, path string
+		body     string
+	}{
+		{"postAuthReauth", "/api/v2/auth/reauth",
+			`{"password":"x","code":"000000"}`},
+		{"postAuthLogout", "/api/v2/auth/logout", `{}`},
+	} {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+tc.path,
+			strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403; body = %s", tc.op, resp.StatusCode, body)
+		}
+		var problem struct {
+			Title     string `json:"title"`
+			Status    int    `json:"status"`
+			Code      string `json:"code"`
+			RequestID string `json:"requestId"`
+		}
+		if err := json.Unmarshal(body, &problem); err != nil {
+			t.Fatal(err)
+		}
+		if problem.Title == "" || problem.Status != http.StatusForbidden ||
+			problem.Code == "" || problem.RequestID == "" {
+			t.Fatalf("%s: not a valid Problem: %s", tc.op, body)
+		}
+		dumpResponse(t, "problem-"+tc.op+"-403", body)
+		if _, err := sessMgr.GetSessionByID(session.ID); err != nil {
+			t.Fatalf("%s removed another operator's session: %v", tc.op, err)
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:" + tc.op + "::negative",
+				"TestRealHTTPM6EvidenceAuthSessionNegative", "m6-http-proof.log",
+				[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+		})
+	}
+}
