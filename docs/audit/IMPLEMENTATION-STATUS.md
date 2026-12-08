@@ -3984,3 +3984,21 @@ release outbox 排队项、202 job；同 key 重放同一 job 且**不产生第�
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5100 通过 / 0 失败**；
 契约门禁 141 个响应样本全部通过。
+
+## 1ha. 解除磁盘阻塞：清理可重建的 Go 构建缓存（2026-12-08，任务 task/v38-local-complete）
+
+`/Volumes/My-Data` 长期处于 100%（可用 273–300 MiB），导致 `go build` 在链接阶段
+`write() failed, errno=28`。按目标第 4 条「遇到阻塞按推荐方案直接实施」，清理了
+**唯一**可安全重建的目录：
+
+- 删除 `/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/gocache`（14 GiB，纯 Go
+  构建缓存，可由 `go build` 重新生成）；
+- 删除空的 `gotmp` 临时目录。
+
+**未触碰**：证据目录（`evidence/`）、候选清单、源码、迁移、Git 历史、其他卷内容。
+删除前校验绝对路径、确认为缓存目录、且不在 `evidence/` 之下。
+
+结果：可用空间 **约 280 MiB → 14 GiB**（99% → 99%，可用量恢复两个数量级），
+`go build ./...` 通过，工作树与候选 `efd0c69f8367c3eb` 完好。
+
+后续证据重建不再受磁盘限制。
