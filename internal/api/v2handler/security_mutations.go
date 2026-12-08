@@ -453,6 +453,32 @@ func DeleteSecurityRole(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// scopesDelegableBy returns the resource:action permissions the caller
+// actually holds. A token may narrow those permissions but must never widen
+// them; otherwise a low-privilege operator could mint a high-privilege
+// credential and bypass the role grant.
+func scopesDelegableBy(db *sql.DB, userID string) (map[string]bool, error) {
+	rows, err := db.Query(`
+		SELECT DISTINCT p.resource || ':' || p.action
+		FROM permissions p
+		JOIN role_permissions rp ON rp.permission_id = p.id
+		JOIN user_roles ur ON ur.role_id = rp.role_id
+		WHERE ur.user_id = ?`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return nil, err
+		}
+		out[scope] = true
+	}
+	return out, rows.Err()
+}
+
 // CreateSecurityToken handles POST /api/v2/security/tokens. The cleartext is
 // returned once in the response; only its hash is stored.
 func CreateSecurityToken(w http.ResponseWriter, r *http.Request) {
@@ -511,6 +537,18 @@ func CreateSecurityToken(w http.ResponseWriter, r *http.Request) {
 	if userID == "" {
 		writeV2Error(w, http.StatusForbidden, "a browser session is required")
 		return
+	}
+	held, err := scopesDelegableBy(db, userID)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the caller's permissions failed")
+		return
+	}
+	for _, scope := range body.Scopes {
+		if !held[scope] {
+			writeV2Error(w, http.StatusForbidden,
+				"token scopes may not exceed the caller's permissions")
+			return
+		}
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {

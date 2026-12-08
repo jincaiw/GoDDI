@@ -9275,3 +9275,106 @@ func TestRealHTTPM6EvidenceLocalizedErrorParameters(t *testing.T) {
 				"no-internal-exception-or-secret"}},
 	})
 }
+
+// R6-047/R9-021: a token may narrow the caller's permissions but must not
+// widen them. A low-privilege session that only holds dns:read cannot mint a
+// token with dns:write; the refused request creates no token row.
+func TestRealHTTPM6EvidenceTokenScopeDelegation(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	readPermID := ""
+	if err := db.QueryRow(`SELECT id FROM permissions WHERE resource = 'dns' AND action = 'read'`).
+		Scan(&readPermID); err != nil {
+		t.Fatal(err)
+	}
+	userWriteID := ""
+	if err := db.QueryRow(`SELECT id FROM permissions WHERE resource = 'user' AND action = 'write'`).
+		Scan(&userWriteID); err != nil {
+		t.Fatal(err)
+	}
+	roleID, userID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO roles (id,name) VALUES (?, 'scope-read')`, roleID); err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range []string{readPermID, userWriteID} {
+		if _, err := db.Exec(`INSERT INTO role_permissions (role_id,permission_id) VALUES (?, ?)`,
+			roleID, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled) VALUES (?, 'scope-user', 'h', 'Scope', 1)`,
+		userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id,role_id) VALUES (?, ?)`,
+		userID, roleID); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessMgr := auth.NewSessionManager(db)
+	_, session, err := sessMgr.CreateSession(userID, "127.0.0.1", "scope-delegation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sessMgr.DeleteSession(session.ID) })
+	if err := v2handler.RecordRecentMFA(db, session.ID, userID, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwtMgr.GenerateToken(userID, "scope-user", []string{roleID}, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrf := csrfTokenFor(t, session.ID)
+	before, err := countRows(t, db, "api_tokens")
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(key, scopes, expectedKey string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/tokens",
+			strings.NewReader(`{"label":"scope-token","scopes":[`+scopes+
+				`],"expiresAt":"2030-01-01T00:00:00Z","sourceCidrs":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Idempotency-Key", key)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, widened := post("idem-key-m6-scope-widen", `"dns:write"`, "")
+	if st != http.StatusForbidden {
+		t.Fatalf("widening status = %d, body = %s", st, widened)
+	}
+	var p struct {
+		Status int    `json:"status"`
+		Code   string `json:"code"`
+	}
+	if err := json.Unmarshal(widened, &p); err != nil || p.Status != http.StatusForbidden ||
+		p.Code != "FORBIDDEN" {
+		t.Fatalf("widening problem = %s", widened)
+	}
+	after, err := countRows(t, db, "api_tokens")
+	if err != nil || after != before {
+		t.Fatalf("widening created a token: %v", err)
+	}
+	st, narrowed := post("idem-key-m6-scope-narrow", `"dns:read"`, "")
+	if st != http.StatusCreated {
+		t.Fatalf("narrowing status = %d, body = %s", st, narrowed)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-047::main", "TestRealHTTPM6EvidenceTokenScopeDelegation",
+			"m6-http-proof.log", []string{"scope-widening-refused", "no-token-created"}},
+		{"R9-021::main", "TestRealHTTPM6EvidenceTokenScopeDelegation",
+			"m6-http-proof.log", []string{"compatibility-cannot-bypass", "narrowing-allowed"}},
+	})
+}
