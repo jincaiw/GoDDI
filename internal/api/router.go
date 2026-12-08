@@ -669,6 +669,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 					v2contract.DraftMutation).Post("/zones", v2handler.CreateDNSZone)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/zones", v2handler.ListZones)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/zones/{id}", v2handler.GetZone)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"), v2contract.DraftMutation).Patch("/records/{id}", v2handler.PatchDNSRecord)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
 					v2contract.DraftMutation).Patch("/zones/{id}", v2handler.PatchDNSZone)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/records", v2handler.ListRecords)
@@ -677,14 +678,17 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 					v2contract.DraftMutation).Post("/forwarders", v2handler.CreateDNSForwarder)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/forwarders", v2handler.ListForwarders)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/forwarders/{id}", v2handler.GetForwarder)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"), v2contract.DraftMutation).Patch("/forwarders/{id}", v2handler.PatchDNSForwarder)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/views", v2handler.ListDNSViews)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/views/{id}", v2handler.GetDNSView)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"), v2contract.DraftMutation).Patch("/views/{id}", v2handler.PatchDNSView)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
 					v2contract.DraftMutation).Post("/policies", v2handler.CreateDNSPolicy)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
 					v2contract.DraftMutation).Post("/views", v2handler.CreateDNSView)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/policies", v2handler.ListDNSPolicies)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/policies/{id}", v2handler.GetDNSPolicy)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"), v2contract.DraftMutation).Patch("/policies/{id}", v2handler.PatchDNSPolicy)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/query-logs", v2handler.ListQueryLogs)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write")).Post("/cache/flush", v2handler.FlushDNSCache)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write")).Post("/diagnose", v2handler.DiagnoseDNS)
@@ -699,6 +703,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases/{id}", v2handler.GetDHCPLease)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options", v2handler.ListDHCPOptions)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options/{id}", v2handler.GetDHCPOption)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"), v2contract.DraftMutation).Patch("/options/{id}", v2handler.PatchDHCPOption)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/pools", v2handler.ListDHCPPools)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/pools/{id}", v2handler.GetDHCPPool)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),

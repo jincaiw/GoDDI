@@ -142,3 +142,32 @@ func PatchDHCPReservation(w http.ResponseWriter, r *http.Request) {
 func PatchIPAMAddress(w http.ResponseWriter, r *http.Request) {
 	PatchDraft(w, r, "ipam_address", chiParam(r, "id"))
 }
+
+// The resource PATCH endpoints below are thin wrappers over PatchDraft. The
+// draft CAS middleware validates X-Draft-Id and X-Draft-If-Match before they
+// run, so a stale token is refused uniformly across every resource.
+
+// PatchDNSRecord handles PATCH /api/v2/dns/records/{id}.
+func PatchDNSRecord(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dns_records", chiParam(r, "id"))
+}
+
+// PatchDNSView handles PATCH /api/v2/dns/views/{id}.
+func PatchDNSView(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dns_view", chiParam(r, "id"))
+}
+
+// PatchDNSForwarder handles PATCH /api/v2/dns/forwarders/{id}.
+func PatchDNSForwarder(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dns_forwarder", chiParam(r, "id"))
+}
+
+// PatchDNSPolicy handles PATCH /api/v2/dns/policies/{id}.
+func PatchDNSPolicy(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dns_policy", chiParam(r, "id"))
+}
+
+// PatchDHCPOption handles PATCH /api/v2/dhcp/options/{id}.
+func PatchDHCPOption(w http.ResponseWriter, r *http.Request) {
+	PatchDraft(w, r, "dhcp_option", chiParam(r, "id"))
+}
