@@ -3404,3 +3404,13 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 观测法测试的 claimed 从 **8 → 10**（两个 classes 负例由 404 转 403）。
 - **M6：395 BLOCKED_LOCAL + 83 PASS_LOCAL**；累计 PASS_LOCAL **295 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4986 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1gc. V3.8 实现 ipam/spaces，解锁 2 个 M6 子用例（2026-12-08，任务 task/v38-local-complete）
+
+- 契约定义的五个操作此前一律 404。按 **ADR-0018** 实现：`site_id`/`vrf`/`revision` 以**可空列**加入，v1 旧行保持原义；**NULL site 或 VRF 的旧行在 v2 读路径被跳过**，而不是用编造值上报。`siteIds` 独立表保证成对唯一。
+- **`id` 保持独立 UUID**：SPEC §151 禁止由站点名或 VRF 显示名派生占用域。测试断言「带两个 siteId 的创建，其 id 不等于任一 siteId」。
+- **`siteIds` 不含主 `siteId` 被拒**：契约称其为「including primary siteId」，接受不含它的集合会存下一个「声明的站点不包含自己」的空间。
+- **可逆性守卫抓到真实缺陷**：Down 段删了表却未删列，第二次 Up 报 `duplicate column name`。已修。
+- 观测法 claimed 从 **10 → 12**。
+- **M6：393 BLOCKED_LOCAL + 85 PASS_LOCAL**；累计 PASS_LOCAL **297 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4989 通过 / 0 失败 / 1 个 race-only 跳过**。
