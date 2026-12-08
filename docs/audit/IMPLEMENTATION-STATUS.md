@@ -4066,3 +4066,18 @@ PATCH 没有改动草案内容。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5102 通过 / 0 失败**；
 契约门禁 164 个响应样本全部通过。
+
+## 1hf. 前端门禁复测（2026-12-08，任务 task/v38-local-complete）
+
+在多个 API/证据变更后复测前端：`cd web-admin && pnpm lint`、`pnpm typecheck`、
+`pnpm build` 全部退出码 0（lint 0 warnings / 0 errors，230 files / 141 rules；
+vue-tsc 无错误；Vite 构建成功）。`git status` 无变化，说明 lint 的 `--fix`
+没有偷偷改动源码。
+
+另外评估了 `getConfigDraftImpact` / `getConfigRevisionsIdImpact`：`heldCount`
+的真实数据在**数据面** `resource_hold` 表中，控制面 v2 handler 无法诚实读取；
+用 0 或编造值都会违反「未知状态 null/unknown、不填 0」与「不猜测」。
+**本轮不予实现**，记录为需要跨库授权读取或专用通道的设计问题。
+
+**复测**：Go 侧 `go test ./...` 5102 通过 / 0 失败；契约门禁 164 样本全绿。
+认领数保持 195，PASS_LOCAL 407。
