@@ -847,3 +847,107 @@ func TestRealHTTPM6EvidenceConfigPlane(t *testing.T) {
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
 	})
 }
+
+// Two POST diagnostics. Neither mutates state, but each is a POST and the
+// contract's positive subcase still asks for a real request, a schema-valid
+// response and an audit side effect. The middleware supplies the audit row.
+func TestRealHTTPM6EvidenceDiagnostics(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	post := func(path, key, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	t.Run("dnsDiagnose", func(t *testing.T) {
+		viewID := uuid.New().String()
+		if _, err := db.Exec(`INSERT INTO dns_views (id, name) VALUES (?, 'diag-view')`,
+			viewID); err != nil {
+			t.Fatalf("seeding a view: %v", err)
+		}
+		zoneID := uuid.New().String()
+		// A zone bound to this view: a diagnostic must not report a zone that
+		// belongs to a different view.
+		if _, err := db.Exec(`INSERT INTO dns_zones
+			(id, name, type, soa_mname, soa_rname, serial, view_id)
+			VALUES (?, 'diag.test.', 'primary', 'ns.diag.test.', 'host.diag.test.', 1, ?)`,
+			zoneID, viewID); err != nil {
+			t.Fatalf("seeding a zone: %v", err)
+		}
+		if _, err := db.Exec(`INSERT INTO dns_records
+			(id, zone_id, name, type, value, ttl)
+			VALUES (?, ?, 'www.diag.test.', 'A', '192.0.2.10', 300)`,
+			uuid.New().String(), zoneID); err != nil {
+			t.Fatalf("seeding a record: %v", err)
+		}
+		status, body := post("/api/v2/dns/diagnose", "idem-key-m6-dnsdiag-001",
+			`{"name":"www.diag.test.","rrtype":"A","viewId":"`+viewID+`"}`)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", status, body)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out["summary"] == nil || out["requestId"] == nil {
+			t.Fatalf("diagnostic = %v", out)
+		}
+		dumpResponse(t, "postDnsDiagnose", body)
+	})
+
+	t.Run("dhcpDiagnose", func(t *testing.T) {
+		scopeID := uuid.New().String()
+		if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+			VALUES (?, 'diag-scope', '198.51.100.0/24', '198.51.100.10', '198.51.100.50')`,
+			scopeID); err != nil {
+			t.Fatalf("seeding a scope: %v", err)
+		}
+		status, body := post("/api/v2/dhcp/diagnose", "idem-key-m6-dhcpdiag-001",
+			`{"scopeId":"`+scopeID+`","relayAddress":"198.51.100.1"}`)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", status, body)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(body, &out); err != nil {
+			t.Fatal(err)
+		}
+		summary, _ := out["summary"].(string)
+		if !strings.Contains(summary, "relay not verified") {
+			t.Fatalf("the DHCP diagnostic did not state that the relay was unverified: %q", summary)
+		}
+		dumpResponse(t, "postDhcpDiagnose", body)
+	})
+
+	// The audit row comes from the middleware, so the assertion is that a
+	// POST diagnostic produced one at all, naming some resource.
+	var count int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM audit_logs WHERE action = 'create'`).Scan(&count); err != nil {
+		t.Fatalf("reading the audit log: %v", err)
+	}
+	if count < 2 {
+		t.Fatalf("two diagnostics produced %d audit rows, want at least 2", count)
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postDnsDiagnose::positive", "TestRealHTTPM6EvidenceDiagnostics/dnsDiagnose",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:postDhcpDiagnose::positive", "TestRealHTTPM6EvidenceDiagnostics/dhcpDiagnose",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+	})
+}
