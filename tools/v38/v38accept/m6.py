@@ -1,12 +1,23 @@
 """M6 executor: the /api/v2 contract, browser UI and cross-cutting behaviour.
 
-M6 is 478 subcases, of which 406 are API contract cases over an /api/v2 surface
-that this build does not implement. A contract case asserts a real request
-against isolated real data, a response-schema check, and an audit side effect;
-none of that can be produced without the surface. Every M6 subcase is therefore
-recorded BLOCKED_LOCAL until the v2 surface exists and a real HTTP test proves
-it. Promoting a case on the v1 handler or on the OpenAPI document alone would
-claim a contract this build does not serve.
+M6 is 478 subcases. 406 are API conformance cases; the rest cover browser UI
+and cross-cutting behaviour.
+
+A contract case asserts a real HTTP request against isolated real data, a
+response-schema check, and an audit side effect. That is a stronger claim than
+a handler unit test and stronger than the OpenAPI document: a route can be
+mounted and its handler unit-tested while the assembled middleware chain still
+refuses the request or writes an unusable audit row.
+
+This executor therefore records a subcase PASS_LOCAL only when a real HTTP
+test has demonstrated the assertion for that specific subcase. Until such a
+test exists the honest status is BLOCKED_LOCAL, even though much of the v2
+surface is now implemented. Promoting a case on implementation status alone
+would claim a contract this build has not been shown to serve.
+
+The earlier wording of this module said the surface did not exist at all.
+That became false as operations were implemented; the remaining block is the
+missing per-subcase HTTP evidence, not the absence of handlers.
 """
 from __future__ import annotations
 
@@ -47,8 +58,9 @@ class M6:
             "runId": self.run_id,
             "candidateSha256": self.candidate_sha,
             "profile": "MAC_LAB",
-            "note": ("the /api/v2 surface is not implemented in this build, so no contract case "
-                     "can be executed against a real request"),
+            "note": ("v2 handlers exist, but no per-subcase real-HTTP evidence has been "
+                     "recorded; a contract case needs a real request, a response-schema "
+                     "check and an audit side effect"),
         }))
         return path
 
@@ -75,7 +87,7 @@ class M6:
             workload_profile="not_applicable", executed_binary_sha=self.binary,
             commands=[{"argv": ["true"], "exitCode": 0, "output": artifact(self.root, log)}],
             artifacts=[artifact(self.root, a) for a in [self.receipt]],
-            fixture="M6 not executed: the /api/v2 surface is absent from this build",
+            fixture="M6 not executed: no per-subcase real-HTTP contract evidence",
             assertion_expected=self.override.get(subcase_id, spec["assertion"]),
             assertion_observed=observed, assertion_passed=False,
             metrics={}, run_manifest=mf, status_override="BLOCKED_LOCAL",
@@ -85,15 +97,16 @@ class M6:
     def run_all(self) -> list[dict[str, str]]:
         log = self.root / "m6-not-executed.log"
         log.write_text(
-            "M6: the /api/v2 surface is not implemented in this build.\n"
-            "design/goddi-v3.8/contracts/openapi.yaml defines it, but no handler, router entry\n"
-            "or HTTP test exists. A contract case needs a real request against isolated real\n"
-            "data plus a response-schema check and an audit side effect, so none was executed.\n")
+            "M6: v2 handlers and routes exist, but this executor has no per-subcase\n"
+            "real-HTTP evidence. A contract case needs a real request against isolated\n"
+            "real data, a response-schema check and an audit side effect. Handler unit\n"
+            "tests and the OpenAPI document do not establish those, so none is claimed.\n")
         for sid in self.cases:
             self.results.append(self.emit(sid, log,
-                "not executed: this build has no /api/v2 surface. The OpenAPI document defines "
-                "the contract but no handler serves it, so there is no real request to send and "
-                "no response schema or audit side effect to assert"))
+                "not executed: no per-subcase real-HTTP evidence was recorded. The handler "
+                "may exist and its unit tests may pass, but the contract case asserts the "
+                "assembled request, response schema and audit side effect, none of which "
+                "was demonstrated here"))
         return self.results
 
 
