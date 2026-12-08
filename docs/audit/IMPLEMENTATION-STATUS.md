@@ -4320,3 +4320,24 @@ PASS_LOCAL 保持 **429**。
 契约样本 **184 → 185**，认领数 **217 → 222**，累计 PASS_LOCAL **429 → 434**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 185 样本全部通过。
+
+## 1hu. V3.8 GET 正例真实审计证据扩展（2026-12-09，任务 task/v38-local-complete）
+
+新增一次真实 HTTP sweep：先向隔离数据库插入 DNS/DHCP/IPAM/安全/系统/
+配置各家族的真实行，再逐一 GET 并要求 200 + 审计行增加。覆盖 52 个
+GET positive 子用例；未通过的端点不计入（包括需要真实 HA epoch、
+v2 identity、有效 hash chain 的端点，直到真实前置条件被补齐）。
+
+测试自身按真实前置条件修正：
+- 安装 DHCPServices 容器与 epoch reader；
+- 为 v2 space 补 site_id/vrf；
+- scope CIDR 与 active IPAM subnet 对齐；
+- audit event 补 64 位 entry_hash；
+- config drafts 列表按契约要求传 resourceType/resourceId。
+契约门禁还抓到两处样本错误：二进制 content 端点没有 JSON success schema，
+不能 dump 成 JSON 样本；seed job 的 result 必须符合 JobResult 的五个字段。
+
+契约样本 **185 → 212**，认领数 **222 → 274**，累计 PASS_LOCAL
+**434 → 486**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 212 样本全部通过。
