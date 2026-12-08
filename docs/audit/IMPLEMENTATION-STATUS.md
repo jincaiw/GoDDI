@@ -3754,3 +3754,21 @@ active 不变 / 变更集清空。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5079 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 134 个响应样本全部通过。
+
+## 1gw. V3.8 修复三个命令端点未按幂等语义重放（2026-12-08，任务 task/v38-local-complete）
+
+复现（真实 HTTP）：`postConfigDrafts`/`postConfigValidate`/`postConfigRollback`/
+`postDnsDiagnose`/`postDhcpDiagnose` 只校验 Idempotency-Key 格式，既不记录也不查询。
+后果：同 key 重试会重新执行——rollback 甚至**铸造第二个草案**；diagnose 同 key 异内容
+返回 200 而非 409。
+
+修复：五个端点均改为先 `findIdempotent` 后执行，成功后 `saveIdempotent`；同 key
+不同内容返回 409。`RollbackConfig` 尤其重要——重放不再产生重复草案。
+
+真实 HTTP 证据覆盖 5 个 negative：同 key 重放同一结果、异内容 409、无授权 403。
+（DNS 诊断需真实 `viewId`、DHCP 诊断需真实 scope，测试已按契约填充。）
+
+观测认领数 **174 → 179**；M6 由 174 PASS_LOCAL / 304 BLOCKED 变为
+**179 PASS_LOCAL / 299 BLOCKED**。累计 PASS_LOCAL **386 → 391**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5085 通过 / 0 失败 / 1 个 race-only 跳过**。

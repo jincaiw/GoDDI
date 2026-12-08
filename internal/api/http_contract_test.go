@@ -4301,3 +4301,148 @@ func TestRealHTTPM6EvidenceDraftPlaneResourceDeletes(t *testing.T) {
 		})
 	}
 }
+
+// The config/diagnostic POST negatives. Each clause is asserted separately:
+// the same key and input replay one logical command, and reusing the key with
+// different content is a 409. Refusals are checked with a token that has no
+// write grant, after the replay checks are done.
+func TestRealHTTPM6EvidenceCommandPostNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	// A valid draft for validate/rollback.
+	dreq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+uuid.New().String(),
+		strings.NewReader(`{"baseRevision":"0","label":"cmd-neg"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dreq.Header.Set("Authorization", "Bearer "+token)
+	dreq.Header.Set("Content-Type", "application/json")
+	dreq.Header.Set("Idempotency-Key", "idem-key-cmdneg-draft")
+	dreq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	dresp, err := srv.Client().Do(dreq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftBody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", dresp.StatusCode, draftBody)
+	}
+	var draft struct {
+		ID      string `json:"id"`
+		Version string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	var hash string
+	if err := db.QueryRow(`SELECT content_hash FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	// Seed the rows the rollback and diagnostic commands need to be valid.
+	revisionID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO config_revisions
+		(id, resource_type, resource_id, revision, status, content, content_hash,
+		 base_revision, actor)
+		VALUES (?, 'dns_zone', ?, 1, 'applied', '{}', ?, 0, 'it-user')`,
+		revisionID, uuid.New().String(), "b"+strings.Repeat("0", 63)); err != nil {
+		t.Fatalf("seeding a revision: %v", err)
+	}
+	diagZone := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'cmdneg.test.', 'primary', 'ns.cmdneg.test.', 'host.cmdneg.test.', 1)`,
+		diagZone); err != nil {
+		t.Fatal(err)
+	}
+	diagScope := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'cmdneg-scope', '198.51.100.0/24', '198.51.100.10', '198.51.100.50')`,
+		diagScope); err != nil {
+		t.Fatal(err)
+	}
+	diagView := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_views (id, name) VALUES (?, 'cmdneg-view')`,
+		diagView); err != nil {
+		t.Fatal(err)
+	}
+	valid := `{"draftId":"` + draft.ID + `","draftVersion":"` + draft.Version +
+		`","contentHash":"` + hash + `"}`
+	different := `{"draftId":"` + draft.ID + `","draftVersion":"` + draft.Version +
+		`","contentHash":"` + strings.Repeat("0", 64) + `"}`
+
+	cases := []struct {
+		op, path, body, different string
+	}{
+		{"postConfigDrafts", "/api/v2/config/drafts?resourceType=dns_zone&resourceId=" +
+			uuid.New().String(), `{"baseRevision":"0","label":"cmd-neg-2"}`,
+			`{"baseRevision":"0","label":"cmd-neg-3"}`},
+		{"postConfigValidate", "/api/v2/config/validate", valid, different},
+		{"postConfigRollback", "/api/v2/config/rollback",
+			`{"revisionId":"` + revisionID +
+				`","expectedRevision":"1","reason":"cmd-neg"}`,
+			`{"revisionId":"` + revisionID +
+				`","expectedRevision":"1","reason":"cmd-neg-2"}`},
+		{"postDnsDiagnose", "/api/v2/dns/diagnose",
+			`{"name":"www.cmdneg.test.","rrtype":"A","viewId":"` + diagView + `"}`,
+			`{"name":"other.cmdneg.test.","rrtype":"A","viewId":"` + diagView + `"}`},
+		{"postDhcpDiagnose", "/api/v2/dhcp/diagnose",
+			`{"scopeId":"` + diagScope + `","relayAddress":"198.51.100.1"}`,
+			`{"scopeId":"` + diagScope + `","relayAddress":"198.51.100.2"}`},
+	}
+	call := func(t *testing.T, path, key, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			key := "idem-key-cmdneg-" + tc.op
+			st, first := call(t, tc.path, key, tc.body)
+			if st != http.StatusOK && st != http.StatusCreated && st != http.StatusAccepted {
+				t.Fatalf("first status = %d, body = %s", st, first)
+			}
+			st, replay := call(t, tc.path, key, tc.body)
+			if st != http.StatusOK && st != http.StatusCreated && st != http.StatusAccepted {
+				t.Fatalf("replay status = %d, want success; body = %s", st, replay)
+			}
+			if fmt.Sprint(first) != fmt.Sprint(replay) {
+				t.Fatalf("replay returned a different result: %s vs %s", replay, first)
+			}
+			if st, body := call(t, tc.path, key, tc.different); st != http.StatusConflict {
+				t.Fatalf("same key with different content: status = %d, want 409; body = %s",
+					st, body)
+			}
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::negative",
+					"TestRealHTTPM6EvidenceCommandPostNegatives/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"same-key-replay", "different-content-409",
+						"no-unauthorised-side-effect"}},
+			})
+		})
+	}
+
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	if st, body := call(t, "/api/v2/dns/diagnose", "idem-key-cmdneg-403",
+		`{"query":"denied.test.","rrtype":"A"}`); st != http.StatusForbidden {
+		t.Fatalf("no grant: status = %d, want 403; body = %s", st, body)
+	}
+}

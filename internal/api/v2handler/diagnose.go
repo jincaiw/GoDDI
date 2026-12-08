@@ -29,6 +29,16 @@ func DiagnoseDNS(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
 	}
+	db := handler.DNSServices.DB
+	scope := "post-dns-diagnose"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredMutation(w, prior)
+		return
+	}
 	var body struct {
 		Name   string `json:"name"`
 		Rrtype string `json:"rrtype"`
@@ -54,7 +64,6 @@ func DiagnoseDNS(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "viewId must be a UUID")
 		return
 	}
-	db := handler.DNSServices.DB
 	var viewName string
 	if err := db.QueryRow(`SELECT name FROM dns_views WHERE id = ?`, vid.String()).
 		Scan(&viewName); err != nil {
@@ -96,9 +105,20 @@ func DiagnoseDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	summary := "view " + viewName + ": " + strconv.Itoa(len(details)) +
 		" local authoritative " + body.Rrtype + " record(s) for " + fqdn
-	writeV2JSON(w, http.StatusOK, struct {
+	payload, err := json.Marshal(struct {
 		RequestID string   `json:"requestId"`
 		Summary   string   `json:"summary"`
 		Details   []string `json:"details"`
 	}{RequestID: key, Summary: summary, Details: details})
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the diagnostic failed")
+		return
+	}
+	if err := saveIdempotent(db, scope, key, digest, http.StatusOK, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }

@@ -279,7 +279,8 @@ type rollbackRequest struct {
 // other change, so an operator who rolls back in a hurry cannot skip the gates
 // the publish path exists to provide.
 func RollbackConfig(w http.ResponseWriter, r *http.Request) {
-	if _, err := v2contract.IdempotencyKey(r); err != nil {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
@@ -287,6 +288,23 @@ func RollbackConfig(w http.ResponseWriter, r *http.Request) {
 	ds := draftService()
 	if vs == nil || ds == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "configuration services are not available")
+		return
+	}
+	db := controlDBForDrafts()
+	if db == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "the control-plane store is not available")
+		return
+	}
+	// A rollback creates a draft. A retry of the same command must return that
+	// same draft, not mint a second one: the key names the command, and
+	// re-running it would leave two identical drafts waiting for review.
+	scope := "post-config-rollback"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredMutation(w, prior)
 		return
 	}
 	var body rollbackRequest
@@ -323,8 +341,19 @@ func RollbackConfig(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "the rollback draft was not readable")
 		return
 	}
+	payload, err := json.Marshal(v2Draft(ds, d))
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the draft failed")
+		return
+	}
+	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
 	w.Header().Set("X-Draft-ETag", d.ETag())
-	writeV2JSON(w, http.StatusCreated, v2Draft(ds, d))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_, _ = w.Write(payload)
 }
 
 // replayStoredJob writes a cached successful mutation response. The Location

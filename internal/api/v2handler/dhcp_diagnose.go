@@ -30,6 +30,16 @@ func DiagnoseDHCP(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "DHCP services are not initialized")
 		return
 	}
+	db := handler.DNSServices.DB
+	scope := "post-dhcp-diagnose"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredMutation(w, prior)
+		return
+	}
 	var body struct {
 		ScopeID      string `json:"scopeId"`
 		RelayAddress string `json:"relayAddress"`
@@ -51,7 +61,6 @@ func DiagnoseDHCP(w http.ResponseWriter, r *http.Request) {
 	// silently accepted as a verified relay.
 	relayIsIP := net.ParseIP(strings.TrimSpace(body.RelayAddress)) != nil
 
-	db := handler.DNSServices.DB
 	var scopeName, subnet string
 	var enabled int
 	if err := db.QueryRow(`
@@ -87,9 +96,20 @@ func DiagnoseDHCP(w http.ResponseWriter, r *http.Request) {
 		"no relay, option-82 or VRF trust source exists in this build; nothing was verified about the relay")
 	summary := "local DHCP facts for scope " + scopeName +
 		" (" + strconv.Itoa(leaseCount) + " active lease(s)); relay not verified"
-	writeV2JSON(w, http.StatusOK, struct {
+	payload, err := json.Marshal(struct {
 		RequestID string   `json:"requestId"`
 		Summary   string   `json:"summary"`
 		Details   []string `json:"details"`
 	}{RequestID: key, Summary: summary, Details: details})
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the diagnostic failed")
+		return
+	}
+	if err := saveIdempotent(db, scope, key, digest, http.StatusOK, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
 }
