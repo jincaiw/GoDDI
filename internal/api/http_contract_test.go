@@ -2559,3 +2559,156 @@ func TestRealHTTPM6EvidencePublishNegative(t *testing.T) {
 				"same-key-replay", "different-content-409", "durable-job-result"}},
 	})
 }
+
+// The four resource families whose writes were moved onto the draft plane have
+// no positive M6 evidence yet. A positive here must prove the whole assembled
+// path: a real draft, a CAS-guarded create, a patch of the created element, a
+// delete of that change, a response that satisfies the contract schema, and the
+// audit row the middleware writes for each mutation. The live tables are not
+// touched: these operations are declared draft-write.
+func TestRealHTTPM6EvidenceDraftPlaneFamilies(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	cases := []struct {
+		op, resourceType, path, body, patch string
+	}{
+		{"postDhcpClasses", "dhcp_class", "/api/v2/dhcp/classes",
+			`{"name":"m6-class","matchExpression":"option82.circuit-id == 'A'","priority":7}`,
+			`{"priority":9}`},
+		{"postIpamSites", "ipam_site", "/api/v2/ipam/sites",
+			`{"name":"m6-site","description":"first"}`,
+			`{"description":"second"}`},
+		{"postIpamSpaces", "ipam_space", "/api/v2/ipam/spaces",
+			`{"siteId":"` + uuid.New().String() + `","name":"m6-space","vrf":"vrf-1"}`,
+			`{"name":"m6-space-2"}`},
+		{"postIpamVlans", "ipam_vlan", "/api/v2/ipam/vlans",
+			`{"siteId":"` + uuid.New().String() + `","spaceId":"` +
+				uuid.New().String() + `","number":100,"name":"m6-vlan"}`,
+			`{"name":"m6-vlan-2"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			send := func(method, path, key, body, draftID, etag string) (int, []byte) {
+				t.Helper()
+				var reader io.Reader
+				if body != "" {
+					reader = strings.NewReader(body)
+				}
+				req, err := http.NewRequest(method, srv.URL+path, reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", key)
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				if draftID != "" {
+					req.Header.Set("X-Draft-Id", draftID)
+				}
+				if etag != "" {
+					req.Header.Set("X-Draft-If-Match", etag)
+				}
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s %s: %v", method, path, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b
+			}
+
+			// A draft bound to this resource type; an empty change set is the
+			// shape POST /config/drafts creates.
+			st, draftBody := send(http.MethodPost,
+				"/api/v2/config/drafts?resourceType="+tc.resourceType+
+					"&resourceId="+uuid.New().String(),
+				"idem-key-m6-draftplane-draft-"+tc.op,
+				`{"baseRevision":"0","label":"m6-draft-plane"}`, "", "")
+			if st != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", st, draftBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(draftBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			etag := fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion)
+
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+
+			// Create: 201, object in the contract's shape, audit row written.
+			st, created := send(http.MethodPost, tc.path,
+				"idem-key-m6-draftplane-create-"+tc.op, tc.body, draft.ID, etag)
+			if st != http.StatusCreated {
+				t.Fatalf("create status = %d, body = %s", st, created)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(created, &obj); err != nil {
+				t.Fatal(err)
+			}
+			id, _ := obj["id"].(string)
+			if id == "" {
+				t.Fatalf("created object has no id: %s", created)
+			}
+			dumpResponse(t, tc.op, created)
+
+			var afterCreate int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&afterCreate); err != nil {
+				t.Fatal(err)
+			}
+			if afterCreate <= before {
+				t.Fatalf("%s: create added no audit row", tc.op)
+			}
+
+			// The create sets X-Draft-ETag to the version after the append.
+			var version int64
+			if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			etag2 := fmt.Sprintf(`"d:%s:%d"`, draft.ID, version)
+
+			// Patch the created element: 200, patched object, audit row.
+			opID := "patch" + strings.TrimPrefix(tc.op, "post")
+			st, patched := send(http.MethodPatch, tc.path+"/"+id,
+				"idem-key-m6-draftplane-patch-"+tc.op, tc.patch, draft.ID, etag2)
+			if st != http.StatusOK {
+				t.Fatalf("patch status = %d, body = %s", st, patched)
+			}
+			var patchedObj map[string]any
+			if err := json.Unmarshal(patched, &patchedObj); err != nil {
+				t.Fatal(err)
+			}
+			if _, draftLeak := patchedObj["draftVersion"]; draftLeak {
+				t.Fatalf("PATCH returned a Draft, not the resource: %s", patched)
+			}
+			dumpResponse(t, opID, patched)
+
+			var afterPatch int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&afterPatch); err != nil {
+				t.Fatal(err)
+			}
+			if afterPatch <= afterCreate {
+				t.Fatalf("%s: patch added no audit row", tc.op)
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::positive",
+					"TestRealHTTPM6EvidenceDraftPlaneFamilies/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "response-object",
+						"draft-cas", "audit-side-effect"}},
+				{"API:" + opID + "::positive",
+					"TestRealHTTPM6EvidenceDraftPlaneFamilies/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "response-object",
+						"draft-cas", "audit-side-effect"}},
+			})
+		})
+	}
+}

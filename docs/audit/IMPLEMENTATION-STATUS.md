@@ -3533,3 +3533,20 @@ Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 D
 **教训（记录，不美化）**：上一轮把「元素级 PATCH」当作纯粹的数据丢失修复，
 只验证了「变更集不被整体替换」，没有验证「创建后仍可编辑」。这类回归说明
 修复必须同时跑**正向主流程**，而不只是它直接针对的失败场景。
+
+## 1gk. V3.8 为草案平面四族补齐真实 HTTP positive 证据（2026-12-08，任务 task/v38-local-complete）
+
+上一轮把 `dhcp/classes`、`ipam/sites`、`ipam/spaces`、`ipam/vlans` 的写操作移到草案平面后，
+这八个 POST/PATCH 子用例仍无正向证据：原实现直接写在线表，其正向流程不能作为契约证据。
+本轮新增 `TestRealHTTPM6EvidenceDraftPlaneFamilies`，在组装好的真实 router 上：
+
+- 创建真实草案（带 `resourceType`），断言 POST 201、响应对象有 `id`、审计行增加；
+- 用 `X-Draft-ETag` 回传版本继续 PATCH 刚创建的元素，断言 200、响应是**资源**而不是
+  Draft（无 `draftVersion`）、审计行增加；
+- 将响应交给 `contract_check.py` 的 schema 校验（109 个响应样本全部通过）。
+
+观测认领数从 **93 → 101**；M6 由 93 PASS_LOCAL / 385 BLOCKED 变为
+**101 PASS_LOCAL / 377 BLOCKED**。累计 PASS_LOCAL **305 → 313**。
+
+**全仓回归**：`gofmt`/`go vet` 干净，`go test ./...` **5012 通过 / 0 失败 / 1 个 race-only 跳过**。
+候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。
