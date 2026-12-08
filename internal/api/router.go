@@ -759,6 +759,13 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Post("/addresses", v2handler.CreateIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Post("/subnets", v2handler.CreateIPAMSubnet)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/sites", v2handler.ListIPAMSites)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/sites/{id}", v2handler.GetIPAMSite)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/sites", v2handler.CreateIPAMSite)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Patch("/sites/{id}", v2handler.PatchIPAMSite)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Delete("/sites/{id}", v2handler.DeleteIPAMSite)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/spaces", v2handler.ListIPAMSpaces)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/spaces/{id}", v2handler.GetIPAMSpace)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/spaces", v2handler.CreateIPAMSpace)
