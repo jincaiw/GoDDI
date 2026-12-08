@@ -814,6 +814,13 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs/{id}", v2handler.GetJob)
 			r.Route("/system", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/presentation", v2handler.GetPresentation)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes", v2handler.ListNotificationRoutes)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes/{id}", v2handler.GetNotificationRoute)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/notification-routes", v2handler.CreateNotificationRoute)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write"),
+					v2contract.DraftMutation).Patch("/notification-routes/{id}", v2handler.PatchNotificationRoute)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write"),
+					v2contract.DraftMutation).Delete("/notification-routes/{id}", v2handler.DeleteNotificationRoute)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups", v2handler.ListBackups)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/backups", v2handler.CreateBackup)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups/{id}", v2handler.GetBackup)
