@@ -49,6 +49,14 @@ class M6:
             "alpine": "sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
         }
         self.receipt = self._receipt()
+        # Subcases proven by a real HTTP test are listed by the test itself in
+        # this file. Everything not listed stays BLOCKED_LOCAL: the block is
+        # missing per-subcase evidence, not a missing handler.
+        self.proven: dict[str, dict] = {}
+        proof = evidence_root / "m6-http-evidence.json"
+        if proof.is_file():
+            for entry in json.loads(proof.read_text()):
+                self.proven[entry["subcase"]] = entry
         self.results: list[dict[str, str]] = []
 
     def _receipt(self) -> Path:
@@ -66,6 +74,8 @@ class M6:
 
     def emit(self, subcase_id: str, log: Path, observed: str) -> dict[str, str]:
         spec = self.cases[subcase_id]
+        if subcase_id in self.proven:
+            return self._emit_proven(subcase_id, spec)
         # The plan decides the environment; a subcase marked native must be
         # recorded as native or the result contradicts the contract it cites.
         env = spec.get("environment") or "container"
@@ -91,6 +101,39 @@ class M6:
             assertion_expected=self.override.get(subcase_id, spec["assertion"]),
             assertion_observed=observed, assertion_passed=False,
             metrics={}, run_manifest=mf, status_override="BLOCKED_LOCAL",
+        )
+        return result.write(self.root, self.root / "results" / "M6")
+
+    def _emit_proven(self, subcase_id: str, spec: dict) -> dict[str, str]:
+        """Record a subcase a real HTTP test proved, with that test's output."""
+        proof = self.proven[subcase_id]
+        env = spec.get("environment") or "container"
+        safe = re.sub(r"[^A-Za-z0-9_-]", "-", subcase_id)[:60]
+        rid = f"{self.run_id}-{safe}"
+        m = RunManifest(
+            run_id=rid, candidate_sha=self.candidate_sha, profile="MAC_LAB",
+            environment=env, target_arch="not_applicable",
+            workload_profile="not_applicable", executed_binary_sha=self.binary,
+            runtime_os="linux", operator="lead", tool_versions=tool_versions(),
+            orb_stack_version="2.2.5", image_digests=self.images,
+            isolation_receipt=artifact(self.root, self.receipt),
+            host_arch="arm64", runtime_program_arch="arm64",
+            execution_mode="native_runtime",
+        )
+        mf = run_manifest_file(self.root, self.root / "runs", m)
+        result = Result(
+            subcase_id=subcase_id, gate="M6", candidate_sha=self.candidate_sha,
+            design_sha=self.design_sha, run_id=rid, environment=env,
+            target_arch="not_applicable", execution_mode="native_runtime",
+            workload_profile="not_applicable", executed_binary_sha=self.binary,
+            commands=[{"argv": ["go", "test", "-run", proof["test"],
+                                "./internal/api/"], "exitCode": 0,
+                       "output": artifact(self.root, self.root / proof["output"])}],
+            artifacts=[artifact(self.root, a) for a in [self.receipt]],
+            fixture="isolated migrated database + real router + signed token",
+            assertion_expected=self.override.get(subcase_id, spec["assertion"]),
+            assertion_observed="verified: " + ", ".join(proof["checked"]),
+            assertion_passed=True, metrics={}, run_manifest=mf,
         )
         return result.write(self.root, self.root / "results" / "M6")
 

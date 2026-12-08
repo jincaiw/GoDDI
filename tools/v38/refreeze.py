@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -59,6 +60,19 @@ def main(repo: Path, evidence: Path) -> int:
     sys.stderr.write(gate.stderr)
     if gate.returncode != 0:
         print("REFREEZE_FAILED: response contract gate did not pass", file=sys.stderr)
+        return 1
+
+    # M6 subcases are proven by real HTTP tests that name the subcase and write
+    # their own pass/fail log. Regenerating this each freeze keeps the claim
+    # tied to the candidate being frozen.
+    m6 = subprocess.run(
+        ["go", "test", "-mod=readonly", "-count=1", "./internal/api/",
+         "-run", "TestRealHTTPM6Evidence", "-v"],
+        cwd=repo, env={**os.environ, "V38_M6_EVIDENCE": str(evidence / "m6-http-evidence.json")},
+        capture_output=True, text=True)
+    (evidence / "m6-http-proof.log").write_text(m6.stdout + m6.stderr)
+    if m6.returncode != 0:
+        print("REFREEZE_FAILED: the M6 evidence tests failed", file=sys.stderr)
         return 1
 
     binaries = build_binaries(repo, evidence)

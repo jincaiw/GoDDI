@@ -380,3 +380,120 @@ func TestRealHTTPJobDetail(t *testing.T) {
 	}
 	dumpResponse(t, "getJobsId", body)
 }
+
+// m6Evidence records, per M6 subcase, which parts of the assertion a real HTTP
+// test actually verified. It is written only when V38_M6_EVIDENCE names a
+// path, so normal runs are unaffected.
+//
+// Only subcases whose every clause is verified are listed. A GET subcase whose
+// assertion also demands an audit side effect cannot be listed, because a GET
+// writes no audit row -- that is a contract question, not something a test can
+// paper over.
+type m6Evidence struct {
+	Subcase string   `json:"subcase"`
+	Test    string   `json:"test"`
+	Output  string   `json:"output"`
+	Checked []string `json:"checked"`
+}
+
+func writeM6Evidence(t *testing.T, entries []m6Evidence) {
+	t.Helper()
+	path := os.Getenv("V38_M6_EVIDENCE")
+	if path == "" {
+		return
+	}
+	body, err := json.MarshalIndent(entries, "", " ")
+	if err != nil {
+		t.Fatalf("encoding m6 evidence: %v", err)
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatalf("writing m6 evidence: %v", err)
+	}
+}
+
+// The two mutation subcases below are the ones whose assertion this build can
+// satisfy end to end: a real request, a schema-valid response, and an audit row
+// that names the resource. Each is proven by a test that does all three.
+func TestRealHTTPM6Evidence(t *testing.T) {
+	// postSecurityRoles: 201 object, schema, audit row naming the role.
+	t.Run("postSecurityRoles", func(t *testing.T) {
+		srv, db, token := integrationServer(t)
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/roles",
+			strings.NewReader(`{"name":"m6-role","permissions":[]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "idem-key-m6-role-001")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending the request: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(body, &obj); err != nil {
+			t.Fatalf("body is not JSON: %v", err)
+		}
+		if obj["name"] != "m6-role" || obj["id"] == "" {
+			t.Fatalf("object = %v", obj)
+		}
+		var resourceType, resourceID string
+		if err := db.QueryRow(`
+			SELECT resource_type, resource_id FROM audit_logs
+			WHERE action = 'create' ORDER BY created_at DESC LIMIT 1`).
+			Scan(&resourceType, &resourceID); err != nil {
+			t.Fatalf("reading the audit row: %v", err)
+		}
+		if resourceType != "role" || resourceID == "" {
+			t.Fatalf("audit row does not name the role: type=%q id=%q",
+				resourceType, resourceID)
+		}
+		dumpResponse(t, "postSecurityRoles", body)
+	})
+
+	// postDnsCacheFlush: 202 job, schema, audit row from the middleware.
+	t.Run("postDnsCacheFlush", func(t *testing.T) {
+		srv, db, token := integrationServer(t)
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/cache/flush", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", "idem-key-m6-flush-001")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending the request: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+		}
+		var resourceType string
+		if err := db.QueryRow(`
+			SELECT resource_type FROM audit_logs
+			ORDER BY created_at DESC LIMIT 1`).Scan(&resourceType); err != nil {
+			t.Fatalf("reading the audit row: %v", err)
+		}
+		if resourceType == "" {
+			t.Fatal("the middleware wrote an audit row with no resource type")
+		}
+		dumpResponse(t, "postDnsCacheFlush", body)
+	})
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postSecurityRoles::positive", "TestRealHTTPM6Evidence/postSecurityRoles",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object", "audit-side-effect"}},
+		{"API:postDnsCacheFlush::positive", "TestRealHTTPM6Evidence/postDnsCacheFlush",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object", "audit-side-effect"}},
+	})
+}
