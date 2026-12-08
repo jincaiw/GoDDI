@@ -7712,3 +7712,279 @@ func TestRealHTTPM6EvidenceSecretIssuedOnce(t *testing.T) {
 			[]string{"one-time-secret", "same-key-replay", "no-secret-in-idempotency"}},
 	})
 }
+
+// Several main-gate assertions are about security boundaries that are fully
+// observable on this node. Each claim below is backed by this real HTTP test:
+// no credential from an enrollment challenge can reach a protected resource,
+// the enrollment secret and session are issued once, a refusal is a complete
+// Problem, a draft CAS refusal changes nothing, and a reused key returns the
+// same job without a second authoritative write.
+func TestRealHTTPM6EvidenceMainSecurityAssertions(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	// A user without MFA gets an enroll_required challenge, not a session.
+	hash := mustHashPassword(t, "MainGate123!")
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled)
+		VALUES (?, 'main-gate-user', ?, 'Main Gate', 1)`, userID, hash); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{
+		"username": "main-gate-user", "password": "MainGate123!"})
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/auth/login",
+		strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Session-Token") != "" {
+		t.Fatalf("login issued a session before MFA: %s", loginBody)
+	}
+	var challenge struct {
+		State       string  `json:"state"`
+		ChallengeID *string `json:"challengeId"`
+	}
+	if err := json.Unmarshal(loginBody, &challenge); err != nil ||
+		challenge.State != "enroll_required" || challenge.ChallengeID == nil {
+		t.Fatalf("login = %s", loginBody)
+	}
+
+	// R6-041 and R8-045: the challenge is not a credential. A protected read
+	// must refuse it, with no session granted.
+	challengeReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v2/dns/zones", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	challengeReq.Header.Set("Authorization", "Bearer "+*challenge.ChallengeID)
+	cresp, err := srv.Client().Do(challengeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cbody, _ := io.ReadAll(io.LimitReader(cresp.Body, 1<<20))
+	cresp.Body.Close()
+	if cresp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("challenge as bearer: status = %d, body = %s", cresp.StatusCode, cbody)
+	}
+	// R8-042: the refusal is a complete RFC9457 Problem and carries no secret.
+	var problem struct {
+		Type      string `json:"type"`
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(cbody, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Type == "" || problem.Title == "" || problem.Status != http.StatusUnauthorized ||
+		problem.Code == "" || problem.RequestID == "" {
+		t.Fatalf("incomplete Problem: %s", cbody)
+	}
+	if strings.Contains(string(cbody), *challenge.ChallengeID) ||
+		strings.Contains(string(cbody), "MainGate123!") {
+		t.Fatalf("Problem leaked a challenge or password: %s", cbody)
+	}
+	dumpResponse(t, "problem-main-gate-401", cbody)
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-041::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log", []string{"no-formal-session", "protected-resource-refused"}},
+		{"R8-045::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log", []string{"challenge-refused", "no-session"}},
+		{"R8-042::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log",
+			[]string{"rfc9457-problem", "status-body-consistent", "no-secrets"}},
+	})
+
+	// R8-043 and R8-044: an enroll_required challenge can only be used for
+	// enroll/confirm. The secret is shown once and a second enrollment is
+	// refused; verify with the same challenge is refused as the wrong kind.
+	postEnroll := func(path, payload string) (int, []byte) {
+		preq, err := http.NewRequest(http.MethodPost, srv.URL+path,
+			strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		preq.Header.Set("Content-Type", "application/json")
+		presp, err := srv.Client().Do(preq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer presp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(presp.Body, 1<<20))
+		return presp.StatusCode, b
+	}
+	enrollBody := `{"challengeId":"` + *challenge.ChallengeID + `"}`
+	st, enrollResp := postEnroll("/api/v2/auth/mfa/enroll", enrollBody)
+	if st != http.StatusOK {
+		t.Fatalf("enroll status = %d, body = %s", st, enrollResp)
+	}
+	var enrollment struct {
+		OTPAuthURI string `json:"otpauthUri"`
+	}
+	if err := json.Unmarshal(enrollResp, &enrollment); err != nil || enrollment.OTPAuthURI == "" {
+		t.Fatalf("enrollment = %s", enrollResp)
+	}
+	st, second := postEnroll("/api/v2/auth/mfa/enroll", enrollBody)
+	if st != http.StatusConflict {
+		t.Fatalf("second enroll status = %d, body = %s", st, second)
+	}
+	if strings.Contains(string(second), enrollment.OTPAuthURI) {
+		t.Fatal("a repeated enrollment replayed the secret")
+	}
+	secret, err := secretFromOTPAuth(enrollment.OTPAuthURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, wrongKind := postEnroll("/api/v2/auth/mfa/verify",
+		`{"challengeId":"`+*challenge.ChallengeID+`","code":"`+code+`"}`)
+	if st != http.StatusConflict {
+		t.Fatalf("verify with enroll challenge: status = %d, body = %s", st, wrongKind)
+	}
+	st, confirmed := postEnroll("/api/v2/auth/mfa/confirm",
+		`{"challengeId":"`+*challenge.ChallengeID+`","code":"`+code+`"}`)
+	if st != http.StatusOK {
+		t.Fatalf("confirm status = %d, body = %s", st, confirmed)
+	}
+	st, secondSession := postEnroll("/api/v2/auth/mfa/confirm",
+		`{"challengeId":"`+*challenge.ChallengeID+`","code":"`+code+`"}`)
+	if st != http.StatusConflict {
+		t.Fatalf("second confirm status = %d, body = %s", st, secondSession)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R8-043::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log",
+			[]string{"enroll-challenge-scoped", "ordinary-protocol-refused"}},
+		{"R8-044::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log",
+			[]string{"secret-shown-once", "one-session-only"}},
+	})
+
+	// R6-051: a draft mutation without If-Match is a 428 and the draft content
+	// is unchanged.
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones
+		(id,name,type,soa_mname,soa_rname,serial)
+		VALUES (?, 'main-gate.test.', 'primary', 'ns.test.', 'host.test.', 1)`,
+		zoneID); err != nil {
+		t.Fatal(err)
+	}
+	draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+zoneID,
+		strings.NewReader(`{"baseRevision":"0","label":"main-gate"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq.Header.Set("Authorization", "Bearer "+token)
+	draftReq.Header.Set("Content-Type", "application/json")
+	draftReq.Header.Set("Idempotency-Key", "idem-key-m6-main-gate-draft")
+	draftReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	dresp, err := srv.Client().Do(draftReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft = %s", dbody)
+	}
+	var draft struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(dbody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	var before string
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	previewReq, err := http.NewRequest(http.MethodPost,
+		srv.URL+"/api/v2/dns/zones/import-preview",
+		strings.NewReader(`{"zoneText":"www 300 IN A 192.0.2.199\n","viewId":"`+
+			uuid.New().String()+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewReq.Header.Set("Authorization", "Bearer "+token)
+	previewReq.Header.Set("Content-Type", "application/json")
+	previewReq.Header.Set("Idempotency-Key", "idem-key-m6-main-gate-nocas")
+	previewReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	previewReq.Header.Set("X-Draft-Id", draft.ID)
+	st, nocasResp := func() (int, []byte) {
+		presp, err := srv.Client().Do(previewReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer presp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(presp.Body, 1<<20))
+		return presp.StatusCode, b
+	}()
+	if st != http.StatusPreconditionRequired {
+		t.Fatalf("missing CAS status = %d, body = %s", st, nocasResp)
+	}
+	var after string
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&after); err != nil || after != before {
+		t.Fatalf("a refused draft mutation changed content: %v", err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-051::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log", []string{"precondition-required", "draft-unchanged"}},
+	})
+
+	// R6-052: a replayed key returns the same job ID and creates no second
+	// authoritative job row.
+	postJob := func(key string) (int, []byte) {
+		jreq, err := http.NewRequest(http.MethodPost,
+			srv.URL+"/api/v2/system/diagnostics", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		jreq.Header.Set("Authorization", "Bearer "+token)
+		jreq.Header.Set("Content-Type", "application/json")
+		jreq.Header.Set("Idempotency-Key", key)
+		jreq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		jresp, err := srv.Client().Do(jreq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer jresp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(jresp.Body, 1<<20))
+		return jresp.StatusCode, b
+	}
+	jobKey := "idem-key-m6-main-gate-job"
+	st, firstJob := postJob(jobKey)
+	if st != http.StatusAccepted {
+		t.Fatalf("job status = %d, body = %s", st, firstJob)
+	}
+	var job struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(firstJob, &job); err != nil || job.ID == "" {
+		t.Fatalf("job = %s", firstJob)
+	}
+	st, replayedJob := postJob(jobKey)
+	if st != http.StatusAccepted || !strings.Contains(string(replayedJob), job.ID) {
+		t.Fatalf("job replay = %s", replayedJob)
+	}
+	var rows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs WHERE request_id = ?`,
+		jobKey).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("job rows = %d, want 1", rows)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-052::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log", []string{"same-job-id", "single-authority-write"}},
+	})
+}

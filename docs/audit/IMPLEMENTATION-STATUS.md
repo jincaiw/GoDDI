@@ -4429,3 +4429,23 @@ SECRET_ALREADY_ISSUED」。
 累计 PASS_LOCAL **515 → 516**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 223 样本全部通过。
+
+## 1ia. V3.8 主门禁安全断言真实 HTTP 证据（2026-12-09，任务 task/v38-local-complete）
+
+新增真实 HTTP 测试覆盖 7 个 main-gate 子用例：
+- R6-041/R8-045：注册挑战不是凭证，Bearer 使用挑战 id 访问受保护资源被拒，
+  不创建 session；
+- R8-042：拒绝是完整 RFC9457 Problem，status/body 一致且无 secret/challenge；
+- R8-043/R8-044：enroll_required 挑战只能用于 enroll/confirm，secret 只显示一次，
+  第二次 enroll 与 confirm 均被拒，不重发 secret、不发第二 session；
+- R6-051：缺 draft CAS 返回 428 且草案内容不变；
+- R6-052：同 key 重放返回同一 job ID，权威 job 行只有一条。
+
+测试暴露并修复一处真实缺陷：`mfaCode` 先用 `takeChallenge` 消耗挑战再检查
+kind，导致把 enroll 挑战误用于 `/verify` 会烧掉合法挑战、形成拒绝服务。
+现在先检查 kind 再原子消耗。
+
+契约样本 **223 → 224**，认领数 **304 → 311**，累计 PASS_LOCAL
+**516 → 523**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 224 样本全部通过。

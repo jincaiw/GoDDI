@@ -266,11 +266,20 @@ func mfaCode(w http.ResponseWriter, r *http.Request, requireEnroll bool) {
 		writeV2Error(w, http.StatusBadRequest, "challengeId must be a UUID")
 		return
 	}
-	c, ok := takeChallenge(id.String())
-	if !ok || c.kind == "enroll_required" != requireEnroll {
+	// Check the challenge kind before consuming it. Otherwise a single wrong
+	// protocol (verify on an enroll challenge, or confirm on a pending one)
+	// would burn a legitimate challenge and deny the operator their own MFA.
+	challengeMu.Lock()
+	c, ok := challenges[id.String()]
+	if !ok || c.used || time.Now().After(c.expires) ||
+		(c.kind == "enroll_required") != requireEnroll {
+		challengeMu.Unlock()
 		writeV2Error(w, http.StatusConflict, "the MFA challenge is not usable")
 		return
 	}
+	c.used = true
+	delete(challenges, id.String())
+	challengeMu.Unlock()
 	secret, err := d.TOTP.GetTOTPSecret(c.userID)
 	if err != nil || secret == "" {
 		writeV2Error(w, http.StatusConflict, "no MFA secret is pending for this user")
