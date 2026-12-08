@@ -3142,3 +3142,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - digest 覆盖 method、canonical query、body 与调用方字段，对应 `operation-rules.json` 的 `digestCovers`。**测试抓到 query 也在 digest 内**：同 body 同 key 但换 resourceId 被正确判为冲突，故重放测试须用同一 URL。
 - **本轮无新操作**（真实缺陷修复）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4861 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1f9. V3.8 cache/backup 幂等重放（2026-12-08，任务 task/v38-local-complete）
+
+- 两个 job handler 此前只校验 key 格式，从不查存——重试会**刷两次缓存或建两个备份**，却告诉客户端是同一条命令。
+- 现两者在行动前检查请求 digest：同 key 同请求**重放已存 job**（含 Location，从 body 中 job id 重建，避免重放指向另一 URL）；同 key 异请求为 **409 IDEMPOTENCY_CONFLICT**。
+- **只有成功响应可重放**：错误可用同一 key 在修正请求后重试。
+- **本轮无新操作**（跨切面契约修复）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4863 通过 / 0 失败 / 1 个 race-only 跳过**。
