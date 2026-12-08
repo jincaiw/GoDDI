@@ -3441,3 +3441,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 观测法 claimed 从 **16 → 18**。
 - **M6：387 BLOCKED_LOCAL + 91 PASS_LOCAL**；累计 PASS_LOCAL **303 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4995 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1gg. V3.8 实现 notification-routes，解锁 2 个 M6 子用例（2026-12-08，任务 task/v38-local-complete）
+
+- 契约定义的五个操作此前一律 404。按 **ADR-0019** 实现：路由为**持久定义**，`enabled=true` 记录**意图**而非已被证明的发送能力。
+- **`destination` 只校验长度、保持不透明**：把它解析为 URL/邮箱/host:port 会暗示一条并不存在的投递路径。被否决的方案是造一个「报告成功」的桩投递器——那会让运维以为告警链路可用，而实际什么都没离开进程。
+- `kind` 限三枚举值；PATCH 拒绝空 body（契约 `minProperties: 1`）。
+- 观测法 claimed 从 **18 → 20**。
+- **M6：385 BLOCKED_LOCAL + 93 PASS_LOCAL**；累计 PASS_LOCAL **305 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4997 通过 / 0 失败 / 1 个 race-only 跳过**。
