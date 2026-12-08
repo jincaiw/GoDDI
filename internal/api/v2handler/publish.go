@@ -166,6 +166,19 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 		Actor: "v2-client",
 	})
 	if err != nil {
+		// configver distinguishes an optimistic revision race from reuse of
+		// an idempotency key with different content. Both are 409, but the
+		// contract requires the second to carry its own machine code so the
+		// client knows to retry with a new key rather than re-read the base.
+		var idemConflict *configver.IdempotencyConflictError
+		if errors.As(err, &idemConflict) {
+			v2contract.WriteProblem(w, v2contract.Problem{
+				Type: "about:blank", Title: http.StatusText(http.StatusConflict),
+				Status: http.StatusConflict, Code: "IDEMPOTENCY_CONFLICT",
+				Detail: err.Error(),
+			})
+			return
+		}
 		var conflict *configver.ConflictError
 		if errors.As(err, &conflict) {
 			writeV2Error(w, http.StatusConflict, err.Error())
