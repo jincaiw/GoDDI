@@ -808,6 +808,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 					v2contract.DraftMutation).Delete("/classes/{id}", v2handler.DeleteDHCPClass)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases", v2handler.ListDHCPLeases)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases/{id}", v2handler.GetDHCPLease)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/leases/{id}/release-request",
+					v2handler.RequestLeaseRelease)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options", v2handler.ListDHCPOptions)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options/{id}", v2handler.GetDHCPOption)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"), v2contract.DraftMutation).Patch("/options/{id}", v2handler.PatchDHCPOption)

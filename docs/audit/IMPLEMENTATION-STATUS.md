@@ -4249,3 +4249,18 @@ artifactId 做 import-preview，得到 422 且 detail 指明 owner 绑定。
 认领数不变（213）——补的是授权缺口，不是新子用例。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 180 样本全部通过。
+
+## 1hq. V3.8 实现 DHCP 租约安全释放申请（2026-12-09，任务 task/v38-local-complete）
+
+`postDhcpLeasesIdReleaseRequest` 此前 404。现实现 DH06：
+- 绑定 `expectedVersion` 与真实 lease generation，过期 CAS → 412；
+- 只持久化 pending 释放申请与 202 Job（commitState=unknown），
+  **不改变 lease status、不推进 generation、不释放地址**——
+  生产释放必须由可信终端或保守到期完成，管理面不得静默撕掉活跃承诺；
+- 同 key 重放同一 job。
+
+新增迁移 066 与计数守卫（65 → 66）。契约样本 **180 → 181**，
+认领数 **213 → 215**，累计 PASS_LOCAL **425 → 427**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5118 通过 / 0 失败**；
+契约门禁 181 样本全部通过。

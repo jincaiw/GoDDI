@@ -6519,3 +6519,92 @@ func TestRealHTTPImportArtifactOwnerIsolation(t *testing.T) {
 		t.Fatalf("the refusal did not name the owner binding: %s", out)
 	}
 }
+
+// A release request is durable intent, not a release. The lease must keep its
+// status and generation; only a pending request and a 202 job are created.
+func TestRealHTTPM6EvidenceLeaseReleaseRequest(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'release-scope', '198.51.100.0/24', '198.51.100.10', '198.51.100.20')`,
+		scopeID); err != nil {
+		t.Fatal(err)
+	}
+	leaseID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_leases
+		(id, scope_id, ip_address, mac_address, lease_start, lease_end, status, last_seen, generation)
+		VALUES (?, ?, '198.51.100.11', 'aa:bb:cc:00:11:99',
+			datetime('now'), datetime('now', '+1 hour'), 'active', datetime('now'), 1)`,
+		leaseID, scopeID); err != nil {
+		t.Fatal(err)
+	}
+	post := func(key, version string) (int, []byte) {
+		body := `{"reason":"maintenance","expectedVersion":"` + version + `"}`
+		req, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/dhcp/leases/"+leaseID+"/release-request", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	if st, body := post("idem-key-m6-release-stale", "99"); st !=
+		http.StatusPreconditionFailed {
+		t.Fatalf("stale version: status = %d, body = %s", st, body)
+	}
+	key := "idem-key-m6-release-ok"
+	st, body := post(key, "1")
+	if st != http.StatusAccepted {
+		t.Fatalf("release status = %d, body = %s", st, body)
+	}
+	dumpResponse(t, "postDhcpLeasesIdReleaseRequest", body)
+	var job struct {
+		ID          string `json:"id"`
+		CommitState string `json:"commitState"`
+	}
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.ID == "" || job.CommitState != "unknown" {
+		t.Fatalf("not a reconciling job: %s", body)
+	}
+	st, replay := post(key, "1")
+	if st != http.StatusAccepted || !strings.Contains(string(replay), job.ID) {
+		t.Fatalf("replay: status = %d, body = %s", st, replay)
+	}
+	var status string
+	var generation int64
+	if err := db.QueryRow(`SELECT status, generation FROM dhcp_leases WHERE id = ?`,
+		leaseID).Scan(&status, &generation); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" || generation != 1 {
+		t.Fatalf("the request released the lease: status=%s generation=%d", status, generation)
+	}
+	var requests int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_lease_release_requests WHERE lease_id = ?`,
+		leaseID).Scan(&requests); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 1 {
+		t.Fatalf("request rows = %d, want 1", requests)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postDhcpLeasesIdReleaseRequest::positive",
+			"TestRealHTTPM6EvidenceLeaseReleaseRequest", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "durable-job",
+				"audit-side-effect"}},
+		{"API:postDhcpLeasesIdReleaseRequest::negative",
+			"TestRealHTTPM6EvidenceLeaseReleaseRequest", "m6-http-proof.log",
+			[]string{"stale-version-412", "same-key-replay", "active-unchanged"}},
+	})
+}
