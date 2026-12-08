@@ -3235,3 +3235,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - DHCP 断言还检查响应**声明 relay 未被验证**——该诚实陈述若被删掉，测试会失败。
 - **M6：469 BLOCKED_LOCAL + 9 PASS_LOCAL**；累计 PASS_LOCAL **221 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4880 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fl. V3.8 修复草案初始形状 + 再证 DDI 草案（2026-12-08，任务 task/v38-local-complete）
+
+- **真实缺陷**：`CreateDraft` 存 `{}`，而每个草案变更都向数组追加元素，`CreateInDraft` 拒绝无法追加的内容。于是**经 API 创建的草案永远填不进东西**：对 API 刚建好的草案调 DDI 草案会返回 409「content is not an array」。
+- 草案现以 `[]` 起始。**草案是变更集；对象从来不是任何变更能用的形状。**
+- 由 `postIpamSubnetsIdDdiDraft` 的真实 HTTP 证明发现——测试走了真实客户端的路径（先创建再填充），撞上了这堵墙。
+- **M6：468 BLOCKED_LOCAL + 10 PASS_LOCAL**；累计 PASS_LOCAL **222 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4881 通过 / 0 失败 / 1 个 race-only 跳过**。
