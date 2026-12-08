@@ -2383,3 +2383,179 @@ func TestRealHTTPM6EvidencePublishAndDDINegatives(t *testing.T) {
 				"same-key-replay", "durable-job-result"}},
 	})
 }
+
+// postConfigPublish::negative, all five clauses: permission refusal, replay of
+// the same command, conflict on a different one, and recovery from the durable
+// job without repeating the side effect.
+func TestRealHTTPM6EvidencePublishNegative(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	spaceID, subnetID, scopeID := uuid.New().String(), uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'pubneg-space')`,
+		spaceID); err != nil {
+		t.Fatalf("seeding a space: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'pubneg-subnet', '198.20.0.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatalf("seeding a subnet: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'pubneg-scope', '198.20.0.0/24', '198.20.0.10', '198.20.0.50')`,
+		scopeID); err != nil {
+		t.Fatalf("seeding a scope: %v", err)
+	}
+
+	post := func(path, key, body string, csrf bool) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		if csrf {
+			req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	// 1. No CSRF: refused before the handler, so no job and no revision.
+	var jobsBefore, revsBefore int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_revisions`).Scan(&revsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := post("/api/v2/config/publish", "idem-key-pubneg-001",
+		`{"draftId":"00000000-0000-0000-0000-000000000000","draftVersion":"1",`+
+			`"validationId":"00000000-0000-0000-0000-000000000000",`+
+			`"contentHash":"`+strings.Repeat("a", 64)+`","expectedRevision":"0"}`, false); status != http.StatusUnauthorized {
+		t.Fatalf("no-csrf status = %d, want 401; body = %s", status, body)
+	}
+	var jobsAfter, revsAfter int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_revisions`).Scan(&revsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if jobsAfter != jobsBefore || revsAfter != revsBefore {
+		t.Fatalf("a refused publish created %d job(s) and %d revision(s)",
+			jobsAfter-jobsBefore, revsAfter-revsBefore)
+	}
+
+	// 2. A real publish, through the chain a client walks.
+	status, draftBody := post(
+		"/api/v2/config/drafts?resourceType=dhcp_scope&resourceId="+scopeID,
+		"idem-key-pubneg-draft", `{"baseRevision":"0","label":"pubneg"}`, true)
+	if status != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", status, draftBody)
+	}
+	var draft struct {
+		ID           string `json:"id"`
+		DraftVersion string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	fillReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dhcp/scopes",
+		strings.NewReader(`{"subnetId":"`+subnetID+`","name":"pubneg-scope",`+
+			`"leaseSeconds":86400,"enabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillReq.Header.Set("Authorization", "Bearer "+token)
+	fillReq.Header.Set("Content-Type", "application/json")
+	fillReq.Header.Set("Idempotency-Key", "idem-key-pubneg-fill")
+	fillReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	fillReq.Header.Set("X-Draft-Id", draft.ID)
+	fillReq.Header.Set("X-Draft-If-Match", fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+	fillResp, err := srv.Client().Do(fillReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillBody, _ := io.ReadAll(io.LimitReader(fillResp.Body, 1<<20))
+	fillResp.Body.Close()
+	if fillResp.StatusCode != http.StatusCreated {
+		t.Fatalf("fill status = %d, body = %s", fillResp.StatusCode, fillBody)
+	}
+	var ver int64
+	var hash string
+	if err := db.QueryRow(`SELECT version, content_hash FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&ver, &hash); err != nil {
+		t.Fatal(err)
+	}
+	verStr := fmt.Sprintf("%d", ver)
+	status, validBody := post("/api/v2/config/validate", "idem-key-pubneg-validate",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+verStr+`","contentHash":"`+hash+`"}`, true)
+	if status != http.StatusOK {
+		t.Fatalf("validate status = %d, body = %s", status, validBody)
+	}
+	var validation struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(validBody, &validation); err != nil {
+		t.Fatal(err)
+	}
+	pubBody := `{"draftId":"` + draft.ID + `","draftVersion":"` + verStr +
+		`","validationId":"` + validation.ID + `","contentHash":"` + hash +
+		`","expectedRevision":"0"}`
+	status, body := post("/api/v2/config/publish", "idem-key-pubneg-002", pubBody, true)
+	if status != http.StatusAccepted {
+		t.Fatalf("publish status = %d, body = %s", status, body)
+	}
+	var job struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Same key and request replays the same job.
+	replayStatus, replayBody := post("/api/v2/config/publish", "idem-key-pubneg-002", pubBody, true)
+	if replayStatus != http.StatusAccepted {
+		t.Fatalf("replay status = %d, body = %s", replayStatus, replayBody)
+	}
+	var replayed struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(replayBody, &replayed)
+	if replayed.ID != job.ID {
+		t.Fatalf("replay minted a new job: %s vs %s", replayed.ID, job.ID)
+	}
+
+	// 4. A different body with that key is a conflict.
+	if status, body := post("/api/v2/config/publish", "idem-key-pubneg-002",
+		strings.Replace(pubBody, `"expectedRevision":"0"`, `"expectedRevision":"9"`, 1),
+		true); status != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want 409; body = %s", status, body)
+	}
+
+	// 5. The result is recoverable, and only one revision was written.
+	var revs int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_revisions`).Scan(&revs); err != nil {
+		t.Fatal(err)
+	}
+	if revs != revsBefore+1 {
+		t.Fatalf("config_revisions = %d, want %d: the command must run once", revs, revsBefore+1)
+	}
+	readStatus, readBody := integrationGet(t, srv, token, "/api/v2/jobs/"+job.ID)
+	if readStatus != http.StatusOK {
+		t.Fatalf("job read status = %d", readStatus)
+	}
+	dumpResponse(t, "getJobsId", readBody)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postConfigPublish::negative", "TestRealHTTPM6EvidencePublishNegative",
+			"m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect",
+				"same-key-replay", "different-content-409", "durable-job-result"}},
+	})
+}
