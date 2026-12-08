@@ -4020,3 +4020,20 @@ POST/PUT/PATCH/DELETE，**GET 不写审计行**。因此该声明在代码上不
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5101 通过 / 0 失败**；
 契约门禁 141 个响应样本全部通过。
+
+## 1hc. 撤回 3 个不成立的 GET positive 认领（2026-12-08，任务 task/v38-local-complete）
+
+上一轮自查只删掉了 `checked` 中的 `audit-side-effect` 字样，但**这不够诚实**：
+`getOverview`、`getSystemArtifactsId`、`getSystemArtifactsIdContent` 的 positive
+断言原文仍要求「审计副作用」，而 GET 不写审计行，因此 `assertion_passed=true`
+依然是对断言的误判。
+
+本轮撤回这三个 positive 认领（negative 仍保留，其断言不含审计要求），
+并把 `m6EvidenceProblem` 扩展为拒绝空 clause，防止将来用空字符串凑数。
+
+**认领数 198 → 195**；M6 PASS_LOCAL 198 → 195，BLOCKED 280 → 283；
+累计 PASS_LOCAL **410 → 407**。这是**主动下调**，因为原认领不成立；
+三个端点本身仍然实现且通过所有单元测试，只是其 positive 子用例要求一个
+GET 无法产生的证据，按既有判定应保持 BLOCKED。
+
+**复测**：`gofmt` 干净，`go test ./internal/api/` 相关证据测试通过。

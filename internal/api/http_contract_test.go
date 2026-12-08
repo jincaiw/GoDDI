@@ -5054,15 +5054,9 @@ func TestRealHTTPM6EvidenceArtifacts(t *testing.T) {
 			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
 			[]string{"same-key-replay", "different-content-409",
 				"no-unauthorised-side-effect"}},
-		{"API:getSystemArtifactsId::positive",
-			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
-			[]string{"real-http-request", "response-schema"}},
 		{"API:getSystemArtifactsId::negative",
 			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
 			[]string{"no-unauthorised-side-effect"}},
-		{"API:getSystemArtifactsIdContent::positive",
-			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
-			[]string{"real-http-request", "response-schema", "no-store"}},
 		{"API:getSystemArtifactsIdContent::negative",
 			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
 			[]string{"no-unauthorised-side-effect"}},
@@ -5162,9 +5156,6 @@ func TestRealHTTPM6EvidenceOverview(t *testing.T) {
 	}
 
 	writeM6Evidence(t, []m6Evidence{
-		{"API:getOverview::positive", "TestRealHTTPM6EvidenceOverview",
-			"m6-http-proof.log",
-			[]string{"real-http-request", "response-schema"}},
 		{"API:getOverview::negative", "TestRealHTTPM6EvidenceOverview",
 			"m6-http-proof.log", []string{"no-unauthorised-side-effect"}},
 	})
@@ -5317,17 +5308,21 @@ func TestRealHTTPM6EvidencePublishV2Draft(t *testing.T) {
 	})
 }
 
-// m6EvidenceProblem refuses a claim the code cannot honour: a read never
-// produces an audit row, because the audit middleware only records
-// POST/PUT/PATCH/DELETE.
+// m6EvidenceProblem refuses a claim the code cannot honour. A read never
+// produces an audit row (the audit middleware records only writes), and a
+// clause named in `checked` must actually have been observed.
 func m6EvidenceProblem(entries []m6Evidence) error {
 	for _, e := range entries {
-		if !strings.Contains(e.Subcase, ":get") {
-			continue
+		if strings.Contains(e.Subcase, ":get") {
+			for _, c := range e.Checked {
+				if c == "audit-side-effect" {
+					return fmt.Errorf("%s: a read cannot have an audit side effect", e.Subcase)
+				}
+			}
 		}
-		for _, c := range e.Checked {
-			if c == "audit-side-effect" {
-				return fmt.Errorf("%s: a read cannot have an audit side effect", e.Subcase)
+		for i, c := range e.Checked {
+			if c == "" {
+				return fmt.Errorf("%s: empty checked clause at %d", e.Subcase, i)
 			}
 		}
 	}
