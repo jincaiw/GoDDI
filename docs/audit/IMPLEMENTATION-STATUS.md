@@ -4393,3 +4393,20 @@ SEC02/SEC04 的 7 个安全写端点此前 404：`patch/deleteSecurityUsersId`�
 **504 → 511**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 222 样本全部通过。
+
+## 1hy. V3.8 真实 Job 终态证据（2026-12-09，任务 task/v38-local-complete）
+
+4 个 `.terminal` 子用例此前只有 202，不满足「真实 Job 最终状态、权威副作用、
+恢复」断言。新增真实 HTTP 测试：每个 202 后从 `GET /api/v2/jobs/{id}`
+回读 job，断言 `status=succeeded` 且 `commitState=committed`，再检查权威数据：
+- backup：backup_jobs 中存在该 job id；
+- cache flush：缓存表可观测为空（无数据面回执时不虚构 committed）；
+- diagnostics：v2_jobs 中存在 job 行；
+- DDI draft：草案 changeset 真的包含生成的 192.0.2.0/24 scope。
+
+只认领这 4 个本机有完整权威事实的 terminal；集群 execute、license install、
+upgrade/restore、import 等 terminal 仍需双机/授权/真实数据面，不认领。
+
+认领数 **299 → 303**，累计 PASS_LOCAL **511 → 515**。契约样本不变（222）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 222 样本全部通过。

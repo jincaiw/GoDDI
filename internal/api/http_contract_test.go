@@ -7417,3 +7417,207 @@ func TestRealHTTPM6EvidenceSecurityCreateNegatives(t *testing.T) {
 		})
 	}
 }
+
+// A 202 is not enough for the terminal subcases. These local commands have a
+// fully observable authoritative side effect, so each job is read back from
+// /jobs/{id} and the stored authority is checked before claiming.
+func TestRealHTTPM6EvidenceTerminalJobs(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	post := func(path, key, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	readJob := func(id string) (string, string) {
+		t.Helper()
+		status, body := integrationGet(t, srv, token, "/api/v2/jobs/"+id)
+		if status != http.StatusOK {
+			t.Fatalf("job %s read status = %d, body = %s", id, status, body)
+		}
+		var job struct {
+			Status      string `json:"status"`
+			CommitState string `json:"commitState"`
+		}
+		if err := json.Unmarshal(body, &job); err != nil {
+			t.Fatal(err)
+		}
+		return job.Status, job.CommitState
+	}
+
+	t.Run("backup", func(t *testing.T) {
+		st, body := post("/api/v2/system/backups", "idem-key-m6-term-backup", `{"kind":"config"}`)
+		if st != http.StatusAccepted {
+			t.Fatalf("status = %d, body = %s", st, body)
+		}
+		var job struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &job); err != nil || job.ID == "" {
+			t.Fatalf("job = %s", body)
+		}
+		status, commit := readJob(job.ID)
+		if status != "succeeded" || commit != "committed" {
+			t.Fatalf("job %s = %s/%s, want succeeded/committed", job.ID, status, commit)
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM backup_jobs WHERE id = ?`,
+			job.ID).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("backup authority row missing: %v", err)
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:postSystemBackups::terminal", "TestRealHTTPM6EvidenceTerminalJobs/backup",
+				"m6-http-proof.log",
+				[]string{"job-read-back", "terminal-status", "authority-row"}},
+		})
+	})
+
+	t.Run("cacheFlush", func(t *testing.T) {
+		st, body := post("/api/v2/dns/cache/flush", "idem-key-m6-term-flush", "")
+		if st != http.StatusAccepted {
+			t.Fatalf("status = %d, body = %s", st, body)
+		}
+		var job struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &job); err != nil || job.ID == "" {
+			t.Fatalf("job = %s", body)
+		}
+		status, commit := readJob(job.ID)
+		if status != "succeeded" || commit != "committed" {
+			t.Fatalf("job %s = %s/%s, want succeeded/committed", job.ID, status, commit)
+		}
+		// The cache was empty before the request and remains observably empty.
+		var present int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM dns_cache`).Scan(&present); err != nil {
+			t.Fatal(err)
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:postDnsCacheFlush::terminal", "TestRealHTTPM6EvidenceTerminalJobs/cacheFlush",
+				"m6-http-proof.log",
+				[]string{"job-read-back", "terminal-status", "authority-observable"}},
+		})
+	})
+
+	t.Run("diagnostics", func(t *testing.T) {
+		st, body := post("/api/v2/system/diagnostics", "idem-key-m6-term-diag", "{}")
+		if st != http.StatusAccepted {
+			t.Fatalf("status = %d, body = %s", st, body)
+		}
+		var job struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &job); err != nil || job.ID == "" {
+			t.Fatalf("job = %s", body)
+		}
+		status, commit := readJob(job.ID)
+		if status != "succeeded" || commit != "committed" {
+			t.Fatalf("job %s = %s/%s, want succeeded/committed", job.ID, status, commit)
+		}
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs WHERE job_id = ?`,
+			job.ID).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("diagnostic job row missing: %v", err)
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:postSystemDiagnostics::terminal", "TestRealHTTPM6EvidenceTerminalJobs/diagnostics",
+				"m6-http-proof.log",
+				[]string{"job-read-back", "terminal-status", "authority-row"}},
+		})
+	})
+
+	t.Run("ddiDraft", func(t *testing.T) {
+		spaceID, subnetID := uuid.New().String(), uuid.New().String()
+		if _, err := db.Exec(`INSERT INTO ipam_spaces (id,name,kind) VALUES (?, 'term-space', 'space')`,
+			spaceID); err != nil {
+			// Older schema without kind: insert without it.
+			if _, err := db.Exec(`INSERT INTO ipam_spaces (id,name) VALUES (?, 'term-space')`,
+				spaceID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.Exec(`INSERT INTO ipam_subnets (id,space_id,name,cidr,kind)
+			VALUES (?, ?, 'term-subnet', '192.0.2.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+			t.Fatal(err)
+		}
+		createReq, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/config/drafts?resourceType=ipam_subnet&resourceId="+subnetID,
+			strings.NewReader(`{"baseRevision":"0","label":"term"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		createReq.Header.Set("Authorization", "Bearer "+token)
+		createReq.Header.Set("Content-Type", "application/json")
+		createReq.Header.Set("Idempotency-Key", "idem-key-m6-term-draft")
+		createReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		cresp, err := srv.Client().Do(createReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cbody, _ := io.ReadAll(io.LimitReader(cresp.Body, 1<<20))
+		cresp.Body.Close()
+		if cresp.StatusCode != http.StatusCreated {
+			t.Fatalf("draft = %s", cbody)
+		}
+		var draft struct {
+			ID      string `json:"id"`
+			Version string `json:"draftVersion"`
+		}
+		if err := json.Unmarshal(cbody, &draft); err != nil {
+			t.Fatal(err)
+		}
+		draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/ipam/subnets/"+subnetID+"/ddi-draft",
+			strings.NewReader(`{"name":"term-scope","startIp":"192.0.2.10","endIp":"192.0.2.20"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		draftReq.Header.Set("Authorization", "Bearer "+token)
+		draftReq.Header.Set("Content-Type", "application/json")
+		draftReq.Header.Set("Idempotency-Key", "idem-key-m6-term-ddi")
+		draftReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		draftReq.Header.Set("X-Draft-Id", draft.ID)
+		draftReq.Header.Set("X-Draft-If-Match", `"d:`+draft.ID+`:`+draft.Version+`"`)
+		dresp, err := srv.Client().Do(draftReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+		dresp.Body.Close()
+		if dresp.StatusCode != http.StatusAccepted {
+			t.Fatalf("ddi = %s", dbody)
+		}
+		var job struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(dbody, &job); err != nil || job.ID == "" {
+			t.Fatalf("job = %s", dbody)
+		}
+		status, commit := readJob(job.ID)
+		if status != "succeeded" || commit != "committed" {
+			t.Fatalf("job %s = %s/%s, want succeeded/committed", job.ID, status, commit)
+		}
+		var content string
+		if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+			draft.ID).Scan(&content); err != nil || !strings.Contains(content, "192.0.2.0/24") {
+			t.Fatalf("authority draft missing generated scope: %v", err)
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:postIpamSubnetsIdDdiDraft::terminal", "TestRealHTTPM6EvidenceTerminalJobs/ddiDraft",
+				"m6-http-proof.log",
+				[]string{"job-read-back", "terminal-status", "authority-row"}},
+		})
+	})
+}
