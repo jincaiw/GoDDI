@@ -4148,3 +4148,16 @@ BLOCKED 283 → 281；累计 PASS_LOCAL **407 → 409**。
 契约样本 **171 → 173**，认领数 **200 → 202**，累计 PASS_LOCAL **412 → 414**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 173 样本全部通过。
+
+## 1hj. V3.8 修复 /auth/session 被遮蔽并补负例（2026-12-09，任务 task/v38-local-complete）
+
+契约声明 `GET /api/v2/auth/session`，但该路由挂在主 v2 mux 上，被更早注册的
+独立 `/api/v2/auth` mux 遮蔽，真实 HTTP 返回 404。已移到 auth mux 内带
+Authentication/CSRF 的子组，与 reauth/logout 一起。
+
+新增负例证据：持有有效 API token（已认证但无浏览器 session）的请求得到
+403 Problem，四个必填字段齐全，响应体不描述任何 session。
+
+认领数 **202 → 203**，累计 PASS_LOCAL **414 → 415**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 173 样本全部通过。

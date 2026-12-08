@@ -722,6 +722,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
 			r.Use(middleware.CSRFProtection(cfg))
+			r.Get("/session", v2handler.GetAuthSession)
 			r.Post("/reauth", v2handler.Reauth)
 			r.Post("/logout", v2handler.Logout)
 		})
@@ -881,7 +882,6 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/cluster", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
 			})
-			r.Get("/auth/session", v2handler.GetAuthSession)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events", v2handler.ListAuditEvents)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events/{id}", v2handler.GetAuditEvent)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs", v2handler.ListJobs)

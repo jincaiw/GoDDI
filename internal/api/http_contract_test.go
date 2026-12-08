@@ -5814,3 +5814,40 @@ func TestRealHTTPM6EvidenceAuthSessionNegative(t *testing.T) {
 		})
 	}
 }
+
+// A service-account token can authenticate but has no browser session.
+// /auth/session must refuse it with a schema-valid Problem rather than
+// inventing a session the token never had.
+func TestRealHTTPM6EvidenceAuthSessionTokenNegative(t *testing.T) {
+	srv, _, token := integrationServer(t)
+	status, body := integrationGet(t, srv, token, "/api/v2/auth/session")
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body = %s", status, body)
+	}
+	var problem struct {
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Title == "" || problem.Status != http.StatusForbidden ||
+		problem.Code == "" || problem.RequestID == "" {
+		t.Fatalf("not a valid Problem: %s", body)
+	}
+	var session map[string]any
+	if err := json.Unmarshal(body, &session); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := session["userId"]; ok {
+		t.Fatal("a refused token response described a session")
+	}
+	dumpResponse(t, "problem-getAuthSession-403", body)
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getAuthSession::negative",
+			"TestRealHTTPM6EvidenceAuthSessionTokenNegative", "m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+	})
+}
