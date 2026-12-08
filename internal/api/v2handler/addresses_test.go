@@ -46,6 +46,8 @@ func TestListIPAMAddressesMapsStatusToPlan(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getIpamAddresses", rec.Body.Bytes())
 	if len(body.Items) != 5 {
 		t.Fatalf("items = %d, want 5", len(body.Items))
 	}

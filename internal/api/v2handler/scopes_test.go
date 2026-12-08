@@ -49,6 +49,8 @@ func TestListDHCPScopesResolvesTheSubnetId(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDhcpScopes", rec.Body.Bytes())
 	if len(body.Items) != 1 {
 		t.Fatalf("items = %d, want only the scope with an active subnet", len(body.Items))
 	}

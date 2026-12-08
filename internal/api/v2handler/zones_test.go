@@ -66,6 +66,8 @@ func TestListZonesReturnsTheContractShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("body is not JSON: %v", err)
 	}
+
+	dumpResponse(t, "getDnsZones", rec.Body.Bytes())
 	// additionalProperties is false, so the envelope must hold exactly these.
 	if len(body) != 2 {
 		t.Fatalf("envelope has %d properties, want items and nextCursor only: %v", len(body), body)
@@ -224,6 +226,8 @@ func TestListRecordsRendersTheStoredRdata(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDnsRecords", rec.Body.Bytes())
 	if len(body.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(body.Items))
 	}
@@ -339,6 +343,8 @@ func TestListSubnetsReturnsTheContractShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getIpamSubnets", rec.Body.Bytes())
 	if len(body.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(body.Items))
 	}
@@ -480,6 +486,8 @@ func TestListReservationsUsesTheIdentityKey(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDhcpReservations", rec.Body.Bytes())
 	if len(body.Items) != 1 {
 		t.Fatalf("items = %d, want 1", len(body.Items))
 	}
@@ -518,6 +526,8 @@ func TestListForwardersWrapsTheAddressAndKeepsSuffixEmpty(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDnsForwarders", rec.Body.Bytes())
 	if len(body.Items) != 1 {
 		t.Fatalf("items = %d, want 1", len(body.Items))
 	}

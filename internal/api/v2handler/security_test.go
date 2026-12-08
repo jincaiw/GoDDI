@@ -41,6 +41,8 @@ func TestListSecurityUsersIncludesRoleIdsAndContractShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getSecurityUsers", rec.Body.Bytes())
 	if len(body.Items) != 1 {
 		t.Fatalf("items = %d, want 1", len(body.Items))
 	}
@@ -78,6 +80,8 @@ func TestListSecurityRolesComposesPermissions(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getSecurityRoles", rec.Body.Bytes())
 	found := false
 	for _, it := range body.Items {
 		if it.ID == rid {

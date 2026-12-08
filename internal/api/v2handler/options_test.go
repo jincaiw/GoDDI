@@ -55,6 +55,8 @@ func TestListDHCPOptionsDerivesEncodingFromTheCodec(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDhcpOptions", rec.Body.Bytes())
 	if len(body.Items) != 2 {
 		t.Fatalf("items = %d, want only the two defined codes", len(body.Items))
 	}

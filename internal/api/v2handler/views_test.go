@@ -86,6 +86,8 @@ func TestListDNSViewsReturnsTheContractShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDnsViews", rec.Body.Bytes())
 	if len(body.Items) != 1 || body.Items[0].ID != id ||
 		body.Items[0].Revision != "2" || len(body.Items[0].SourceCIDRs) != 1 {
 		t.Fatalf("views = %+v", body.Items)

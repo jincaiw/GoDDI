@@ -49,6 +49,8 @@ func TestListDHCPPoolsHonoursTheDelegationConditional(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDhcpPools", rec.Body.Bytes())
 	if len(body.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(body.Items))
 	}
