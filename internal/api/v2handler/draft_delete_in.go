@@ -109,3 +109,50 @@ func removeChangeFor(content json.RawMessage, resourceID string) (json.RawMessag
 	}
 	return json.Marshal(items)
 }
+
+// The resource-specific DELETE wrappers all use the same draft-plane removal.
+// They are declared draft-write in the frozen contract, so none of them may
+// delete a live row; each removes the element a POST appended to the draft.
+func DeleteDNSZone(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dns_zone", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDNSRecord(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dns_records", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDNSView(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dns_view", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDNSForwarder(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dns_forwarder", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDNSPolicy(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dns_policy", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDHCPScope(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dhcp_scope", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDHCPPool(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dhcp_pool", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDHCPReservation(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dhcp_reservation", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteDHCPOption(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "dhcp_option", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteIPAMSubnet(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "ipam_subnet", strings.TrimSpace(chiParam(r, "id")))
+}
+
+func DeleteIPAMAddress(w http.ResponseWriter, r *http.Request) {
+	DeleteInDraft(w, r, "ipam_address", strings.TrimSpace(chiParam(r, "id")))
+}

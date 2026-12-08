@@ -216,6 +216,22 @@ func CASMismatch() *FieldError {
 	}
 }
 
+// DraftCAS is the middleware form of the draft check alone.
+//
+// A DELETE that the contract routes through the draft carries X-Draft-Id and
+// X-Draft-If-Match, but §211 says DELETE takes no POST idempotency key: the
+// resource state and the CAS define the outcome, and there is no command to
+// replay. Requiring a key here would demand a header the contract does not.
+func DraftCAS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := ParseDraftRef(r); err != nil {
+			WriteProblem(w, mustProblem(err))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // DraftMutation is the middleware form of the two checks. It runs before the
 // handler so no handler can forget them.
 func DraftMutation(next http.Handler) http.Handler {

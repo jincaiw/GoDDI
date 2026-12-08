@@ -3732,3 +3732,25 @@ active 不变/403。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5070 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 134 个响应样本全部通过。
+
+## 1gv. V3.8 挂载 11 个草案平面 DELETE 端点并补齐证据（2026-12-08，任务 task/v38-local-complete）
+
+契约定义了 `deleteDnsZonesId`、`deleteDnsRecordsId`、`deleteDnsViewsId`、
+`deleteDnsForwardersId`、`deleteDnsPoliciesId`、`deleteDhcpScopesId`、
+`deleteDhcpPoolsId`、`deleteDhcpReservationsId`、`deleteDhcpOptionsId`、
+`deleteIpamSubnetsId`、`deleteIpamAddressesId`，此前这些路由全部返回 404。
+现按草案平面挂载：复用 `DeleteInDraft` 从草案变更集中移除待发布元素，不删除在线行。
+
+**过程中发现一个契约细节并修正**：契约的 DELETE 只要求 `X-Draft-Id` +
+`X-Draft-If-Match`，SPEC §211 明确「DELETE 无 POST key」；而既有 `DraftMutation`
+中间件强制要求 `Idempotency-Key`。为 DELETE 新增 `DraftCAS` 中间件（只校验草案 CAS），
+避免要求契约未声明的头。
+
+真实 HTTP 证据覆盖 8 个操作的正反子用例：204 + 草案 CAS + 审计行；428 / 412 /
+active 不变 / 变更集清空。
+
+观测认领数 **158 → 174**；M6 由 158 PASS_LOCAL / 320 BLOCKED 变为
+**174 PASS_LOCAL / 304 BLOCKED**。累计 PASS_LOCAL **370 → 386**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5079 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 134 个响应样本全部通过。

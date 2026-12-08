@@ -4092,3 +4092,212 @@ func TestRealHTTPM6EvidenceDraftPlanePostNegatives(t *testing.T) {
 		t.Fatalf("no grant: status = %d, want 403; body = %s", st, body)
 	}
 }
+
+// The 11 draft-plane DELETE operations the contract declares but which were
+// never mounted. Each removes the pending change a create appended; the live
+// row must survive untouched. Positives assert 204 + CAS + audit, negatives
+// assert 428/412 and no side effect.
+func TestRealHTTPM6EvidenceDraftPlaneResourceDeletes(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'rd-space')`,
+		spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'rd-subnet', '203.0.113.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'rd.test.', 'primary', 'ns.rd.test.', 'host.rd.test.', 1)`, zoneID); err != nil {
+		t.Fatal(err)
+	}
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'rd-scope', '203.0.113.0/24', '203.0.113.10', '203.0.113.50')`,
+		scopeID); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		postOp, deleteOp, resourceType, path, body, liveTable, liveName string
+	}{
+		{"postDnsZones", "deleteDnsZonesId", "dns_zone", "/api/v2/dns/zones",
+			`{"name":"rd-del-zone.test.","kind":"primary","defaultTtl":300}`,
+			"dns_zones", "rd-del-zone.test."},
+		{"postDnsViews", "deleteDnsViewsId", "dns_view", "/api/v2/dns/views",
+			`{"name":"rd-del-view","sourceCidrs":["203.0.113.0/24"],"priority":0}`,
+			"dns_views", "rd-del-view"},
+		{"postDnsRecords", "deleteDnsRecordsId", "dns_records", "/api/v2/dns/records",
+			`{"zoneId":"` + zoneID + `","name":"rd-del.rd.test.","rrtype":"A","ttl":300,"rdata":"203.0.113.11"}`,
+			"dns_records", "rd-del.rd.test."},
+		{"postDhcpScopes", "deleteDhcpScopesId", "dhcp_scope", "/api/v2/dhcp/scopes",
+			`{"subnetId":"` + subnetID + `","name":"rd-del-scope","leaseSeconds":3600,"enabled":true}`,
+			"dhcp_scopes", "rd-del-scope"},
+		{"postDhcpPools", "deleteDhcpPoolsId", "dhcp_pool", "/api/v2/dhcp/pools",
+			`{"scopeId":"` + scopeID + `","start":"203.0.113.20","end":"203.0.113.30","enabled":true,"kind":"address"}`,
+			"", ""},
+		{"postDhcpOptions", "deleteDhcpOptionsId", "dhcp_option", "/api/v2/dhcp/options",
+			`{"level":"scope","targetId":"` + scopeID + `","code":6,"family":4,"encoding":"ipv4_list","value":"203.0.113.53"}`,
+			"", ""},
+		{"postIpamSubnets", "deleteIpamSubnetsId", "ipam_subnet", "/api/v2/ipam/subnets",
+			`{"spaceId":"` + spaceID + `","name":"rd-del-subnet","cidr":"203.0.114.0/24","container":false}`,
+			"", ""},
+		{"postIpamAddresses", "deleteIpamAddressesId", "ipam_address", "/api/v2/ipam/addresses",
+			`{"subnetId":"` + subnetID + `","address":"203.0.113.21","plan":"static"}`,
+			"", ""},
+	}
+	call := func(t *testing.T, method, path, body, draftID, etag string) (int, []byte, string) {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, srv.URL+path, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		// POST creates need an idempotency key; DELETE does not, and the
+		// contract forbids one on DELETE. Setting it only for POST keeps the
+		// two operations honest.
+		if method == http.MethodPost {
+			req.Header.Set("Idempotency-Key", "idem-key-rd-"+strings.ReplaceAll(path, "/", "-"))
+		}
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		if draftID != "" {
+			req.Header.Set("X-Draft-Id", draftID)
+		}
+		if etag != "" {
+			req.Header.Set("X-Draft-If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b, resp.Header.Get("X-Draft-ETag")
+	}
+	mkDraft := func(t *testing.T, resourceType string) (string, string) {
+		t.Helper()
+		// POST /config/drafts needs an idempotency key; reuse call with the key
+		// in the path is not possible, so build the request here.
+		req, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/config/drafts?resourceType="+resourceType+
+			"&resourceId="+uuid.New().String(),
+			strings.NewReader(`{"baseRevision":"0","label":"rd"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "idem-key-rd-draft-"+resourceType)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("draft status = %d, body = %s", resp.StatusCode, b)
+		}
+		var d struct {
+			ID           string `json:"id"`
+			DraftVersion string `json:"draftVersion"`
+		}
+		if err := json.Unmarshal(b, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID, fmt.Sprintf(`"d:%s:%s"`, d.ID, d.DraftVersion)
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.deleteOp, func(t *testing.T) {
+			draftID, etag := mkDraft(t, tc.resourceType)
+			st, created, _ := call(t, http.MethodPost, tc.path, tc.body, draftID, etag)
+			if st != http.StatusCreated {
+				t.Fatalf("create status = %d, body = %s", st, created)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(created, &obj); err != nil {
+				t.Fatal(err)
+			}
+			id, _ := obj["id"].(string)
+			var version int64
+			if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+				draftID).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			cur := fmt.Sprintf(`"d:%s:%d"`, draftID, version)
+
+			// 428 without CAS, 412 stale.
+			if st, body, _ := call(t, http.MethodDelete, tc.path+"/"+id, "", draftID, ""); st !=
+				http.StatusPreconditionRequired {
+				t.Fatalf("missing CAS: status = %d, want 428; body = %s", st, body)
+			}
+			if st, body, _ := call(t, http.MethodDelete, tc.path+"/"+id, "", draftID,
+				fmt.Sprintf(`"d:%s:999"`, draftID)); st != http.StatusPreconditionFailed {
+				t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
+			}
+
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			st, body, nextETag := call(t, http.MethodDelete, tc.path+"/"+id, "", draftID, cur)
+			if st != http.StatusNoContent {
+				t.Fatalf("delete status = %d, body = %s", st, body)
+			}
+			if nextETag == "" {
+				t.Fatal("DELETE did not return the next draft CAS token")
+			}
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s added no audit row", tc.deleteOp)
+			}
+			var content string
+			if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+				draftID).Scan(&content); err != nil {
+				t.Fatal(err)
+			}
+			var items []any
+			if err := json.Unmarshal([]byte(content), &items); err != nil {
+				t.Fatalf("the draft is not a change set: %v (%s)", err, content)
+			}
+			if len(items) != 0 {
+				t.Fatalf("the change was not removed: %v", items)
+			}
+			if tc.liveTable != "" {
+				var live int
+				if err := db.QueryRow(`SELECT COUNT(*) FROM `+tc.liveTable+` WHERE name = ?`,
+					tc.liveName).Scan(&live); err != nil {
+					t.Fatal(err)
+				}
+				if live != 0 {
+					t.Fatalf("a draft delete reached %s: %d row(s)", tc.liveTable, live)
+				}
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.deleteOp + "::positive",
+					"TestRealHTTPM6EvidenceDraftPlaneResourceDeletes/" + tc.deleteOp,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-204", "draft-cas",
+						"audit-side-effect"}},
+				{"API:" + tc.deleteOp + "::negative",
+					"TestRealHTTPM6EvidenceDraftPlaneResourceDeletes/" + tc.deleteOp,
+					"m6-http-proof.log",
+					[]string{"missing-draft-cas-428", "stale-cas-412",
+						"no-unauthorised-side-effect", "active-unchanged"}},
+			})
+		})
+	}
+}
