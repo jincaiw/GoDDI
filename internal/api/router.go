@@ -818,6 +818,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs/{id}", v2handler.GetJob)
 			r.Route("/system", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/presentation", v2handler.GetPresentation)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/time-zones", v2handler.GetTimeZoneCatalog)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes", v2handler.ListNotificationRoutes)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes/{id}", v2handler.GetNotificationRoute)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/notification-routes", v2handler.CreateNotificationRoute)

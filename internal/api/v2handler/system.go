@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/tzcat"
 )
 
 // Presentation is the v2 presentation settings object.
@@ -97,5 +98,26 @@ func GetLicenseStatus(w http.ResponseWriter, r *http.Request) {
 		Edition:    v2LicenseEdition(decision.Edition),
 		Status:     v2LicenseStatus(decision.Status),
 		BoundNodes: decision.BoundNodes,
+	})
+}
+
+// TimeZoneCatalog is the GET /api/v2/system/time-zones response. The contract
+// forbids additional properties and requires both fields, so it is declared
+// explicitly rather than built from a map.
+type TimeZoneCatalog struct {
+	TZDBVersion string   `json:"tzdbVersion"`
+	Zones       []string `json:"zones"`
+}
+
+// GetTimeZoneCatalog handles GET /api/v2/system/time-zones.
+//
+// The catalogue is a fixed asset, not a read of the host's zoneinfo: the
+// contract requires the same data the server uses, and SPEC §230 forbids
+// relying on the macOS or browser tzdb as the sole authority. The version is
+// derived from the Go toolchain's own record of the zip it embeds; both the
+// chain and its digests are documented in ADR-0021.
+func GetTimeZoneCatalog(w http.ResponseWriter, r *http.Request) {
+	writeV2JSON(w, http.StatusOK, TimeZoneCatalog{
+		TZDBVersion: tzcat.Version(), Zones: tzcat.Zones(),
 	})
 }

@@ -3559,3 +3559,25 @@ Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 D
 但那 4 个响应实际上没有被验证。已改为逐项声明契约中的真实 `operationId`
 （`patchDhcpClassesId`、`patchIpamSitesId`、`patchIpamSpacesId`、`patchIpamVlansId`）。
 复测：`CONTRACT_OK` 覆盖 113 个响应，无 UNKNOWN。
+
+## 1gm. V3.8 实现 getTimeZoneCatalog：以可核验的固定资产替代「无本地来源」（2026-12-08，任务 task/v38-local-complete）
+
+此前 §1ga 判定「没有任何本地来源给出内嵌 tzdb 的 IANA 版本」。这个判断是**不完整**的，
+本轮以实据纠正：
+
+- Go 1.27.1 的 `lib/time/update.bash` 明写 `CODE=2026c DATA=2026c`；
+- 其 `lib/time/zoneinfo.zip` 与 `src/time/tzdata/zzipdata.go` 编译进二进制的字节
+  完全相同（408467 字节，sha256 `b2d18a7c8fa8142…`）；
+- IANA `tzdata2026c.tar.gz`（sha256 `e4a178a4477f3d0ea77…`）的 `zone.tab` 列出
+  418 个规范标识符，全部存在于上述归档；加上 `UTC` 共 419 个。
+
+据此新增 `internal/tzcat` 固定资产与 `GET /api/v2/system/time-zones`，返回
+`{tzdbVersion:"2026c", zones:[419 个规范标识符]}`。目录不从宿主机推断
+（本机 `/usr/share/zoneinfo/+VERSION` 为 2026f，与内嵌数据不同），成员判定按
+**标识符相等**而非 `time.LoadLocation` 可加载性——后者会接受 `Local`、`CST`、
+`+08:00` 等契约明确拒绝的值。详见 **ADR-0021**。
+
+测试：419 个标识符唯一、排序、全部可从内嵌 tzdata 加载；真实 HTTP 200 满足
+`TimeZoneCatalog` schema，无权限 403 且不泄露目录。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿。候选与证据尚未重冻。

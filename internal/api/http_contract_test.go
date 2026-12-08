@@ -2712,3 +2712,48 @@ func TestRealHTTPM6EvidenceDraftPlaneFamilies(t *testing.T) {
 		})
 	}
 }
+
+// getTimeZoneCatalog has no audit side effect: it is a read. SPEC §209 scopes
+// mandatory audit to mutations, so the positive clause is proved with a real
+// request, a schema-valid body, and the object the contract declares; the
+// negative clause is proved by a refused, unprivileged read that leaks nothing.
+func TestRealHTTPM6EvidenceTimeZoneCatalog(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	status, body := integrationGet(t, srv, token, "/api/v2/system/time-zones")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, body)
+	}
+	var cat struct {
+		TZDBVersion string   `json:"tzdbVersion"`
+		Zones       []string `json:"zones"`
+	}
+	if err := json.Unmarshal(body, &cat); err != nil {
+		t.Fatal(err)
+	}
+	if cat.TZDBVersion == "" || len(cat.Zones) < 400 {
+		t.Fatalf("catalogue is not the fixed full asset: %s", body)
+	}
+	dumpResponse(t, "getTimeZoneCatalog", body)
+
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'read')`); err != nil {
+		t.Fatal(err)
+	}
+	status, refusal := integrationGet(t, srv, token, "/api/v2/system/time-zones")
+	if status != http.StatusForbidden {
+		t.Fatalf("refusal status = %d, want 403; body = %s", status, refusal)
+	}
+	if strings.Contains(string(refusal), cat.TZDBVersion) {
+		t.Fatalf("the refusal leaked the catalogue: %s", refusal)
+	}
+	dumpResponse(t, "problem-getTimeZoneCatalog-403", refusal)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getTimeZoneCatalog::positive",
+			"TestRealHTTPM6EvidenceTimeZoneCatalog", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object"}},
+		{"API:getTimeZoneCatalog::negative",
+			"TestRealHTTPM6EvidenceTimeZoneCatalog", "m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+	})
+}

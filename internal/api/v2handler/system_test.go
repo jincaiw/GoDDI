@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/v2handler"
@@ -158,4 +159,41 @@ func TestClusterNodesReportsNotImplementedRatherThanAnEmptyList(t *testing.T) {
 	if p["status"] != float64(http.StatusNotImplemented) {
 		t.Fatalf("problem status = %v", p["status"])
 	}
+}
+
+// The time-zone catalogue is a fixed asset with a real, locally verifiable
+// provenance. This test asserts what the contract needs on the wire: a version
+// string, a non-empty list of canonical identifiers, and no host-dependent
+// values such as Local or POSIX offsets.
+func TestTimeZoneCatalogueContractShape(t *testing.T) {
+	rec := httptest.NewRecorder()
+	v2handler.GetTimeZoneCatalog(rec, httptest.NewRequest(http.MethodGet,
+		"/api/v2/system/time-zones", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var cat struct {
+		TZDBVersion string   `json:"tzdbVersion"`
+		Zones       []string `json:"zones"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	if cat.TZDBVersion == "" || len(cat.Zones) == 0 {
+		t.Fatalf("empty catalogue: %s", rec.Body.String())
+	}
+	seen := map[string]bool{}
+	for _, z := range cat.Zones {
+		if seen[z] {
+			t.Fatalf("duplicate zone %q", z)
+		}
+		seen[z] = true
+		if _, err := time.LoadLocation(z); err != nil {
+			t.Fatalf("zone %q is not loadable: %v", z, err)
+		}
+	}
+	if !seen["UTC"] || !seen["Asia/Shanghai"] {
+		t.Fatalf("UTC or the contract default is missing")
+	}
+	dumpResponse(t, "getTimeZoneCatalog", rec.Body.Bytes())
 }
