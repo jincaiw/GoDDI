@@ -604,3 +604,175 @@ func TestRealHTTPM6EvidenceMutations(t *testing.T) {
 				"draft-cas-header", "audit-side-effect"}},
 	})
 }
+
+// The cache-flush negative subcase has five clauses. Each is asserted here
+// rather than assumed: permission refusal, no unauthorised side effect, replay
+// of the same command, a conflict on a different one, and recovery of the
+// final result from the durable job after the response is lost.
+func TestRealHTTPM6EvidenceCacheFlushNegative(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	post := func(key string, csrf string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/cache/flush", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", key)
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending the request: %v", err)
+		}
+		return resp
+	}
+
+	// 1. Permission refusal: without CSRF the mutation is refused before the
+	// handler runs, and no job is created.
+	resp := post("idem-key-m6-neg-001", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no-csrf status = %d, want 401", resp.StatusCode)
+	}
+	resp.Body.Close()
+	var jobs int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobs); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 0 {
+		t.Fatalf("a refused request created %d job(s)", jobs)
+	}
+
+	// 2. A real command succeeds and stores its job.
+	first := post("idem-key-m6-neg-002", csrfTokenFor(t, ""))
+	if first.StatusCode != http.StatusAccepted {
+		t.Fatalf("first status = %d", first.StatusCode)
+	}
+	firstBody, _ := io.ReadAll(io.LimitReader(first.Body, 1<<20))
+	first.Body.Close()
+	var job struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(firstBody, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.ID == "" {
+		t.Fatal("the accepted command returned no job id")
+	}
+
+	// 3. Same key and same request replays the same command.
+	replay := post("idem-key-m6-neg-002", csrfTokenFor(t, ""))
+	if replay.StatusCode != http.StatusAccepted {
+		t.Fatalf("replay status = %d", replay.StatusCode)
+	}
+	if replay.Header.Get("Idempotency-Replayed") != "true" {
+		t.Fatal("an identical retry was not marked as replayed")
+	}
+	replayBody, _ := io.ReadAll(io.LimitReader(replay.Body, 1<<20))
+	replay.Body.Close()
+	var replayed struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(replayBody, &replayed)
+	if replayed.ID != job.ID {
+		t.Fatalf("replay minted a new job: %s vs %s", replayed.ID, job.ID)
+	}
+
+	// 4. Same key with a different request is a conflict.
+	conflictReq, _ := http.NewRequest(http.MethodPost,
+		srv.URL+"/api/v2/dns/cache/flush?scope=other", nil)
+	conflictReq.Header.Set("Authorization", "Bearer "+token)
+	conflictReq.Header.Set("Idempotency-Key", "idem-key-m6-neg-002")
+	conflictReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	conflict, err := srv.Client().Do(conflictReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflict.Body.Close()
+	if conflict.StatusCode != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want 409", conflict.StatusCode)
+	}
+
+	// 5. The final result survives a lost response: it is read back from the
+	// durable job store, not from the client's memory of the reply.
+	var storedStatus, storedCommit string
+	if err := db.QueryRow(
+		`SELECT status, commit_state FROM v2_jobs WHERE job_id = ?`, job.ID).
+		Scan(&storedStatus, &storedCommit); err != nil {
+		t.Fatalf("reading the stored job: %v", err)
+	}
+	if storedStatus != "succeeded" || storedCommit != "committed" {
+		t.Fatalf("stored job = %s/%s, want succeeded/committed", storedStatus, storedCommit)
+	}
+	status, body := integrationGet(t, srv, token, "/api/v2/jobs/"+job.ID)
+	if status != http.StatusOK {
+		t.Fatalf("job read status = %d", status)
+	}
+	dumpResponse(t, "getJobsId", body)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postDnsCacheFlush::negative", "TestRealHTTPM6EvidenceCacheFlushNegative",
+			"m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect",
+				"same-key-replay", "different-content-409", "durable-job-result"}},
+	})
+}
+
+// postSecurityUsers::positive: a real request, a schema-valid 201 object and
+// an audit row naming the user. The contract forbids enabled=true here, so the
+// test also confirms the created account is disabled.
+func TestRealHTTPM6EvidenceSecurityUser(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	body, _ := json.Marshal(map[string]any{
+		"username": "m6-user", "displayName": "M6 User",
+		"enabled": false, "roleIds": []string{},
+	})
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/users",
+		strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-user-001")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("sending the request: %v", err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, respBody)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(respBody, &obj); err != nil {
+		t.Fatal(err)
+	}
+	if obj["username"] != "m6-user" || obj["id"] == "" {
+		t.Fatalf("object = %v", obj)
+	}
+	if obj["enabled"] != false {
+		t.Fatalf("a v2-created user must be disabled: %v", obj)
+	}
+	var resourceType, resourceID string
+	if err := db.QueryRow(`
+		SELECT resource_type, resource_id FROM audit_logs
+		WHERE action = 'create' ORDER BY created_at DESC LIMIT 1`).
+		Scan(&resourceType, &resourceID); err != nil {
+		t.Fatalf("reading the audit row: %v", err)
+	}
+	if resourceType != "user" || resourceID == "" {
+		t.Fatalf("audit row does not name the user: type=%q id=%q",
+			resourceType, resourceID)
+	}
+	dumpResponse(t, "postSecurityUsers", respBody)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postSecurityUsers::positive", "TestRealHTTPM6EvidenceSecurityUser",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object",
+				"disabled-by-contract", "audit-side-effect"}},
+	})
+}
