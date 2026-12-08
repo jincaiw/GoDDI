@@ -43,7 +43,7 @@ func previewDigest(kind, draftID, version, actor string, input []byte) string {
 
 // previewInput resolves the one allowed source: inline text or a sealed
 // artifact. A path or URL is never accepted as an import source (SPEC §71).
-func previewInput(db *sql.DB, artifactID, inline string) ([]byte, string, error) {
+func previewInput(r *http.Request, db *sql.DB, artifactID, inline string) ([]byte, string, error) {
 	if artifactID == "" {
 		return []byte(inline), "inline", nil
 	}
@@ -52,13 +52,24 @@ func previewInput(db *sql.DB, artifactID, inline string) ([]byte, string, error)
 		return nil, "", fmt.Errorf("artifactId must be a UUID")
 	}
 	var content []byte
-	var digest, state string
-	if err := db.QueryRow(`SELECT content, sha256, state FROM system_artifacts WHERE id = ?`,
-		id.String()).Scan(&content, &digest, &state); err != nil {
+	var digest, state, owner string
+	var expires sql.NullString
+	if err := db.QueryRow(`SELECT content, sha256, state, owner_id, expires_at
+		FROM system_artifacts WHERE id = ?`, id.String()).
+		Scan(&content, &digest, &state, &owner, &expires); err != nil {
 		return nil, "", fmt.Errorf("artifact not found")
+	}
+	if !artifactOwnerIsCaller(r, owner) {
+		return nil, "", fmt.Errorf("this artifact belongs to another principal")
 	}
 	if state != "sealed" {
 		return nil, "", fmt.Errorf("artifact is not sealed")
+	}
+	if expires.Valid {
+		when, err := time.Parse(time.RFC3339, expires.String)
+		if err != nil || !time.Now().Before(when) {
+			return nil, "", fmt.Errorf("the artifact has expired")
+		}
 	}
 	sum := sha256.Sum256(content)
 	if hex.EncodeToString(sum[:]) != digest {
@@ -197,7 +208,7 @@ func createPreview(w http.ResponseWriter, r *http.Request, kind string,
 	} else {
 		inline = body.CSVText
 	}
-	input, artifactDigest, err := previewInput(db, body.ArtifactID, inline)
+	input, artifactDigest, err := previewInput(r, db, body.ArtifactID, inline)
 	if err != nil {
 		writeV2Error(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -303,7 +314,7 @@ func applyImport(w http.ResponseWriter, r *http.Request, kind string,
 	if kind == "zone_import" {
 		inline = body.ZoneText
 	}
-	input, artifactDigest, err := previewInput(db, body.ArtifactID, inline)
+	input, artifactDigest, err := previewInput(r, db, body.ArtifactID, inline)
 	if err != nil {
 		writeV2Error(w, http.StatusUnprocessableEntity, err.Error())
 		return

@@ -4235,3 +4235,17 @@ Authentication/CSRF 的子组，与 reauth/logout 一起。
 认领数不变（213）——补的是安全隔离，不是新子用例。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 180 样本全部通过。
+
+## 1hp. V3.8 修补导入使用他人制品的授权缺口（2026-12-09，任务 task/v38-local-complete）
+
+上一轮已修补制品**读端点**的 owner 检查，但发现 `import-preview` / `import`
+在按 `artifactId` 取用时仍只校验 seal 与 digest，**不校验 owner，也不校验
+expiresAt**。后果：知道 UUID 的另一操作员可把别人的制品作为自己的导入源。
+
+修复：`previewInput` 接收 request，检查 owner 与当前主体一致、state=sealed、
+expiresAt 未过期，再复验 digest。真实 HTTP 测试：用户 A 上传，用户 B 用同一
+artifactId 做 import-preview，得到 422 且 detail 指明 owner 绑定。
+
+认领数不变（213）——补的是授权缺口，不是新子用例。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 180 样本全部通过。

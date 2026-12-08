@@ -6409,3 +6409,113 @@ func TestRealHTTPArtifactOwnerIsolation(t *testing.T) {
 		}
 	}
 }
+
+// A sealed artifact is not transferable: knowing its UUID must not let another
+// operator use it as an import source.
+func TestRealHTTPImportArtifactOwnerIsolation(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	payload := []byte("www 300 IN A 192.0.2.99\n")
+	sum := sha256.Sum256(payload)
+	upload := func(tok string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/system/artifacts",
+			bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("Idempotency-Key", "idem-key-m6-import-artifact-owner")
+		req.Header.Set("X-Artifact-Kind", "zone_import")
+		req.Header.Set("X-Content-SHA256", hex.EncodeToString(sum[:]))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, body := upload(token)
+	if st != http.StatusCreated {
+		t.Fatalf("upload status = %d, body = %s", st, body)
+	}
+	var artifact struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &artifact); err != nil {
+		t.Fatal(err)
+	}
+	roleID := ""
+	if err := db.QueryRow(`SELECT role_id FROM user_roles WHERE user_id = (
+		SELECT id FROM users WHERE username = 'it-user') LIMIT 1`).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	otherID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users (id, username, password_hash, display_name, enabled)
+		VALUES (?, 'import-other', 'h', 'Other', 1)`, otherID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)`,
+		otherID, roleID); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherToken, err := jwtMgr.GenerateToken(otherID, "import-other", []string{roleID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+uuid.New().String(),
+		strings.NewReader(`{"baseRevision":"0","label":"m6-import-owner"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq.Header.Set("Authorization", "Bearer "+otherToken)
+	draftReq.Header.Set("Content-Type", "application/json")
+	draftReq.Header.Set("Idempotency-Key", "idem-key-m6-import-owner-draft")
+	draftReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	dresp, err := srv.Client().Do(draftReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", dresp.StatusCode, dbody)
+	}
+	var draft struct {
+		ID      string `json:"id"`
+		Version string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(dbody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	requestBody := `{"artifactId":"` + artifact.ID + `","viewId":"` + uuid.New().String() + `"}`
+	previewReq, err := http.NewRequest(http.MethodPost,
+		srv.URL+"/api/v2/dns/zones/import-preview", strings.NewReader(requestBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewReq.Header.Set("Authorization", "Bearer "+otherToken)
+	previewReq.Header.Set("Content-Type", "application/json")
+	previewReq.Header.Set("Idempotency-Key", "idem-key-m6-import-owner-preview")
+	previewReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	previewReq.Header.Set("X-Draft-Id", draft.ID)
+	previewReq.Header.Set("X-Draft-If-Match", `"d:`+draft.ID+`:`+draft.Version+`"`)
+	resp, err := srv.Client().Do(previewReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body = %s", resp.StatusCode, out)
+	}
+	if !strings.Contains(string(out), "another principal") {
+		t.Fatalf("the refusal did not name the owner binding: %s", out)
+	}
+}
