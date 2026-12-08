@@ -84,14 +84,20 @@ def main(evidence_root: Path) -> int:
             expected = overrides.get(ident, spec["assertion"])
             if data["assertion"]["expected"] != expected:
                 errors.append(f"{ident}: assertion text drift")
+            # Thresholds describe a passing result. A BLOCKED_LOCAL result was
+            # never executed, so requiring its metrics to meet the threshold
+            # would demand invented numbers -- the exact thing this evidence
+            # chain exists to prevent. Require the keys to be present so the
+            # shape is explicit, but check the values only for PASS_LOCAL.
             for name, limit in spec["metrics"].items():
                 value = data["metrics"].get(name)
                 if value is None:
                     errors.append(f"{ident}: missing metric {name}")
-                elif name.startswith("min") and value < limit:
-                    errors.append(f"{ident}: metric {name} below minimum")
-                elif name.startswith("max") and value > limit:
-                    errors.append(f"{ident}: metric {name} above maximum")
+                elif data["status"] == "PASS_LOCAL":
+                    if name.startswith("min") and value < limit:
+                        errors.append(f"{ident}: metric {name} below minimum")
+                    elif name.startswith("max") and value > limit:
+                        errors.append(f"{ident}: metric {name} above maximum")
         if data["environment"] == "native" and data["executionMode"] != "native_runtime":
             errors.append(f"{ident}: native result must be native_runtime")
         if data["environment"] != "native" and data["executionMode"] not in ("native_runtime", "emulated_runtime"):
