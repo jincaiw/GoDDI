@@ -3134,3 +3134,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **修正措辞不提升任何子用例**。提升仍需该子用例的真实 HTTP 测试，故状态仍是 BLOCKED_LOCAL。**诚实的 BLOCKED 好过错误的 BLOCKED 理由**。
 - 独立审计结论：可诚实标 PASS_LOCAL 的上限约 60 个（需先补真实 HTTP 测试），其余需浏览器/双机/外部服务/法务。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4860 通过 / 0 失败 / 1 个 race-only 跳过**；契约门禁 **48/47**。
+
+## 1f8. V3.8 幂等冲突检测（2026-12-08，任务 task/v38-local-complete）
+
+- 契约把幂等 key 绑定到它首次见到的请求：同 key 同输入重放首个结果；**同 key 异输入是 409 IDEMPOTENCY_CONFLICT**。此前仅 2 个 handler 实现，且表中无 digest 列，其余 mutation 无法区分重放与不同命令。
+- 新增迁移 057（`request_digest`，可空）。**旧行 NULL 属 legacy，不参与比较**，仍正常重放，不会因从未记录的数据被误拒。
+- digest 覆盖 method、canonical query、body 与调用方字段，对应 `operation-rules.json` 的 `digestCovers`。**测试抓到 query 也在 digest 内**：同 body 同 key 但换 resourceId 被正确判为冲突，故重放测试须用同一 URL。
+- **本轮无新操作**（真实缺陷修复）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4861 通过 / 0 失败 / 1 个 race-only 跳过**。
