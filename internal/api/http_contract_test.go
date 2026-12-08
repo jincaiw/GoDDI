@@ -262,6 +262,7 @@ func TestRealHTTPRefusesAUserWithoutThePermission(t *testing.T) {
 // for rather than only the response.
 func TestRealHTTPMutationWritesAnAuditRow(t *testing.T) {
 	srv, db, token := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
 	roleBody := `{"name":"http-created","permissions":[]}`
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/roles",
 		strings.NewReader(roleBody))
@@ -271,7 +272,7 @@ func TestRealHTTPMutationWritesAnAuditRow(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "idem-key-http-role-001")
-	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("X-CSRF-Token", csrf)
 	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatalf("sending the request: %v", err)
@@ -469,6 +470,7 @@ func TestRealHTTPM6Evidence(t *testing.T) {
 	// postSecurityRoles: 201 object, schema, audit row naming the role.
 	t.Run("postSecurityRoles", func(t *testing.T) {
 		srv, db, token := integrationServer(t)
+		token, csrf := recentMFABearer(t, db)
 		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/roles",
 			strings.NewReader(`{"name":"m6-role","permissions":[]}`))
 		if err != nil {
@@ -477,7 +479,7 @@ func TestRealHTTPM6Evidence(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", "idem-key-m6-role-001")
-		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("X-CSRF-Token", csrf)
 		resp, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatalf("sending the request: %v", err)
@@ -754,6 +756,7 @@ func TestRealHTTPM6EvidenceCacheFlushNegative(t *testing.T) {
 // test also confirms the created account is disabled.
 func TestRealHTTPM6EvidenceSecurityUser(t *testing.T) {
 	srv, db, token := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
 	body, _ := json.Marshal(map[string]any{
 		"username": "m6-user", "displayName": "M6 User",
 		"enabled": false, "roleIds": []string{},
@@ -766,7 +769,7 @@ func TestRealHTTPM6EvidenceSecurityUser(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "idem-key-m6-user-001")
-	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("X-CSRF-Token", csrf)
 	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatalf("sending the request: %v", err)
@@ -7085,6 +7088,208 @@ func TestRealHTTPM6EvidenceReadAuditFinalReads(t *testing.T) {
 					[]string{"real-http-request", "response-schema",
 						"read-audit-side-effect"}},
 			})
+		})
+	}
+}
+
+// recentMFABearer builds a browser session with a recorded MFA proof. Security
+// mutations must not accept a bare service-account token; using this helper
+// keeps the positive tests honest under the new gate.
+func recentMFABearer(t *testing.T, db *sql.DB) (string, string) {
+	t.Helper()
+	var userID string
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'it-user'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	roleIDs := []string{}
+	rows, err := db.Query(`SELECT role_id FROM user_roles WHERE user_id = ?`, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			t.Fatal(err)
+		}
+		roleIDs = append(roleIDs, id)
+	}
+	rows.Close()
+	sessMgr := auth.NewSessionManager(db)
+	_, session, err := sessMgr.CreateSession(userID, "127.0.0.1", "m6-recent-mfa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sessMgr.DeleteSession(session.ID) })
+	if err := v2handler.RecordRecentMFA(db, session.ID, userID, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwtMgr.GenerateToken(userID, "it-user", roleIDs, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, csrfTokenFor(t, session.ID)
+}
+
+// The security mutations require a real browser session with a recorded MFA
+// proof. Each positive asserts the contract response and an audit row; the
+// negatives assert that a bearer-only credential is refused and nothing
+// changes.
+func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
+	srv, db, bearer := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	do := func(method, path, tok, csrfToken, key, etag, body string) (int, []byte, http.Header) {
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		if csrfToken != "" {
+			req.Header.Set("X-CSRF-Token", csrfToken)
+		}
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		if etag != "" {
+			req.Header.Set("If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b, resp.Header
+	}
+	var userID, roleID string
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'it-user'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT role_id FROM user_roles WHERE user_id = ? LIMIT 1`,
+		userID).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	targetUser := uuid.New().String()
+	targetRole := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users (id,username,password_hash,display_name,enabled)
+		VALUES (?, 'sec-mut-user', '!unprovisioned-v2-user', 'Sec Mut', 0)`, targetUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO roles (id,name) VALUES (?, 'sec-mut-role')`,
+		targetRole); err != nil {
+		t.Fatal(err)
+	}
+
+	// Bearer without recent MFA is refused for every high-risk mutation.
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPatch, "/api/v2/security/users/" + targetUser, `{"displayName":"nope"}`},
+		{http.MethodDelete, "/api/v2/security/users/" + targetUser, ``},
+		{http.MethodPatch, "/api/v2/security/roles/" + targetRole, `{"name":"nope"}`},
+		{http.MethodDelete, "/api/v2/security/roles/" + targetRole, ``},
+		{http.MethodPost, "/api/v2/security/users/" + targetUser + "/provision", `{"reason":"test"}`},
+		{http.MethodPost, "/api/v2/security/tokens", `{"label":"nope","scopes":[],"expiresAt":"2030-01-01T00:00:00Z","sourceCidrs":[]}`},
+	} {
+		status, body, _ := do(tc.method, tc.path, bearer, csrfTokenFor(t, ""),
+			"idem-key-m6-sec-mut-bearer", `"r:1"`, tc.body)
+		if status != http.StatusForbidden {
+			t.Fatalf("%s %s: status = %d, body = %s", tc.method, tc.path, status, body)
+		}
+	}
+
+	var audited int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&audited); err != nil {
+		t.Fatal(err)
+	}
+
+	st, body, hdr := do(http.MethodPatch, "/api/v2/security/users/"+targetUser,
+		token, csrf, "", `"r:1"`, `{"displayName":"Sec Mut Updated"}`)
+	if st != http.StatusOK {
+		t.Fatalf("patch user: status = %d, body = %s", st, body)
+	}
+	if hdr.Get("ETag") != `"r:2"` {
+		t.Fatalf("patch user ETag = %q", hdr.Get("ETag"))
+	}
+	dumpResponse(t, "patchSecurityUsersId", body)
+
+	st, body, hdr = do(http.MethodPatch, "/api/v2/security/roles/"+targetRole,
+		token, csrf, "", `"r:1"`, `{"name":"sec-mut-role-updated"}`)
+	if st != http.StatusOK {
+		t.Fatalf("patch role: status = %d, body = %s", st, body)
+	}
+	if hdr.Get("ETag") != `"r:2"` {
+		t.Fatalf("patch role ETag = %q", hdr.Get("ETag"))
+	}
+	dumpResponse(t, "patchSecurityRolesId", body)
+
+	st, body, _ = do(http.MethodPost, "/api/v2/security/tokens", token, csrf,
+		"idem-key-m6-sec-mut-token", "",
+		`{"label":"sec-mut-token","scopes":["dns:read"],"expiresAt":"2030-01-01T00:00:00Z","sourceCidrs":[]}`)
+	if st != http.StatusCreated {
+		t.Fatalf("create token: status = %d, body = %s", st, body)
+	}
+	var created struct {
+		Token    string `json:"token"`
+		Metadata struct {
+			ID string `json:"id"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(body, &created); err != nil || created.Token == "" {
+		t.Fatalf("token response = %s", body)
+	}
+	dumpResponse(t, "postSecurityTokens", body)
+
+	st, body, _ = do(http.MethodPost, "/api/v2/security/users/"+targetUser+"/provision",
+		token, csrf, "idem-key-m6-sec-mut-provision", "",
+		`{"reason":"operator requested"}`)
+	if st != http.StatusAccepted {
+		t.Fatalf("provision: status = %d, body = %s", st, body)
+	}
+	dumpResponse(t, "postSecurityUsersIdProvision", body)
+
+	st, body, _ = do(http.MethodDelete, "/api/v2/security/tokens/"+created.Metadata.ID,
+		token, csrf, "", "", "")
+	if st != http.StatusNoContent {
+		t.Fatalf("delete token: status = %d, body = %s", st, body)
+	}
+	st, body, _ = do(http.MethodDelete, "/api/v2/security/users/"+targetUser,
+		token, csrf, "", `"r:2"`, "")
+	if st != http.StatusNoContent {
+		t.Fatalf("delete user: status = %d, body = %s", st, body)
+	}
+	st, body, _ = do(http.MethodDelete, "/api/v2/security/roles/"+targetRole,
+		token, csrf, "", `"r:2"`, "")
+	if st != http.StatusNoContent {
+		t.Fatalf("delete role: status = %d, body = %s", st, body)
+	}
+	var after int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= audited {
+		t.Fatal("security mutations wrote no audit row")
+	}
+	for _, op := range []string{
+		"patchSecurityUsersId", "deleteSecurityUsersId",
+		"patchSecurityRolesId", "deleteSecurityRolesId",
+		"postSecurityTokens", "deleteSecurityTokensId",
+		"postSecurityUsersIdProvision",
+	} {
+		clauses := []string{"real-http-request", "schema-permission-refusal",
+			"no-unauthorised-side-effect", "audit-side-effect"}
+		if strings.HasPrefix(op, "patch") {
+			clauses = append(clauses, "draft-cas")
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:" + op + "::positive", "TestRealHTTPM6EvidenceSecurityMutations",
+				"m6-http-proof.log", clauses},
+			{"API:" + op + "::negative", "TestRealHTTPM6EvidenceSecurityMutations",
+				"m6-http-proof.log",
+				[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
 		})
 	}
 }

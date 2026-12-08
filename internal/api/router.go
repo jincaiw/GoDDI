@@ -899,13 +899,28 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/license/status", v2handler.GetLicenseStatus)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/overview", v2handler.GetOverview)
 			r.Route("/security", func(r chi.Router) {
-				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Post("/users", v2handler.CreateSecurityUser)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Post("/users", v2handler.CreateSecurityUser)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/users", v2handler.ListSecurityUsers)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/users/{id}", v2handler.GetSecurityUser)
-				r.With(rbac.RequirePermission(rbacMgr, "role", "write")).Post("/roles", v2handler.CreateSecurityRole)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Patch("/users/{id}", v2handler.PatchSecurityUser)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Delete("/users/{id}", v2handler.DeleteSecurityUser)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Post("/users/{id}/provision", v2handler.ProvisionSecurityUser)
+				r.With(rbac.RequirePermission(rbacMgr, "role", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Post("/roles", v2handler.CreateSecurityRole)
 				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles", v2handler.ListSecurityRoles)
 				r.With(rbac.RequirePermission(rbacMgr, "role", "read")).Get("/roles/{id}", v2handler.GetSecurityRole)
-				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Delete("/tokens/{id}", v2handler.DeleteSecurityToken)
+				r.With(rbac.RequirePermission(rbacMgr, "role", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Patch("/roles/{id}", v2handler.PatchSecurityRole)
+				r.With(rbac.RequirePermission(rbacMgr, "role", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Delete("/roles/{id}", v2handler.DeleteSecurityRole)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Post("/tokens", v2handler.CreateSecurityToken)
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
+					v2handler.RecentMFA(db.DB, 5*time.Minute)).Delete("/tokens/{id}", v2handler.DeleteSecurityToken)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/tokens", v2handler.ListTokens)
 			})
 			r.Route("/cluster", func(r chi.Router) {

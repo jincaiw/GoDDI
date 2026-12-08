@@ -339,6 +339,10 @@ func Reauth(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusUnauthorized, "invalid MFA code")
 		return
 	}
+	if err := RecordRecentMFA(d.DB, sessionID, userID, 5*time.Minute); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "recording the MFA proof failed")
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeV2JSON(w, http.StatusOK, map[string]any{
 		"requestId": uuid.New().String(), "status": "completed",

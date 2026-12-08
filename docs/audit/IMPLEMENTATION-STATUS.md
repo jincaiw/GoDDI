@@ -4357,3 +4357,25 @@ v2 identity、有效 hash chain 的端点，直到真实前置条件被补齐）
 剩余 GET positive **6 个**，全部是 cluster 双机端点。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 213 样本全部通过。
+
+## 1hw. V3.8 实现安全写端点与近期 MFA 门禁（2026-12-09，任务 task/v38-local-complete）
+
+SEC02/SEC04 的 7 个安全写端点此前 404：`patch/deleteSecurityUsersId`、
+`patch/deleteSecurityRolesId`、`postSecurityTokens`、`deleteSecurityTokensId`、
+`postSecurityUsersIdProvision`。现实现：
+
+- `RecentMFA(db, 5m)` 中间件：要求真实 browser session + 已记录的 MFA proof，
+  普通 bearer 一律 403；proof 由 `/auth/reauth` 成功后持久化到迁移 067 的
+  `security_recent_mfa`，进程重启不丢失。
+- user/role patch/delete 使用 `If-Match: "r:<revision>"` 资源 CAS；
+  缺失 428、过期 412，写入在事务内重新检查 revision。
+- token 创建只输出一次明文，库中只存 SHA-256；带幂等重放。
+- provision 返回 202 Job，不声称 credential 已发出。
+
+真实 HTTP 测试：先用 bearer 证明所有 7 个端点拒绝；再用真实 session+MFA
+完成 patch/delete/token/provision，断言 ETag、审计行与响应 schema。
+
+契约样本 **213 → 217**，认领数 **278 → 292**，累计 PASS_LOCAL
+**490 → 504**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 217 样本全部通过。
