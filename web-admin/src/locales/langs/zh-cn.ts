@@ -1148,6 +1148,7 @@ const local: App.I18n.Schema = {
     items: {
       server_name: { label: '服务器名称', desc: '显示在界面标题中的服务器名称' },
       server_language: { label: '界面语言', desc: '界面显示语言（zh-CN / en-US）' },
+      server_timezone: { label: '显示时区', desc: '界面显示所用的 IANA 时区（默认 Asia/Shanghai）' },
       server_dark_mode: { label: '暗黑模式', desc: '启用深色界面主题' },
       dns_default_ttl: { label: 'DNS 默认 TTL', desc: 'DNS 资源记录的默认 TTL（秒）' },
       dns_recursion: { label: '允许递归查询', desc: '允许客户端发起递归 DNS 查询' },

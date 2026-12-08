@@ -3353,6 +3353,19 @@ func TestRealHTTPM6EvidencePatchPresentationSettings(t *testing.T) {
 	if got, _ := settings.GetSetting("server_timezone"); got != "UTC" {
 		t.Fatalf("after publish the active time zone = %q, want UTC", got)
 	}
+	// The active view must report what was published: a stored setting that
+	// the read path never emits is not an effective change.
+	status, activeView := integrationGet(t, srv, token, "/api/v2/system/presentation")
+	if status != http.StatusOK {
+		t.Fatalf("active view status = %d, body = %s", status, activeView)
+	}
+	var afterView PresentationView
+	if err := json.Unmarshal(activeView, &afterView); err != nil {
+		t.Fatal(err)
+	}
+	if afterView.Locale != "en-US" || afterView.TimeZone != "UTC" {
+		t.Fatalf("the active view did not report the published settings: %s", activeView)
+	}
 
 	// The lease count is unchanged: display settings do not touch protocol
 	// deadlines.

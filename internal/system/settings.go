@@ -27,6 +27,7 @@ type Setting struct {
 var defaultSettings = map[string]settingDefault{
 	"server_name":                 {Value: "GoDDI", Description: "服务器名称", Type: "string"},
 	"server_language":             {Value: "zh-CN", Description: "界面语言", Type: "string"},
+	"server_timezone":             {Value: "Asia/Shanghai", Description: "界面显示时区", Type: "string"},
 	"server_dark_mode":            {Value: "false", Description: "暗黑模式", Type: "bool"},
 	"dns_default_ttl":             {Value: "3600", Description: "DNS 默认 TTL", Type: "int"},
 	"dns_recursion":               {Value: "true", Description: "允许递归查询", Type: "bool"},

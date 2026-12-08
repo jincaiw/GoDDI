@@ -3639,3 +3639,25 @@ DELETE/PATCH 负例补真实 HTTP 证据（共 12 个子用例）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5035 通过 / 0 失败 / 1 个 race-only 跳过**。
 候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。
+
+## 1gq. V3.8 修复「已发布时区不可见」并补齐双语键（2026-12-08，任务 task/v38-local-complete）
+
+§1gp 实现了 `PATCH /system/presentation` 的草案写入与发布，但复测发现真实缺陷：
+`GetPresentation` 仍把 `timeZone` 硬编码为 `Asia/Shanghai`，而 `server_timezone`
+没有进入 `defaultSettings`，因此发布后的设置在读取路径上完全不可见——
+「发布后生效」只对存储为真，对 API 为假。
+
+修复：
+- `GetPresentation` 从 `server_timezone` 读取已发布值，并用 `tzcat.Contains` 做规范
+  成员校验；非规范历史值不原样输出（契约 200 schema 不接受），回退到契约默认值，
+  不从宿主机猜测 tzdb。
+- `server_timezone` 加入 `defaultSettings`，新库启动时 seed 为 `Asia/Shanghai`。
+- 中英文 locales 与 `App.I18n.Schema` 同步加入 `server_timezone` 键。
+
+回归测试：新库默认、发布 `UTC` 后 GET 返回 `UTC`、非法存储值 `CST` 不被输出；
+真实 HTTP 端到端在 `publish → DrainOutbox` 后断言 active view 报告 `en-US`/`UTC`。
+
+前端门禁：`pnpm lint` / `pnpm typecheck` / `pnpm build` 全绿；
+`gofmt` / `go vet` 干净；`go test ./...` **5036 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+证据尚未重冻；下一轮完整重建后绑定新 candidateSha256。

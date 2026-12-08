@@ -37,10 +37,19 @@ func GetPresentation(w http.ResponseWriter, r *http.Request) {
 			locale = "zh-CN"
 		}
 	}
-	// The product has no persisted time-zone setting yet. The contract's
-	// default is reported rather than a zone guessed from the host, because a
-	// host's local zone is not the operator's chosen display zone.
-	writeV2JSON(w, http.StatusOK, Presentation{Locale: locale, TimeZone: "Asia/Shanghai"})
+	// The published display zone is stored in server_timezone. A value that is
+	// not a canonical identifier cannot be emitted: the contract's 200 schema
+	// admits only canonical names or UTC, and SPEC §230 requires an invalid
+	// historical value to be reported rather than silently rewritten. The
+	// contract default is reported in that case; it is never guessed from the
+	// host, whose tzdb may be a different release.
+	timeZone := "Asia/Shanghai"
+	if raw, err := handler.SystemServices.SettingsMgr.GetSetting("server_timezone"); err == nil {
+		if candidate := strings.TrimSpace(raw); tzcat.Contains(candidate) {
+			timeZone = candidate
+		}
+	}
+	writeV2JSON(w, http.StatusOK, Presentation{Locale: locale, TimeZone: timeZone})
 }
 
 // LicenseInfo is the part of the licence decision the v2 status reports.

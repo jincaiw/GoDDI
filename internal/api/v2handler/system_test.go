@@ -271,3 +271,48 @@ func TestPatchPresentationEditsTheDraftOnly(t *testing.T) {
 		t.Fatalf("the draft was not edited: %v", stored)
 	}
 }
+
+// The active view must report a published zone, not a hardcoded default.
+// Without this, an operator could publish a display zone and the API would
+// keep answering Asia/Shanghai -- the setting would be stored but invisible.
+func TestGetPresentationReportsThePublishedTimeZone(t *testing.T) {
+	db := newControlServices(t)
+	settings := system.NewManager(db)
+	if err := settings.EnsureDefaults(nil); err != nil {
+		t.Fatal(err)
+	}
+	prev := handler.SystemServices
+	handler.SystemServices = &handler.SystemServiceContainer{DB: db, SettingsMgr: settings}
+	t.Cleanup(func() { handler.SystemServices = prev })
+
+	get := func() v2handler.Presentation {
+		rec := httptest.NewRecorder()
+		v2handler.GetPresentation(rec, httptest.NewRequest(http.MethodGet,
+			"/api/v2/system/presentation", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var view v2handler.Presentation
+		if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	if got := get(); got.TimeZone != "Asia/Shanghai" {
+		t.Fatalf("fresh install = %+v, want the contract default", got)
+	}
+	if err := settings.SetSetting("server_timezone", "UTC", "display zone"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.TimeZone != "UTC" {
+		t.Fatalf("published zone was not reported: %+v", got)
+	}
+	// A non-canonical stored value cannot enter the 200 response; the contract
+	// default is reported instead of echoing a value the schema would reject.
+	if err := settings.SetSetting("server_timezone", "CST", "display zone"); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.TimeZone != "Asia/Shanghai" {
+		t.Fatalf("an invalid stored zone was emitted: %+v", got)
+	}
+}

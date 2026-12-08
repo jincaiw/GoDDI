@@ -1501,6 +1501,10 @@ declare namespace App {
           label: string;
           desc: string;
         };
+        server_timezone: {
+          label: string;
+          desc: string;
+        };
         server_dark_mode: {
           label: string;
           desc: string;

@@ -1153,6 +1153,7 @@ const local: App.I18n.Schema = {
     items: {
       server_name: { label: 'Server Name', desc: 'Server name shown in the UI title' },
       server_language: { label: 'UI Language', desc: 'Interface display language (zh-CN / en-US)' },
+      server_timezone: { label: 'Display Time Zone', desc: 'IANA time zone used for display (default Asia/Shanghai)' },
       server_dark_mode: { label: 'Dark Mode', desc: 'Enable dark UI theme' },
       dns_default_ttl: { label: 'DNS Default TTL', desc: 'Default TTL for DNS resource records (seconds)' },
       dns_recursion: { label: 'Allow Recursion', desc: 'Allow recursive DNS queries from clients' },
