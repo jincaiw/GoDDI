@@ -20,6 +20,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -949,5 +950,108 @@ func TestRealHTTPM6EvidenceDiagnostics(t *testing.T) {
 		{"API:postDhcpDiagnose::positive", "TestRealHTTPM6EvidenceDiagnostics/dhcpDiagnose",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+	})
+}
+
+// postIpamSubnetsIdDdiDraft::positive: a real request derives a DHCP scope from
+// the subnet's CIDR and appends it to a draft, returns a job, and the
+// middleware records an audit row.
+func TestRealHTTPM6EvidenceDDIDraft(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'm6-space')`,
+		spaceID); err != nil {
+		t.Fatalf("seeding a space: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'm6-subnet', '192.0.2.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatalf("seeding a subnet: %v", err)
+	}
+	post := func(path, key, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	// The DDI draft is written into a draft that belongs to this subnet, so the
+	// test creates that draft first, as a client would.
+	status, draftBody := post(
+		"/api/v2/config/drafts?resourceType=ipam_subnet&resourceId="+subnetID,
+		"idem-key-m6-ddi-draft-001", `{"baseRevision":"0","label":"m6-ddi"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", status, draftBody)
+	}
+	var draft struct {
+		ID   string `json:"id"`
+		ETag string `json:"-"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost,
+		srv.URL+"/api/v2/ipam/subnets/"+subnetID+"/ddi-draft",
+		strings.NewReader(`{"name":"m6-generated"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-ddi-002")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("X-Draft-Id", draft.ID)
+	// The CAS token is whatever the create returned; read it from the draft
+	// rather than assuming a version.
+	var version int64
+	if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&version); err != nil {
+		t.Fatalf("reading the draft version: %v", err)
+	}
+	req.Header.Set("X-Draft-If-Match", fmt.Sprintf(`"d:%s:%d"`, draft.ID, version))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("sending the ddi-draft request: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	var job map[string]any
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job["status"] != "succeeded" {
+		t.Fatalf("job = %v", job)
+	}
+	// The generated scope must really be in the draft.
+	var content string
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&content); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(content, "192.0.2.0/24") {
+		t.Fatalf("the draft does not contain the generated scope: %s", content)
+	}
+	dumpResponse(t, "postIpamSubnetsIdDdiDraft", body)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postIpamSubnetsIdDdiDraft::positive",
+			"TestRealHTTPM6EvidenceDDIDraft", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "draft-content",
+				"audit-side-effect"}},
 	})
 }

@@ -161,9 +161,11 @@ func CreateDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A draft starts empty: the contract's create body has no content field,
-	// and content is supplied by the resource edit that names this draft.
-	d, err := svc.Create(rt, rid, base, json.RawMessage(`{}`), body.Label)
+	// A draft starts as an empty change set. It must be an array: every draft
+	// mutation appends an element to it, and CreateInDraft refuses content it
+	// cannot append to. Creating an object here made a draft that no resource
+	// edit could ever fill.
+	d, err := svc.Create(rt, rid, base, json.RawMessage(`[]`), body.Label)
 	if err != nil {
 		writeV2Error(w, http.StatusBadRequest, fmt.Sprintf("creating the draft failed: %v", err))
 		return
