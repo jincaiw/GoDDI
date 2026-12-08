@@ -19,6 +19,25 @@ func writeV2JSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// setResourceETag writes the strong resource ETag the v2 contract declares on
+// detail and resource-write responses. A malformed revision is never emitted:
+// the contract's pattern requires a positive canonical decimal, so a corrupt
+// row would otherwise answer with a header the client cannot use.
+func setResourceETag(w http.ResponseWriter, revision string) {
+	if revision == "" {
+		return
+	}
+	for _, ch := range revision {
+		if ch < '0' || ch > '9' {
+			return
+		}
+	}
+	if revision[0] == '0' {
+		return
+	}
+	w.Header().Set("ETag", `"r:`+revision+`"`)
+}
+
 // writeV2Error writes an RFC 9457 problem, which is the only error shape the
 // v2 contract declares. WriteProblem fills requestId from the X-Request-Id
 // response header that the router's middleware sets from the request context.

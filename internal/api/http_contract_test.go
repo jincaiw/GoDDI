@@ -26,6 +26,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -4850,5 +4851,91 @@ func TestRealHTTPM6EvidenceSystemDiagnostics(t *testing.T) {
 	}
 	if st, refused := call("idem-key-m6-sysdiag-403", body); st != http.StatusForbidden {
 		t.Fatalf("no grant: status = %d, body = %s", st, refused)
+	}
+}
+
+// Non-draft resource detail and write responses declare a strong resource
+// ETag. It must be the same value the next If-Match carries, otherwise a
+// client cannot do the CAS the contract requires.
+func TestRealHTTPResourceETagRoundTrip(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	post := func(path, key, body string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, created := post("/api/v2/ipam/assets", "idem-key-m6-etag-create",
+		`{"name":"m6-etag-asset"}`)
+	if st != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", st, created)
+	}
+	var asset struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &asset); err != nil {
+		t.Fatal(err)
+	}
+	status, body := integrationGet(t, srv, token, "/api/v2/ipam/assets/"+asset.ID)
+	if status != http.StatusOK {
+		t.Fatalf("detail status = %d, body = %s", status, body)
+	}
+	// integrationGet does not expose headers; repeat with a direct request.
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v2/ipam/assets/"+asset.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag := resp.Header.Get("ETag")
+	resp.Body.Close()
+	if etag == "" || !strings.HasPrefix(etag, `"r:`) {
+		t.Fatalf("ETag = %q, want a strong resource ETag", etag)
+	}
+	if !regexp.MustCompile(`^"r:[1-9][0-9]{0,18}"$`).MatchString(etag) {
+		t.Fatalf("ETag = %q, does not match the contract pattern", etag)
+	}
+	patchReq, err := http.NewRequest(http.MethodPatch,
+		srv.URL+"/api/v2/ipam/assets/"+asset.ID,
+		strings.NewReader(`{"description":"via-etag"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchReq.Header.Set("Authorization", "Bearer "+token)
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.Header.Set("Idempotency-Key", "idem-key-m6-etag-patch")
+	patchReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	patchReq.Header.Set("If-Match", etag)
+	patchResp, err := srv.Client().Do(patchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchBody, _ := io.ReadAll(io.LimitReader(patchResp.Body, 1<<20))
+	patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("If-Match with the returned ETag: status = %d, body = %s",
+			patchResp.StatusCode, patchBody)
+	}
+	if next := patchResp.Header.Get("ETag"); next == "" || next == etag {
+		t.Fatalf("PATCH did not advance the ETag: %q -> %q", etag, next)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM ipam_assets WHERE id = ?`, asset.ID).
+		Scan(&count); err != nil || count != 1 {
+		t.Fatalf("asset count = %d, error = %v", count, err)
 	}
 }

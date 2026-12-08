@@ -3885,3 +3885,16 @@ SPEC §209/§231 要求「错误 code 固定」，operation-rules.json 声明 17
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5096 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。
+
+## 1h5. V3.8 补齐强资源 ETag（2026-12-08，任务 task/v38-local-complete）
+
+契约在 12 个操作的 200 响应声明 `ETag: ^"r:[1-9][0-9]{0,18}"$`（SPEC §209「普通资源强 ETag」），
+但所有 v2 handler 都不写该头——客户端无法用契约要求的方式做资源级 CAS。
+修复：`setResourceETag` 校验 revision 为规范正整数后才写头；在已实现的 assets 与
+notification-routes detail/PATCH 响应上设置。
+
+真实 HTTP 回归：detail 返回符合契约 pattern 的 ETag，把它原样作为下一次 PATCH 的
+`If-Match` 被接受，PATCH 后 ETag 递增，且只更新了一行。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5097 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。

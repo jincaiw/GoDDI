@@ -113,6 +113,7 @@ func GetNotificationRoute(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "reading the notification route failed")
 		return
 	}
+	setResourceETag(w, nr.Revision)
 	writeV2JSON(w, http.StatusOK, nr)
 }
 
@@ -284,6 +285,7 @@ func PatchNotificationRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur.Revision = strconv.FormatInt(rev+1, 10)
+	setResourceETag(w, cur.Revision)
 	writeV2JSON(w, http.StatusOK, cur)
 }
 

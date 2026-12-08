@@ -117,6 +117,7 @@ func GetIPAMAsset(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "reading the IPAM asset failed")
 		return
 	}
+	setResourceETag(w, a.Revision)
 	writeV2JSON(w, http.StatusOK, a)
 }
 
@@ -282,6 +283,7 @@ func PatchIPAMAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur.Revision = strconv.FormatInt(rev+1, 10)
+	setResourceETag(w, cur.Revision)
 	writeV2JSON(w, http.StatusOK, cur)
 }
 
