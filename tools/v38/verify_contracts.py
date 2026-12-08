@@ -27,12 +27,12 @@ from pathlib import Path
 def capture_tests(repo: Path) -> list[str]:
     """Find test functions that call dumpResponse, so coverage cannot rot."""
     tests: list[str] = []
-    for path in (repo / "internal/api/v2handler").glob("*_test.go"):
+    for pkg in [repo / "internal/api/v2handler", repo / "internal/api"]:
+      for path in pkg.glob("*_test.go"):
         text = path.read_text()
         # A dumpResponse call belongs to the nearest preceding func Test...
-        lines = text.splitlines()
         current = None
-        for line in lines:
+        for line in text.splitlines():
             m = re.match(r"func (Test\w+)\(", line)
             if m:
                 current = m.group(1)
@@ -42,6 +42,7 @@ def capture_tests(repo: Path) -> list[str]:
 
 
 def main(repo: Path) -> int:
+    packages = [repo / "internal/api/v2handler", repo / "internal/api"]
     venv_python = Path("/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/venv/bin/python")
     if not venv_python.exists():
         print("CONTRACT_GATE_FAILED: venv python missing", file=sys.stderr)
@@ -58,9 +59,10 @@ def main(repo: Path) -> int:
         env.setdefault("GOCACHE", "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/gocache")
         env.setdefault("GOTMPDIR", "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/gotmp")
 
+        pattern = "^(" + "|".join(tests) + ")$"
         run = subprocess.run(
-            ["go", "test", "-mod=readonly", "-count=1", "./internal/api/v2handler/",
-             "-run", "^(" + "|".join(tests) + ")$"],
+            ["go", "test", "-mod=readonly", "-count=1",
+             "./internal/api/v2handler/", "./internal/api/", "-run", pattern],
             cwd=repo, env=env, capture_output=True, text=True)
         if run.returncode != 0:
             print(f"CONTRACT_GATE_FAILED: capture tests failed:\n{run.stdout[-1500:]}\n{run.stderr[-1500:]}",
@@ -68,11 +70,21 @@ def main(repo: Path) -> int:
             return 1
 
         count = len(list(Path(td).glob("*.json")))
-        # Every capturing test should have produced a file; a test that stopped
-        # dumping would silently reduce coverage.
-        if count < len(tests):
-            print(f"CONTRACT_GATE_FAILED: {len(tests)} capturing tests produced only "
-                  f"{count} response files", file=sys.stderr)
+        # Several tests may capture the same operation (a handler-level test and
+        # a real-HTTP test both exercise getDnsZones). Coverage is measured by
+        # distinct operations captured, not by test count, but every operation
+        # named by a capturing test must appear -- a test that stopped dumping
+        # would silently reduce coverage.
+        captured = {p.stem for p in Path(td).glob("*.json")}
+        expected = set()
+        for path in packages:
+            for src in path.glob("*_test.go"):
+                for m in re.finditer(r'dumpResponse\(t, "([^"]+)"', src.read_text()):
+                    expected.add(m.group(1))
+        missing = expected - captured
+        if missing:
+            print(f"CONTRACT_GATE_FAILED: no response captured for {sorted(missing)}",
+                  file=sys.stderr)
             return 1
 
         check = subprocess.run(
@@ -85,7 +97,8 @@ def main(repo: Path) -> int:
             print("CONTRACT_GATE_FAILED: response schemas rejected", file=sys.stderr)
             return 1
 
-    print(f"CONTRACT_GATE_OK: {len(tests)} capturing tests, {count} responses checked")
+    print(f"CONTRACT_GATE_OK: {len(tests)} capturing tests, "
+          f"{count} distinct operations checked")
     return 0
 
 
