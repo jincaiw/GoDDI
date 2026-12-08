@@ -3103,3 +3103,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 真实索引仍因 `BLOCKED_LOCAL` 被拒——**这是门禁在工作，不是要掩盖的失败**。
 - **本轮无新操作**（纯质量加固）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1f4. V3.8 auth/license/presentation/resolver 响应校验（2026-12-08，任务 task/v38-local-complete）
+
+- 又 4 个 handler 进入契约门禁：auth/session、license status、presentation settings、DNS resolver。**47 个落盘响应全部满足 schema**。
+- resolver 值得单独说明：响应有多个可选字段（allowedCidrs/dnssecValidation/cacheEntries/serveStale），**合法子集**与「类型错误/多字段」的区别是字段存在断言看不见的，schema 校验能区分。
+- **本轮无新操作**（纯质量加固）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**；契约门禁 **47/47**。
