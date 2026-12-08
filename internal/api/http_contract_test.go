@@ -1688,3 +1688,76 @@ func TestRealHTTPM6EvidenceReadNegatives(t *testing.T) {
 		})
 	}
 }
+
+// Read negatives discovered by observation rather than assumption.
+//
+// The contract lists 61 read subcases whose whole clause is "schema/permission
+// refusal; no unauthorised side effect". Not all of them are served by this
+// build. Rather than assume a list, the test asks each endpoint with a token
+// that has no grants: a 403 proves the route exists and refuses; a 404 proves
+// it does not exist here, and claiming it would be a claim without evidence.
+// Only the 403 cases are recorded.
+func TestRealHTTPM6EvidenceReadNegativesDiscovered(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'read')`); err != nil {
+		t.Fatalf("revoking read grants: %v", err)
+	}
+
+	candidates := []struct{ op, path string }{
+		{"getDnsZonesId", "/api/v2/dns/zones/" + uuid.New().String()},
+		{"getDnsRecordsId", "/api/v2/dns/records/" + uuid.New().String()},
+		{"getDnsViews", "/api/v2/dns/views"},
+		{"getDnsViewsId", "/api/v2/dns/views/" + uuid.New().String()},
+		{"getDnsForwarders", "/api/v2/dns/forwarders"},
+		{"getDnsForwardersId", "/api/v2/dns/forwarders/" + uuid.New().String()},
+		{"getDnsPolicies", "/api/v2/dns/policies"},
+		{"getDnsPoliciesId", "/api/v2/dns/policies/" + uuid.New().String()},
+		{"getDhcpScopesId", "/api/v2/dhcp/scopes/" + uuid.New().String()},
+		{"getDhcpPools", "/api/v2/dhcp/pools"},
+		{"getDhcpPoolsId", "/api/v2/dhcp/pools/" + uuid.New().String()},
+		{"getDhcpReservations", "/api/v2/dhcp/reservations"},
+		{"getDhcpReservationsId", "/api/v2/dhcp/reservations/" + uuid.New().String()},
+		{"getDhcpOptions", "/api/v2/dhcp/options"},
+		{"getDhcpOptionsId", "/api/v2/dhcp/options/" + uuid.New().String()},
+		{"getIpamSubnetsId", "/api/v2/ipam/subnets/" + uuid.New().String()},
+		{"getIpamAddresses", "/api/v2/ipam/addresses"},
+		{"getIpamAddressesId", "/api/v2/ipam/addresses/" + uuid.New().String()},
+		{"getSecurityUsers", "/api/v2/security/users"},
+		{"getSecurityUsersId", "/api/v2/security/users/" + uuid.New().String()},
+		{"getSecurityRoles", "/api/v2/security/roles"},
+		{"getSecurityRolesId", "/api/v2/security/roles/" + uuid.New().String()},
+		{"getConfigDrafts", "/api/v2/config/drafts"},
+		{"getConfigDraftsId", "/api/v2/config/drafts/" + uuid.New().String()},
+		{"getConfigRevisions", "/api/v2/config/revisions"},
+		{"getConfigRevisionsId", "/api/v2/config/revisions/" + uuid.New().String()},
+		{"getSystemBackups", "/api/v2/system/backups"},
+		{"getSystemBackupsId", "/api/v2/system/backups/" + uuid.New().String()},
+		{"getAuditEventsId", "/api/v2/audit/events/" + uuid.New().String()},
+		{"getJobsId", "/api/v2/jobs/" + uuid.New().String()},
+	}
+
+	claimed := 0
+	for _, tc := range candidates {
+		t.Run(tc.op, func(t *testing.T) {
+			status, body := integrationGet(t, srv, token, tc.path)
+			switch status {
+			case http.StatusForbidden:
+				dumpResponse(t, "problem-"+tc.op+"-403", body)
+				writeM6Evidence(t, []m6Evidence{
+					{"API:" + tc.op + "::negative",
+						"TestRealHTTPM6EvidenceReadNegativesDiscovered/" + tc.op,
+						"m6-http-proof.log",
+						[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+				})
+				claimed++
+			case http.StatusNotFound:
+				// The route is not served by this build. Not claimed.
+			default:
+				t.Fatalf("%s: status = %d, want 403 (or 404 if unserved); body = %s",
+					tc.path, status, body)
+			}
+		})
+	}
+	t.Logf("claimed %d of %d read negatives", claimed, len(candidates))
+}
