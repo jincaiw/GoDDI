@@ -1901,3 +1901,85 @@ func TestRealHTTPM6EvidencePatchNegatives(t *testing.T) {
 		t.Fatalf("no grant: status = %d, want 403; body = %s", status, body)
 	}
 }
+
+// The remaining read/simple negatives, claimed by observation.
+//
+// A 403 proves the route exists and refuses a token with no grants; a 404
+// proves this build does not serve it, and claiming it would be a claim without
+// evidence. Only 403 cases are recorded. A GET is sent as a GET and a POST as a
+// POST, because the method is part of what the route refuses.
+func TestRealHTTPM6EvidenceRemainingNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'read')`); err != nil {
+		t.Fatalf("revoking read grants: %v", err)
+	}
+
+	cases := []struct{ op, method, path string }{
+		{"getDhcpClasses", "GET", "/api/v2/dhcp/classes"},
+		{"getDhcpClassesId", "GET", "/api/v2/dhcp/classes/" + uuid.New().String()},
+		{"getIpamSites", "GET", "/api/v2/ipam/sites"},
+		{"getIpamSitesId", "GET", "/api/v2/ipam/sites/" + uuid.New().String()},
+		{"getIpamSpaces", "GET", "/api/v2/ipam/spaces"},
+		{"getIpamSpacesId", "GET", "/api/v2/ipam/spaces/" + uuid.New().String()},
+		{"getIpamVlans", "GET", "/api/v2/ipam/vlans"},
+		{"getIpamVlansId", "GET", "/api/v2/ipam/vlans/" + uuid.New().String()},
+		{"getIpamAssets", "GET", "/api/v2/ipam/assets"},
+		{"getIpamAssetsId", "GET", "/api/v2/ipam/assets/" + uuid.New().String()},
+		{"getSystemNotificationRoutes", "GET", "/api/v2/system/notification-routes"},
+		{"getSystemNotificationRoutesId", "GET", "/api/v2/system/notification-routes/" + uuid.New().String()},
+		{"getDhcpLeases", "GET", "/api/v2/dhcp/leases"},
+		{"getDhcpLeasesId", "GET", "/api/v2/dhcp/leases/" + uuid.New().String()},
+		{"getClusterNodes", "GET", "/api/v2/cluster/nodes"},
+		{"getClusterNodesId", "GET", "/api/v2/cluster/nodes/" + uuid.New().String()},
+		{"getClusterStatus", "GET", "/api/v2/cluster/status"},
+		{"getLicenseStatus", "GET", "/api/v2/license/status"},
+		{"getOverview", "GET", "/api/v2/overview"},
+		{"getAuthSession", "GET", "/api/v2/auth/session"},
+		{"getSecurityTokens", "GET", "/api/v2/security/tokens"},
+		{"getDnsQueryLogs", "GET", "/api/v2/dns/query-logs"},
+		{"getDnsResolver", "GET", "/api/v2/dns/resolver"},
+		{"getConfigRevisionsIdImpact", "GET", "/api/v2/config/revisions/" + uuid.New().String() + "/impact"},
+		{"getConfigDraftImpact", "GET", "/api/v2/config/drafts/" + uuid.New().String() + "/impact"},
+		{"getAuthPreflight", "GET", "/api/v2/auth/preflight"},
+		{"getSystemArtifactsId", "GET", "/api/v2/system/artifacts/" + uuid.New().String()},
+		{"getSystemArtifactsIdContent", "GET", "/api/v2/system/artifacts/" + uuid.New().String() + "/content"},
+		{"getClusterRiskRanges", "GET", "/api/v2/cluster/risk-ranges"},
+		{"getClusterReplicationStatus", "GET", "/api/v2/cluster/replication-status"},
+		{"getClusterFenceEvidenceId", "GET", "/api/v2/cluster/fence-evidence/" + uuid.New().String()},
+	}
+
+	claimed, unserved := 0, 0
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			req, err := http.NewRequest(tc.method, srv.URL+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("sending %s %s: %v", tc.method, tc.path, err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			switch resp.StatusCode {
+			case http.StatusForbidden:
+				dumpResponse(t, "problem-"+tc.op+"-403", body)
+				writeM6Evidence(t, []m6Evidence{
+					{"API:" + tc.op + "::negative",
+						"TestRealHTTPM6EvidenceRemainingNegatives/" + tc.op,
+						"m6-http-proof.log",
+						[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+				})
+				claimed++
+			case http.StatusNotFound:
+				unserved++
+			default:
+				t.Fatalf("%s %s: status = %d, want 403 or 404; body = %s",
+					tc.method, tc.path, resp.StatusCode, body)
+			}
+		})
+	}
+	t.Logf("claimed %d, unserved %d of %d", claimed, unserved, len(cases))
+}
