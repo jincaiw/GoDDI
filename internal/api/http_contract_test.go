@@ -7709,6 +7709,11 @@ func TestRealHTTPM6EvidenceSecretIssuedOnce(t *testing.T) {
 		t.Fatal("the replay response leaked the token")
 	}
 	dumpResponse(t, "problem-postSecurityTokens-409", replay)
+	var tokenRows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM api_tokens WHERE id = ?`,
+		first.Metadata.ID).Scan(&tokenRows); err != nil || tokenRows != 1 {
+		t.Fatalf("token rows = %d, want 1 (%v)", tokenRows, err)
+	}
 	var stored string
 	if err := db.QueryRow(`SELECT response FROM v2_idempotency
 		WHERE scope LIKE '%post-security-tokens%' AND key = ?`, key).Scan(&stored); err != nil {
@@ -7723,6 +7728,8 @@ func TestRealHTTPM6EvidenceSecretIssuedOnce(t *testing.T) {
 	writeM6Evidence(t, []m6Evidence{
 		{"R6-053::main", "TestRealHTTPM6EvidenceSecretIssuedOnce", "m6-http-proof.log",
 			[]string{"one-time-secret", "same-key-replay", "no-secret-in-idempotency"}},
+		{"T135::main", "TestRealHTTPM6EvidenceSecretIssuedOnce", "m6-http-proof.log",
+			[]string{"conflict-409", "no-second-write"}},
 	})
 }
 
@@ -7813,6 +7820,12 @@ func TestRealHTTPM6EvidenceMainSecurityAssertions(t *testing.T) {
 		{"R8-042::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
 			"m6-http-proof.log",
 			[]string{"rfc9457-problem", "status-body-consistent", "no-secrets"}},
+		{"R9-022::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log",
+			[]string{"only-auth-operations", "ordinary-protocol-refused"}},
+		{"T075::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log",
+			[]string{"error-codes", "cas-428", "no-audit-side-effect"}},
 	})
 
 	// R8-043 and R8-044: an enroll_required challenge can only be used for
@@ -7999,6 +8012,8 @@ func TestRealHTTPM6EvidenceMainSecurityAssertions(t *testing.T) {
 	writeM6Evidence(t, []m6Evidence{
 		{"R6-052::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
 			"m6-http-proof.log", []string{"same-job-id", "single-authority-write"}},
+		{"R9-020::main", "TestRealHTTPM6EvidenceMainSecurityAssertions",
+			"m6-http-proof.log", []string{"durable-job-authority", "no-duplicate-side-effect"}},
 	})
 }
 
@@ -8237,6 +8252,15 @@ func TestRealHTTPM6EvidenceMainIntegrityAssertions(t *testing.T) {
 		{"R8-040::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
 			"m6-http-proof.log",
 			[]string{"reconciling-status", "authority-not-faked", "no-failed-retry"}},
+		{"T061::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log", []string{"permission-matrix", "idor-refused"}},
+		{"T117::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log",
+			[]string{"unknown-status", "commit-state-unknown"}},
+		{"T123::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log", []string{"refusal-no-leak", "complete-problem"}},
+		{"T136::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log", []string{"stale-cas-412", "no-overwrite"}},
 	})
 }
 
@@ -8293,5 +8317,58 @@ func TestRealHTTPM6EvidenceEnabledUserRefused(t *testing.T) {
 	writeM6Evidence(t, []m6Evidence{
 		{"R8-046::main", "TestRealHTTPM6EvidenceEnabledUserRefused", "m6-http-proof.log",
 			[]string{"validation-422", "account-not-enabled", "no-side-effect"}},
+	})
+}
+
+// T125: an expired MFA proof must not authorise a high-risk write, while the
+// existing ordinary service keeps working. The test uses a real session whose
+// proof was once valid, then advances only that proof's expiry.
+func TestRealHTTPM6EvidenceExpiredMFADoesNotStopService(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	var sessionID string
+	if err := db.QueryRow(`SELECT session_id FROM security_recent_mfa ORDER BY verified_at DESC LIMIT 1`).
+		Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE security_recent_mfa
+		SET expires_at = ? WHERE session_id = ?`,
+		time.Now().Add(-time.Minute).UTC().Format(time.RFC3339), sessionID); err != nil {
+		t.Fatal(err)
+	}
+	st, body := integrationGet(t, srv, token, "/api/v2/dns/zones")
+	if st != http.StatusOK {
+		t.Fatalf("ordinary read after MFA expiry = %d, body = %s", st, body)
+	}
+	before, err := countRows(t, db, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/users",
+		strings.NewReader(`{"username":"expired-mfa-user","displayName":"Expired","enabled":false,"roleIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Idempotency-Key", "idem-key-m6-expired-mfa")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	refusal, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("high-risk write after MFA expiry = %d, body = %s", resp.StatusCode, refusal)
+	}
+	after, err := countRows(t, db, "users")
+	if err != nil || after != before {
+		t.Fatalf("expired MFA created a user: %v", err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T125::main", "TestRealHTTPM6EvidenceExpiredMFADoesNotStopService",
+			"m6-http-proof.log",
+			[]string{"expired-mfa-refused", "ordinary-service-continues", "no-side-effect"}},
 	})
 }
