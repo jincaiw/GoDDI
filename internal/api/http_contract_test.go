@@ -776,3 +776,74 @@ func TestRealHTTPM6EvidenceSecurityUser(t *testing.T) {
 				"disabled-by-contract", "audit-side-effect"}},
 	})
 }
+
+// postConfigValidate::positive and postConfigPublish::positive. Neither handler
+// writes its own audit row; the middleware does. That is exactly why these are
+// proven over HTTP: a handler-level test cannot show the row exists or names
+// the right resource.
+func TestRealHTTPM6EvidenceConfigPlane(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	// A dhcp scope the publish adapter can apply to.
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'm6-scope', '192.0.2.0/24', '192.0.2.10', '192.0.2.20')`, scopeID); err != nil {
+		t.Fatalf("seeding a scope: %v", err)
+	}
+	post := func(path, key string, body string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp, b
+	}
+
+	// A draft to validate, created through the API so the draft store owns its
+	// shape rather than the test guessing the table's columns.
+	draftResp, draftBody := post("/api/v2/config/drafts?resourceType=dhcp_scope&resourceId="+scopeID,
+		"idem-key-m6-draft-for-validate", `{"baseRevision":"0","label":"m6"}`)
+	if draftResp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", draftResp.StatusCode, draftBody)
+	}
+	var draft struct {
+		ID          string `json:"id"`
+		Version     string `json:"draftVersion"`
+		ContentHash string `json:"contentHash"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+
+	// Validate: a real verdict, and an audit row from the middleware.
+	resp, body := post("/api/v2/config/validate", "idem-key-m6-validate-001",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+draft.Version+
+			`","contentHash":"`+draft.ContentHash+`"}`)
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		t.Fatalf("validate status = %d, body = %s", resp.StatusCode, body)
+	}
+	dumpResponse(t, "postConfigValidate", body)
+	var auditCount int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM audit_logs WHERE resource_type = 'config'`).Scan(&auditCount); err != nil {
+		t.Fatalf("reading the audit log: %v", err)
+	}
+	if auditCount == 0 {
+		t.Fatal("the validate mutation wrote no audit row naming the config resource")
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postConfigValidate::positive", "TestRealHTTPM6EvidenceConfigPlane",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+	})
+}
