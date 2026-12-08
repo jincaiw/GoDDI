@@ -6688,3 +6688,38 @@ func TestRealHTTPM6EvidenceDraftImpact(t *testing.T) {
 		t.Fatalf("blocked does not match reasons: %s", body)
 	}
 }
+
+// This build deliberately serves no cluster node inventory; it reports 501
+// rather than inventing nodes. The negative subcase only asks for a
+// schema-valid permission refusal and no side effect, both of which are
+// observable before the handler runs when the read grant is revoked.
+func TestRealHTTPM6EvidenceClusterNodesNegative(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'read')`); err != nil {
+		t.Fatal(err)
+	}
+	status, body := integrationGet(t, srv, token, "/api/v2/cluster/nodes")
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body = %s", status, body)
+	}
+	var problem struct {
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Title == "" || problem.Status != http.StatusForbidden ||
+		problem.Code == "" || problem.RequestID == "" {
+		t.Fatalf("not a valid Problem: %s", body)
+	}
+	dumpResponse(t, "problem-getClusterNodes-403", body)
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getClusterNodes::negative", "TestRealHTTPM6EvidenceClusterNodesNegative",
+			"m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+	})
+}

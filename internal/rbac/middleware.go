@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"encoding/json"
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"net/http"
 	"strings"
 
@@ -196,7 +197,7 @@ func writeRequestError(r *http.Request, w http.ResponseWriter, statusCode int, c
 		"status":    statusCode,
 		"detail":    message,
 		"code":      v2ErrorCode(statusCode),
-		"requestId": r.Header.Get("X-Request-ID"),
+		"requestId": chimw.GetReqID(r.Context()),
 	})
 }
 

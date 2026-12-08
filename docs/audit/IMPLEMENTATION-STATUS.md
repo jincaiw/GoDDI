@@ -4284,3 +4284,18 @@ artifactId 做 import-preview，得到 422 且 detail 指明 owner 绑定。
 契约样本 **181 → 184**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 184 样本全部通过。
+
+## 1hs. V3.8 补 cluster/nodes 负例并修复 RBAC Problem 的 requestId（2026-12-09，任务 task/v38-local-complete）
+
+`GET /api/v2/cluster/nodes` 的 negative 断言只要求「schema/权限拒绝；无未授权副作用」。
+本构建故意不提供节点清单（handler 返回 501，不编造节点），但撤销读权限后中间件先于
+handler 返回 403，可真实覆盖该负例。
+
+测试暴露一处真实缺陷：`writeRequestError` 从被拒绝请求的 `X-Request-ID` 请求头读取
+关联 id，而该值实际存放在 chi 的 request context 中，导致所有 RBAC 403 Problem
+的 `requestId=""`——虽然通过 schema 类型检查，却无法与访问日志关联。
+已改为 `chimw.GetReqID(r.Context())`，与 v2 其他 Problem 一致。
+
+认领数 **217 → 218**，累计 PASS_LOCAL **429 → 430**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 184 样本全部通过。
