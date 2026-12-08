@@ -40,6 +40,8 @@ func TestCreateIPAMSubnetAppendsToDraft(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postIpamSubnets", rec.Body.Bytes())
 	if created["cidr"] != "192.0.2.0/24" || created["container"] != false {
 		t.Fatalf("created subnet = %v", created)
 	}

@@ -37,6 +37,8 @@ func TestCreateDHCPScopeAppendsToDraft(t *testing.T) {
 	}
 	var created map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+
+	dumpResponse(t, "postDhcpScopes", rec.Body.Bytes())
 	if created["leaseSeconds"] != float64(3600) || created["ddnsMode"] != "server" {
 		t.Fatalf("created scope = %v", created)
 	}
@@ -79,6 +81,14 @@ func TestCreateDHCPPoolAppendsToDraft(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
+	var created map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created["start"] != "192.0.2.10" || created["end"] != "192.0.2.100" {
+		t.Fatalf("created pool = %v", created)
+	}
+	dumpResponse(t, "postDhcpPools", rec.Body.Bytes())
 }
 
 // prefix_delegation without a prefix length is rejected: the contract's allOf

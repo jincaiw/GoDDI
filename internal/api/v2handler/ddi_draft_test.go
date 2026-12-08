@@ -58,6 +58,8 @@ func TestDDIDraftAppendsRealGeneratedScope(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
 		t.Fatalf("body is not a single job: %v; body = %s", err, rec.Body.String())
 	}
+
+	dumpResponse(t, "postIpamSubnetsIdDdiDraft", rec.Body.Bytes())
 	if job.Status != "succeeded" || job.CommitState != "committed" {
 		t.Fatalf("job = %+v", job)
 	}

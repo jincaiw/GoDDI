@@ -40,6 +40,8 @@ func TestCreateSecurityRoleGrantsKnownPermissions(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &role); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postSecurityRoles", rec.Body.Bytes())
 	if role.Name != "reader" || len(role.Permissions) != 1 || role.Permissions[0] != "dns:read" {
 		t.Fatalf("role = %+v", role)
 	}

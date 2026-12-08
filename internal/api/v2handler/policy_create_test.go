@@ -40,6 +40,8 @@ func TestCreateDNSPolicyAppendsToDraft(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postDnsPolicies", rec.Body.Bytes())
 	for _, k := range []string{"id", "name", "pattern", "action", "priority", "enabled", "revision"} {
 		if _, ok := created[k]; !ok {
 			t.Fatalf("created policy is missing %q: %v", k, created)

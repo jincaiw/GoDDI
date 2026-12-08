@@ -34,6 +34,8 @@ func TestFlushDNSCacheEmptiesTheCacheAndReportsIt(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postDnsCacheFlush", rec.Body.Bytes())
 	if job.Status != "succeeded" || job.CommitState != "committed" {
 		t.Fatalf("job = %+v, want succeeded/committed", job)
 	}

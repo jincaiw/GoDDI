@@ -36,6 +36,8 @@ func TestCreateSecurityUserIsDisabledAndUnprovisionable(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postSecurityUsers", rec.Body.Bytes())
 	if u.Enabled || len(u.RoleIDs) != 1 {
 		t.Fatalf("user = %+v, want disabled with one role", u)
 	}

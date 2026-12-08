@@ -60,6 +60,8 @@ func TestRollbackCreatesADraftWithoutActivating(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postConfigRollback", rec.Body.Bytes())
 	if d.ID == "" || d.State == "published" {
 		t.Fatalf("draft = %+v, want an unpublished draft", d)
 	}

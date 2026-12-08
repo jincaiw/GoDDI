@@ -44,6 +44,8 @@ func TestCreateDNSRecordAppendsToDraft(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postDnsRecords", rec.Body.Bytes())
 	if created["rrtype"] != "A" || created["rdata"] != "192.0.2.10" {
 		t.Fatalf("created record = %v", created)
 	}

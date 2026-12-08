@@ -52,6 +52,8 @@ func TestCreateDraftIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	dumpResponse(t, "postConfigDrafts", rec1.Body.Bytes())
+
 	rec2 := httptest.NewRecorder()
 	v2handler.CreateDraft(rec2, createDraftReq(t, key))
 	if rec2.Code != http.StatusCreated {

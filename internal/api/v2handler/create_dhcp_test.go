@@ -38,6 +38,8 @@ func TestCreateDHCPOptionAppendsToDraft(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postDhcpOptions", rec.Body.Bytes())
 	if created["encoding"] != "ipv4_list" || created["family"] != float64(4) {
 		t.Fatalf("created option = %v", created)
 	}
@@ -88,6 +90,8 @@ func TestCreateDHCPReservationAppendsToDraft(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "postDhcpReservations", rec.Body.Bytes())
 	if created["identityType"] != "mac" || created["scopeId"] != sid {
 		t.Fatalf("created reservation = %v", created)
 	}
