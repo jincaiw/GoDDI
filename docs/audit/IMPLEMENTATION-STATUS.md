@@ -3227,3 +3227,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 同时纠正上一轮的顺序错误：先提交再重冻，使证据绑定到当前候选。
 - **M6：471 BLOCKED_LOCAL + 7 PASS_LOCAL**；累计 PASS_LOCAL **219 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4877 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fk. V3.8 M6 再证两个 POST 诊断（2026-12-08，任务 task/v38-local-complete）
+
+- `API:postDnsDiagnose::positive`、`API:postDhcpDiagnose::positive` 取得端到端证据。两者都是**不改变状态的 POST**，但契约 positive 子用例仍要求真实请求 + schema 合规响应 + 审计副作用；审计行由中间件写，故只能在 HTTP 层证明。
+- DNS 诊断需要 view，测试种 view 并把 zone 绑定到它。这不只是为了让请求合法：**handler 不得报告属于其他 view 的 zone**，而这个种子正是真实调用方会有的状态。
+- DHCP 断言还检查响应**声明 relay 未被验证**——该诚实陈述若被删掉，测试会失败。
+- **M6：469 BLOCKED_LOCAL + 9 PASS_LOCAL**；累计 PASS_LOCAL **221 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4880 通过 / 0 失败 / 1 个 race-only 跳过**。
