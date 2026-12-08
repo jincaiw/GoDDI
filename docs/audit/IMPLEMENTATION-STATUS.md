@@ -3173,3 +3173,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 同时确认 `WriteProblem` 已按 status 派生 code 并为无请求上下文的调用补空 requestId，故 375 处 `writeV2Error` 仍满足 schema，**无需改动**。
 - **本轮无新操作**（防御性修复）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4865 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fd. V3.8 错误响应契约校验（2026-12-08，任务 task/v38-local-complete）
+
+- 契约门禁此前只校验成功响应。**缺 code/requestId 的 Problem 过不了 schema，却能过「状态码是 404」断言**——整类响应未被检查。
+- 测试现以 `problem-` 前缀落盘真实错误响应，`contract_check.py` 对其应用 Problem schema 而非成功 schema。门禁同时发现 `dumpResponse` 与 `dumpProblem`，新捕获不会被漏检。
+- **50 个响应（47 成功 + 3 错误）全部满足各自 schema**。
+- **本轮无新操作**（质量加固）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4865 通过 / 0 失败 / 1 个 race-only 跳过**。
