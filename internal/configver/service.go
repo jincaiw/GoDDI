@@ -1,6 +1,7 @@
 package configver
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -134,6 +135,26 @@ type PublishResult struct {
 func normaliseContent(content json.RawMessage) (json.RawMessage, string, error) {
 	if len(content) == 0 {
 		content = json.RawMessage(`{}`)
+	}
+	// A v2 draft is a change set: an array with one element per edit. Publishing
+	// one resource from a one-element change set is unambiguous, so the element
+	// is the content. An array with zero or several elements is refused rather
+	// than guessed at: "publish all of them" and "publish none" are different
+	// commands, and picking one silently would apply a change nobody named.
+	if trimmed := bytes.TrimSpace(content); len(trimmed) > 0 && trimmed[0] == '[' {
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil, "", fmt.Errorf("content must be a JSON object or a one-element array: %w", err)
+		}
+		switch len(items) {
+		case 1:
+			content = items[0]
+		case 0:
+			return nil, "", fmt.Errorf("content is an empty change set: there is nothing to publish")
+		default:
+			return nil, "", fmt.Errorf(
+				"content has %d changes; publishing one resource needs exactly one", len(items))
+		}
 	}
 	obj, err := decodeObject(content)
 	if err != nil {

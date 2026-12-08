@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jincaiw/GoDDI/internal/dhcp/scope"
+	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 )
 
 // DHCPScopeContent is a complete snapshot of a DHCP scope's publishable state.
@@ -35,6 +36,35 @@ type DHCPScopeContent struct {
 	PingCheckEnabled bool   `json:"ping_check_enabled"`
 	DNSUpdates       bool   `json:"dns_updates"`
 	Comment          string `json:"comment"`
+
+	// The v2 contract expresses a scope with camelCase fields and names the
+	// subnet by its IPAM id rather than by CIDR. An adapter is the boundary
+	// that translates a public representation into the control plane's own, so
+	// both shapes are accepted here; see ADR-0016. When a field is given in
+	// both forms the explicit snake_case one wins, because that is the shape
+	// configver already stored before the v2 surface existed.
+	SubnetID     string `json:"subnetId"`
+	LeaseSeconds int    `json:"leaseSeconds"`
+}
+
+// normalise resolves the two accepted representations into one. It does not
+// guess a subnet: a subnetId that names no row is an error, because writing a
+// scope with no subnet would hand clients no usable range.
+func (c *DHCPScopeContent) normalise(lookupSubnetCIDR func(id string) (string, error)) error {
+	if c.Subnet == "" && c.SubnetID != "" {
+		if lookupSubnetCIDR == nil {
+			return fmt.Errorf("subnetId %s cannot be resolved without a subnet lookup", c.SubnetID)
+		}
+		cidr, err := lookupSubnetCIDR(c.SubnetID)
+		if err != nil {
+			return fmt.Errorf("subnetId %s: %w", c.SubnetID, err)
+		}
+		c.Subnet = cidr
+	}
+	if c.LeaseTime == 0 && c.LeaseSeconds != 0 {
+		c.LeaseTime = c.LeaseSeconds
+	}
+	return nil
 }
 
 // DHCPScopeAdapter publishes DHCP scopes.
@@ -62,11 +92,27 @@ func (*DHCPScopeAdapter) Validate(content json.RawMessage) error {
 	if c.Name == "" {
 		return fmt.Errorf("name is required")
 	}
-	if c.Subnet == "" {
+	// A v2 draft names its subnet by id; the CIDR is resolved in Apply, which
+	// has the transaction needed to look it up. Validate only checks that some
+	// subnet reference exists, so a draft that names neither is still refused.
+	if c.Subnet == "" && c.SubnetID == "" {
 		return fmt.Errorf("subnet is required")
 	}
+	// A v2 draft names the subnet by id and carries no explicit range, so a
+	// scope derived that way is validated on what it does carry. Requiring
+	// start_ip here would reject every scope the v2 API can produce.
 	if c.StartIP == "" || c.EndIP == "" {
-		return fmt.Errorf("start_ip and end_ip are required")
+		if c.SubnetID == "" {
+			return fmt.Errorf("start_ip and end_ip are required")
+		}
+	}
+
+	// The deep check needs a resolved range. When the draft names the subnet by
+	// id and carries no range, the range is derived in Apply, which resolves the
+	// CIDR inside the transaction; validating here would reject on values this
+	// stage cannot compute yet.
+	if c.StartIP == "" || c.EndIP == "" {
+		return nil
 	}
 
 	if err := scope.ValidateScopeOptions(scope.ScopeOptions{
@@ -98,6 +144,27 @@ func (*DHCPScopeAdapter) Apply(tx *sql.Tx, id string, content json.RawMessage) e
 	var c DHCPScopeContent
 	if err := json.Unmarshal(content, &c); err != nil {
 		return fmt.Errorf("decode scope content: %w", err)
+	}
+	if err := c.normalise(func(subnetID string) (string, error) {
+		var cidr string
+		err := tx.QueryRow(`SELECT cidr FROM ipam_subnets WHERE id = ?`, subnetID).Scan(&cidr)
+		if err != nil {
+			return "", fmt.Errorf("no IPAM subnet with that id: %w", err)
+		}
+		return cidr, nil
+	}); err != nil {
+		return err
+	}
+	// A scope with no explicit range gets the subnet's usable host range. That
+	// is what the subnet-derived path produces, and it is derived rather than
+	// invented: the same function the IPAM generator uses computes it.
+	if c.StartIP == "" || c.EndIP == "" {
+		start, end, err := subnet.UsableHostRange(c.Subnet)
+		if err != nil {
+			return fmt.Errorf("scope %s has no address range and %q has no usable hosts: %w",
+				id, c.Subnet, err)
+		}
+		c.StartIP, c.EndIP = start, end
 	}
 
 	// An empty string is stored as NULL for the optional columns, matching what

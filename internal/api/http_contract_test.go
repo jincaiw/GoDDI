@@ -1131,3 +1131,136 @@ func TestRealHTTPM6EvidenceRollback(t *testing.T) {
 				"audit-side-effect"}},
 	})
 }
+
+// postConfigPublish::positive. ADR-0016 puts the shape adaptation in the
+// configver adapter, so this test is what proves the decision works: a v2
+// scope draft, written in the v2 shape, must be publishable.
+func TestRealHTTPM6EvidencePublish(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'pub-space')`,
+		spaceID); err != nil {
+		t.Fatalf("seeding a space: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'pub-subnet', '192.0.2.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatalf("seeding a subnet: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'pub-scope', '192.0.2.0/24', '192.0.2.10', '192.0.2.20')`, scopeID); err != nil {
+		t.Fatalf("seeding a scope: %v", err)
+	}
+	post := func(path, key, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	status, draftBody := post(
+		"/api/v2/config/drafts?resourceType=dhcp_scope&resourceId="+scopeID,
+		"idem-key-m6-pub-101", `{"baseRevision":"0","label":"m6-publish"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", status, draftBody)
+	}
+	var draft struct {
+		ID           string `json:"id"`
+		DraftVersion string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fill in the v2 shape, exactly as POST /dhcp/scopes writes it.
+	fillReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dhcp/scopes",
+		strings.NewReader(`{"subnetId":"`+subnetID+`","name":"pub-scope",`+
+			`"leaseSeconds":86400,"enabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillReq.Header.Set("Authorization", "Bearer "+token)
+	fillReq.Header.Set("Content-Type", "application/json")
+	fillReq.Header.Set("Idempotency-Key", "idem-key-m6-pub-102")
+	fillReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	fillReq.Header.Set("X-Draft-Id", draft.ID)
+	fillReq.Header.Set("X-Draft-If-Match",
+		fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+	fillResp, err := srv.Client().Do(fillReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fillBody, _ := io.ReadAll(io.LimitReader(fillResp.Body, 1<<20))
+	fillResp.Body.Close()
+	if fillResp.StatusCode != http.StatusCreated {
+		t.Fatalf("fill status = %d, body = %s", fillResp.StatusCode, fillBody)
+	}
+
+	var ver int64
+	var hash string
+	if err := db.QueryRow(`SELECT version, content_hash FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&ver, &hash); err != nil {
+		t.Fatal(err)
+	}
+	verStr := fmt.Sprintf("%d", ver)
+
+	status, validBody := post("/api/v2/config/validate", "idem-key-m6-pub-103",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+verStr+
+			`","contentHash":"`+hash+`"}`)
+	if status != http.StatusOK {
+		t.Fatalf("validate status = %d, body = %s", status, validBody)
+	}
+	var validation struct {
+		ID    string `json:"id"`
+		Valid bool   `json:"valid"`
+	}
+	if err := json.Unmarshal(validBody, &validation); err != nil {
+		t.Fatal(err)
+	}
+	if !validation.Valid {
+		t.Fatalf("the draft did not validate: %s", validBody)
+	}
+
+	status, pubBody := post("/api/v2/config/publish", "idem-key-m6-pub-104",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+verStr+
+			`","validationId":"`+validation.ID+`","contentHash":"`+hash+
+			`","expectedRevision":"0"}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("publish status = %d, body = %s", status, pubBody)
+	}
+	var job map[string]any
+	if err := json.Unmarshal(pubBody, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job["status"] != "reconciling" || job["commitState"] != "unknown" {
+		t.Fatalf("publish job = %v", job)
+	}
+	// The revision must be recorded: that is what "durably accepted" means.
+	var revisions int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_revisions`).Scan(&revisions); err != nil {
+		t.Fatal(err)
+	}
+	if revisions == 0 {
+		t.Fatal("publish recorded no revision")
+	}
+	dumpResponse(t, "postConfigPublish", pubBody)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postConfigPublish::positive", "TestRealHTTPM6EvidencePublish",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "revision-recorded",
+				"audit-side-effect"}},
+	})
+}

@@ -647,6 +647,29 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	v2handler.SetDraftService(configdraft.New(db.DB))
 	v2RevisionService := configver.NewService(db.DB)
 	v2RevisionService.SetDraftCreator(configdraft.New(db.DB))
+	// Every adapter the v2 surface can publish through must be registered here.
+	// Without this the publish endpoint answered "no adapter registered for
+	// resource type" for every resource: the whole publish path was dead while
+	// the draft and validate endpoints worked, so nothing failed until an
+	// operator tried to activate a change.
+	if err := v2RevisionService.Register(configver.NewDHCPScopeAdapter()); err != nil {
+		slog.Error("registering the DHCP scope publish adapter failed", "error", err)
+	}
+	if err := v2RevisionService.Register(configver.NewIPAMSubnetAdapter()); err != nil {
+		slog.Error("registering the IPAM subnet publish adapter failed", "error", err)
+	}
+	// The DNS adapters need a store that can reload synchronously: a revision is
+	// only applied once the data plane answers from the new content.
+	if handler.DNSServices != nil && handler.DNSServices.ZoneStore != nil {
+		if err := v2RevisionService.Register(
+			configver.NewDNSZoneAdapter(handler.DNSServices.ZoneStore)); err != nil {
+			slog.Error("registering the DNS zone publish adapter failed", "error", err)
+		}
+		if err := v2RevisionService.Register(
+			configver.NewDNSRecordsAdapter(handler.DNSServices.ZoneStore)); err != nil {
+			slog.Error("registering the DNS records publish adapter failed", "error", err)
+		}
+	}
 	v2handler.SetConfigverService(v2RevisionService)
 	v2handler.SetSessionDeps(jwtMgr.CSRFKey(), sessMgr)
 	// The status endpoint reports the same enforcement decision the router
