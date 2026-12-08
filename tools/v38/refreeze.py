@@ -65,6 +65,8 @@ def main(repo: Path, evidence: Path) -> int:
     # M6 subcases are proven by real HTTP tests that name the subcase and write
     # their own pass/fail log. Regenerating this each freeze keeps the claim
     # tied to the candidate being frozen.
+    # Clear first: a claim from a previous candidate must not survive.
+    (evidence / "m6-http-evidence.json").unlink(missing_ok=True)
     m6 = subprocess.run(
         ["go", "test", "-mod=readonly", "-count=1", "./internal/api/",
          "-run", "TestRealHTTPM6Evidence", "-v"],

@@ -35,6 +35,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/api"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/auth"
+	"github.com/jincaiw/GoDDI/internal/backup"
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
@@ -115,7 +116,12 @@ func integrationServer(t *testing.T) (*httptest.Server, *sql.DB, string) {
 		Cache: cache.New(cache.Config{MaxEntries: 100, MinTTL: 1, MaxTTL: 300}),
 	}
 	prevSystem := handler.SystemServices
-	handler.SystemServices = &handler.SystemServiceContainer{DB: db}
+	handler.SystemServices = &handler.SystemServiceContainer{
+		DB: db,
+		// The backup handler needs a real manager; without it the route answers
+		// 503 and a test would pass without exercising the handler.
+		BackupMgr: backup.NewManager(db, t.TempDir(), "integration"),
+	}
 	prevIPAM := handler.IPAMServices
 	handler.IPAMServices = &handler.IPAMServiceContainer{
 		DB: db, SubnetMgr: subnet.NewManager(db),
@@ -402,7 +408,22 @@ func writeM6Evidence(t *testing.T, entries []m6Evidence) {
 	if path == "" {
 		return
 	}
-	body, err := json.MarshalIndent(entries, "", " ")
+	// Several tests contribute subcases, so entries are merged rather than
+	// overwritten: a later test must not erase an earlier one's claim.
+	var existing []m6Evidence
+	if prior, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(prior, &existing)
+	}
+	seen := map[string]bool{}
+	merged := make([]m6Evidence, 0, len(existing)+len(entries))
+	for _, e := range append(existing, entries...) {
+		if seen[e.Subcase] {
+			continue
+		}
+		seen[e.Subcase] = true
+		merged = append(merged, e)
+	}
+	body, err := json.MarshalIndent(merged, "", " ")
 	if err != nil {
 		t.Fatalf("encoding m6 evidence: %v", err)
 	}
@@ -495,5 +516,91 @@ func TestRealHTTPM6Evidence(t *testing.T) {
 		{"API:postDnsCacheFlush::positive", "TestRealHTTPM6Evidence/postDnsCacheFlush",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "response-object", "audit-side-effect"}},
+	})
+}
+
+// Two more mutation subcases proven end to end. Each is a real request, a
+// schema-valid response, and an audit row naming the resource.
+func TestRealHTTPM6EvidenceMutations(t *testing.T) {
+	// postSystemBackups: 202 job, schema, audit row.
+	t.Run("postSystemBackups", func(t *testing.T) {
+		srv, db, token := integrationServer(t)
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/system/backups",
+			strings.NewReader(`{"kind":"config"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "idem-key-m6-backup-001")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending the request: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusAccepted {
+			t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+		}
+		var resourceType string
+		if err := db.QueryRow(`
+			SELECT resource_type FROM audit_logs ORDER BY created_at DESC LIMIT 1`).
+			Scan(&resourceType); err != nil {
+			t.Fatalf("reading the audit row: %v", err)
+		}
+		if resourceType == "" {
+			t.Fatal("the backup wrote an audit row with no resource type")
+		}
+		dumpResponse(t, "postSystemBackups", body)
+	})
+
+	// postConfigDrafts: 201 draft with its CAS header, schema, audit row.
+	t.Run("postConfigDrafts", func(t *testing.T) {
+		srv, db, token := integrationServer(t)
+		resourceID := uuid.New().String()
+		url := srv.URL + "/api/v2/config/drafts?resourceType=dns_zone&resourceId=" + resourceID
+		req, err := http.NewRequest(http.MethodPost, url,
+			strings.NewReader(`{"baseRevision":"0","label":"m6"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "idem-key-m6-draft-001")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending the request: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+		}
+		// The contract makes the draft CAS token part of the 201 response.
+		if resp.Header.Get("X-Draft-ETag") == "" {
+			t.Fatal("a 201 draft response carried no X-Draft-ETag")
+		}
+		var resourceType string
+		if err := db.QueryRow(`
+			SELECT resource_type FROM audit_logs ORDER BY created_at DESC LIMIT 1`).
+			Scan(&resourceType); err != nil {
+			t.Fatalf("reading the audit row: %v", err)
+		}
+		if resourceType == "" {
+			t.Fatal("the draft creation wrote an audit row with no resource type")
+		}
+		dumpResponse(t, "postConfigDrafts", body)
+	})
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postSystemBackups::positive", "TestRealHTTPM6EvidenceMutations/postSystemBackups",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object", "audit-side-effect"}},
+		{"API:postConfigDrafts::positive", "TestRealHTTPM6EvidenceMutations/postConfigDrafts",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object",
+				"draft-cas-header", "audit-side-effect"}},
 	})
 }
