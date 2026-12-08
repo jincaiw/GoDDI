@@ -63,12 +63,14 @@ func TestPublishReturns202PendingJob(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
 		t.Fatal(err)
 	}
-	if job.Status != "pending" || job.CommitState != "unknown" {
-		t.Fatalf("job = %+v, want pending/unknown", job)
+	if job.Status != "reconciling" || job.CommitState != "unknown" {
+		t.Fatalf("job = %+v, want reconciling/unknown (the contract's pairing)", job)
 	}
 	if job.Result != nil || job.Problem != nil {
-		t.Fatalf("a pending job claimed a result or a problem: %+v", job)
+		t.Fatalf("an accepted job claimed a result or a problem: %+v", job)
 	}
+
+	dumpResponse(t, "postConfigPublish", rec.Body.Bytes())
 	if _, err := time.Parse(time.RFC3339, job.CreatedAt); err != nil {
 		t.Fatalf("createdAt = %q: %v", job.CreatedAt, err)
 	}

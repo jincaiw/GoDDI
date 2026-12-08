@@ -20,10 +20,10 @@ from pathlib import Path
 import yaml
 from jsonschema import Draft202012Validator
 
-# Only operations whose responses we have actually captured are checked. The
-# schema itself is extracted from openapi.yaml -- never hand-written, because a
-# guessed schema name would turn a failed check into a false PASS.
-CHECKED_OPERATIONS = {"getAuditEvents", "getAuthSession", "getConfigDrafts", "getConfigRevisions", "getDhcpLeases", "getDhcpOptions", "getDhcpPools", "getDhcpReservations", "getDhcpScopes", "getDnsForwarders", "getDnsPolicies", "getDnsRecords", "getDnsViews", "getDnsZones", "getIpamAddresses", "getIpamSubnets", "getJobs", "getSecurityRoles", "getSecurityUsers", "getSystemBackups", "postConfigDrafts", "postConfigPublish", "postConfigRollback", "postConfigValidate", "postDhcpDiagnose", "postDhcpOptions", "postDhcpPools", "postDhcpReservations", "postDhcpScopes", "postDnsCacheFlush", "postDnsDiagnose", "postDnsForwarders", "postDnsPolicies", "postDnsRecords", "postDnsViews", "postDnsZones", "postIpamAddresses", "postIpamSubnets", "postIpamSubnetsIdDdiDraft", "postSecurityRoles", "postSecurityUsers", "postSystemBackups"}
+# Every response sample that exists on disk is checked against the schema
+# extracted from openapi.yaml. No operation list is hand-maintained: a sample
+# whose operationId is absent from the spec is reported as UNKNOWN rather than
+# skipped, so a renamed endpoint cannot silently lose coverage.
 
 
 def collect_schemas(doc: dict) -> dict:
@@ -67,10 +67,9 @@ def main(spec: Path, samples: Path) -> int:
         print(f"CONTRACT_SKIPPED: no samples in {samples}", file=sys.stderr)
         return 0
     checked, failed, unknown = 0, [], []
-    for op in sorted(CHECKED_OPERATIONS):
+    checked_ids = {p.stem for p in samples.glob("*.json")}
+    for op in sorted(checked_ids):
         sample = samples / f"{op}.json"
-        if not sample.exists():
-            continue
         raw = response_schemas.get(op)
         if not raw:
             unknown.append(f"{op}: no success response schema in openapi.yaml")

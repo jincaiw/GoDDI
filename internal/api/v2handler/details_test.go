@@ -36,6 +36,8 @@ func TestGetZoneReturnsTheBareObject(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDnsZonesId", rec.Body.Bytes())
 	if len(raw) != 5 {
 		t.Fatalf("detail has %d properties, want the bare 5: %v", len(raw), raw)
 	}
@@ -91,6 +93,8 @@ func TestGetSubnetDetail(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getIpamSubnetsId", rec.Body.Bytes())
 	if !body.Container || body.Revision != "4" || body.CIDR != "10.4.0.0/16" {
 		t.Fatalf("detail = %+v", body)
 	}
@@ -124,6 +128,8 @@ func TestGetDraftReturnsTheContractShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getConfigDraftsId", rec.Body.Bytes())
 	for _, k := range []string{"id", "baseRevision", "draftVersion", "label",
 		"contentHash", "state", "validationId", "publishedRevision", "updatedAt"} {
 		if _, ok := raw[k]; !ok {

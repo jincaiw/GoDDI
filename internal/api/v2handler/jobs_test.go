@@ -33,7 +33,7 @@ func TestGetJobReflectsTheStoredState(t *testing.T) {
 	id := uuid.New().String()
 	if _, err := db.Exec(`
 		INSERT INTO v2_jobs (job_id, request_id, status, commit_state, created_at, updated_at)
-		VALUES (?, 'idem-key-job-001', 'pending', 'unknown', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		VALUES (?, 'idem-key-job-001', 'running', 'committed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		id); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +50,8 @@ func TestGetJobReflectsTheStoredState(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getJobsId", rec.Body.Bytes())
 	for _, k := range []string{"id", "status", "requestId", "createdAt",
 		"updatedAt", "result", "problem", "commitState"} {
 		if _, ok := raw[k]; !ok {
@@ -59,7 +61,7 @@ func TestGetJobReflectsTheStoredState(t *testing.T) {
 	if len(raw) != 8 {
 		t.Fatalf("job has %d properties, want 8: %v", len(raw), raw)
 	}
-	if raw["status"] != "pending" || raw["commitState"] != "unknown" {
+	if raw["status"] != "running" || raw["commitState"] != "committed" {
 		t.Fatalf("job = %v", raw)
 	}
 	if raw["result"] != nil || raw["problem"] != nil {

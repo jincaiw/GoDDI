@@ -42,6 +42,8 @@ func TestSecurityUserDetail(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getSecurityUsersId", rec.Body.Bytes())
 	if u.Username != "alice" || len(u.RoleIDs) != 1 || u.RoleIDs[0] != rid {
 		t.Fatalf("user = %+v", u)
 	}
@@ -75,6 +77,8 @@ func TestSecurityRoleDetail(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &role); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getSecurityRolesId", rec.Body.Bytes())
 	if role.Name != "reader" || len(role.Permissions) != 1 || role.Permissions[0] != "dns:read" {
 		t.Fatalf("role = %+v", role)
 	}
@@ -119,6 +123,8 @@ func TestAuditEventWithoutAHashIsNotFound(t *testing.T) {
 	if err := json.Unmarshal(rec2.Body.Bytes(), &e); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getAuditEventsId", rec2.Body.Bytes())
 	if len(e.Hash) != 64 || e.Result != "success" {
 		t.Fatalf("event = %+v", e)
 	}

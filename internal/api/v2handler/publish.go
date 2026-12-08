@@ -175,7 +175,7 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	j := &Job{
-		ID: uuid.New().String(), Status: "pending", RequestID: key,
+		ID: uuid.New().String(), Status: "reconciling", RequestID: key,
 		CreatedAt: now, UpdatedAt: now, Result: nil, Problem: nil,
 		CommitState: "unknown",
 	}
