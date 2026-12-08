@@ -3050,3 +3050,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 报告本机**真实持有**的 scope 事实：subnet、启用状态、配置选项数、活跃租约数。relay 地址**仅作上下文回显**——产品无可信 relay/option-82/VRF 源，诊断**明确声明未验证 relay**，摘要写 "relay not verified"。
 - 不存在的 scope **拒绝**：对不存在 scope 的诊断会报告无人可据以行动的数字。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4854 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ex. V3.8 从 subnet 生成 DDI 草案（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/ipam/subnets/{id}/ddi-draft`（累计 81 个操作）。用产品已有的 `GenerateDHCPScope` 从真实 CIDR 与可用主机范围派生 scope，追加到草案变更集并返回 job。**不激活 scope**：lease authority 在 publish 时校验 active/hold/quarantine，起草不能绕过租约约束。
+- **首版有一个真实 bug**：调用 `CreateInDraft`（它会写 201 响应）后又写 202 job——**一个请求两个响应**。已重写为直接追加草案内容。测试现断言响应体是**单一 job 对象**，防止该 bug 静默重现。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
