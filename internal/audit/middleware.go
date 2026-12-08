@@ -363,3 +363,39 @@ func getClientIP(r *http.Request) string {
 	}
 	return host
 }
+
+// ReadAuditMiddleware records successful v2 reads. The contract's positive
+// subcases require an audit side effect on a GET as well as a valid response.
+// Only the caller and the resource identity are recorded: response content,
+// query strings and error details are never written to the audit chain.
+func ReadAuditMiddleware(auditMgr *AuditManager) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/v2/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			next.ServeHTTP(ww, r)
+			if ww.Status() >= 400 {
+				return
+			}
+			resourceType, resourceID := parseResourceFromPath(r.URL.Path)
+			if resourceType == "" {
+				return
+			}
+			ctx := r.Context()
+			_ = auditMgr.Log(LogEntry{
+				UserID:       rbac.GetUserID(ctx),
+				Username:     rbac.GetUsername(ctx),
+				Action:       "read",
+				ResourceType: resourceType,
+				ResourceID:   resourceID,
+				Detail:       "v2 read",
+				SourceIP:     getClientIP(r),
+				UserAgent:    r.UserAgent(),
+				Success:      true,
+			})
+		})
+	}
+}

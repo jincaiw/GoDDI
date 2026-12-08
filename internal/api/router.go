@@ -762,6 +762,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
 			r.Use(middleware.CSRFProtection(cfg))
 			r.Use(audit.AuditMiddleware(auditMgr))
+			r.Use(audit.ReadAuditMiddleware(auditMgr))
 
 			r.Route("/dns", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),

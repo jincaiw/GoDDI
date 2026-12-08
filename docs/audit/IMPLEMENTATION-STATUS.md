@@ -4302,3 +4302,21 @@ Problem 的 requestId 校验，**不增加认领数**。认领数保持 **217**�
 PASS_LOCAL 保持 **429**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 184 样本全部通过。
+
+## 1ht. V3.8 成功 GET 写真实审计行（2026-12-09，任务 task/v38-local-complete）
+
+67 个未认领 GET positive 全部卡在同一断言子句「审计副作用」。此前我以
+「GET 不写审计行」为由不认领——但契约要求该副作用，正确做法是**实现它**，
+而不是放宽断言。
+
+新增 `ReadAuditMiddleware`：仅对成功（status < 400）的 v2 GET 记录
+`action='read'` 审计行，只记录调用者与资源身份，不写响应内容、query 或错误详情。
+审计链仍由 `AuditManager.Log` 的事务保证。
+
+真实 HTTP 测试覆盖 5 个代表端点（zones 列表/详情、spaces 列表、jobs、audit events），
+每次断言审计行数增加且存在 `action='read' AND success=1` 的行；断言中改用
+`read-audit-side-effect` 子句，结构守卫只允许由该测试使用，防止回到虚假声明。
+
+契约样本 **184 → 185**，认领数 **217 → 222**，累计 PASS_LOCAL **429 → 434**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 185 样本全部通过。

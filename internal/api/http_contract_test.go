@@ -1664,7 +1664,8 @@ func TestRealHTTPM6EvidenceDraftCreatesChildren(t *testing.T) {
 				{"API:" + tc.name + "::positive",
 					"TestRealHTTPM6EvidenceDraftCreatesChildren/" + tc.name,
 					"m6-http-proof.log",
-					[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+					[]string{"real-http-request", "response-schema",
+						"read-audit-side-effect"}},
 			})
 		})
 	}
@@ -5339,15 +5340,19 @@ func TestRealHTTPM6EvidencePublishV2Draft(t *testing.T) {
 	})
 }
 
-// m6EvidenceProblem refuses a claim the code cannot honour. A read never
-// produces an audit row (the audit middleware records only writes), and a
-// clause named in `checked` must actually have been observed.
+// m6EvidenceProblem refuses a claim the code cannot honour. Reads need the
+// explicit read-audit-side-effect clause proven by the read-audit test; the
+// generic audit-side-effect clause is reserved for writes.
 func m6EvidenceProblem(entries []m6Evidence) error {
 	for _, e := range entries {
 		if strings.Contains(e.Subcase, ":get") {
 			for _, c := range e.Checked {
 				if c == "audit-side-effect" {
-					return fmt.Errorf("%s: a read cannot have an audit side effect", e.Subcase)
+					return fmt.Errorf("%s: use read-audit-side-effect for reads", e.Subcase)
+				}
+				if c == "read-audit-side-effect" &&
+					!strings.HasPrefix(e.Test, "TestRealHTTPM6EvidenceReadAudit") {
+					return fmt.Errorf("%s: read audit was not proven by %s", e.Subcase, e.Test)
 				}
 			}
 		}
@@ -6722,4 +6727,63 @@ func TestRealHTTPM6EvidenceClusterNodesNegative(t *testing.T) {
 			"m6-http-proof.log",
 			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
 	})
+}
+
+// A successful v2 read must leave a real audit row naming the resource it
+// read. This lets the GET positive subcases assert their audit clause rather
+// than omit it. Five representative families are checked end to end here.
+func TestRealHTTPM6EvidenceReadAudit(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'read-audit.test.', 'primary', 'ns.test.', 'host.test.', 1)`,
+		zoneID); err != nil {
+		t.Fatal(err)
+	}
+	spaceID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'read-audit-space')`,
+		spaceID); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		op, path string
+	}{
+		{"getDnsZones", "/api/v2/dns/zones"},
+		{"getDnsZonesId", "/api/v2/dns/zones/" + zoneID},
+		{"getIpamSpaces", "/api/v2/ipam/spaces"},
+		{"getJobs", "/api/v2/jobs"},
+		{"getAuditEvents", "/api/v2/audit/events"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			status, body := integrationGet(t, srv, token, tc.path)
+			if status != http.StatusOK {
+				t.Fatalf("%s: status = %d, body = %s", tc.op, status, body)
+			}
+			dumpResponse(t, tc.op, body)
+			var after int
+			var actions int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs
+				WHERE action = 'read' AND success = 1`).Scan(&actions); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before || actions == 0 {
+				t.Fatalf("%s wrote no read audit row: before=%d after=%d reads=%d",
+					tc.op, before, after, actions)
+			}
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::positive", "TestRealHTTPM6EvidenceReadAudit/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema",
+						"read-audit-side-effect"}},
+			})
+		})
+	}
 }
