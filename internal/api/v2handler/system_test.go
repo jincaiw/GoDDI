@@ -26,6 +26,8 @@ func TestAnUnlicensedNodeIsNotReportedAsActive(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getLicenseStatus", rec.Body.Bytes())
 	if len(raw) != 3 {
 		t.Fatalf("license has %d properties, want the 3 declared: %v", len(raw), raw)
 	}
@@ -78,6 +80,8 @@ func TestPresentationMapsLocaleAndUsesTheContractZone(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getPresentationSettings", rec.Body.Bytes())
 	if len(raw) != 2 {
 		t.Fatalf("presentation has %d properties, want the 2 declared: %v", len(raw), raw)
 	}
@@ -111,6 +115,8 @@ func TestResolverReportsTheValuesInEffect(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getDnsResolver", rec.Body.Bytes())
 	for _, k := range []string{"enabled", "allowedCidrs", "dnssecValidation",
 		"cacheEntries", "serveStale", "revision"} {
 		if _, ok := raw[k]; !ok {

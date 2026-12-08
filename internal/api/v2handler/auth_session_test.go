@@ -58,6 +58,8 @@ func TestAuthSessionReturnsTheAuthenticatedState(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
+
+	dumpResponse(t, "getAuthSession", rec.Body.Bytes())
 	for _, k := range []string{"userId", "state", "mfaRequired", "challengeId", "expiresAt", "csrfToken"} {
 		if _, ok := body[k]; !ok {
 			t.Fatalf("session is missing %q: %v", k, body)
