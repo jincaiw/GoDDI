@@ -44,6 +44,7 @@ func TestCreateBackupReturnsSucceededJob(t *testing.T) {
 	if job.Problem != nil {
 		t.Fatalf("a succeeded job has a problem: %v", job.Problem)
 	}
+	dumpResponse(t, "postSystemBackups", rec.Body.Bytes())
 }
 
 // dr has no product implementation. Reporting a config snapshot as dr would

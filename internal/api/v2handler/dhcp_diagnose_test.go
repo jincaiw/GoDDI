@@ -61,6 +61,7 @@ func TestDiagnoseDHCPReportsLocalFactsWithoutClaimingRelayVerified(t *testing.T)
 	if !strings.Contains(out.Summary, "relay not verified") {
 		t.Fatalf("summary = %q", out.Summary)
 	}
+	dumpResponse(t, "postDhcpDiagnose", rec.Body.Bytes())
 }
 
 func TestDiagnoseDHCPRefusesUnknownScope(t *testing.T) {

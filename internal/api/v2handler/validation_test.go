@@ -56,6 +56,7 @@ func TestValidateDraftAcceptsTheCurrentCut(t *testing.T) {
 			t.Fatalf("validation is missing %q: %v", k, body)
 		}
 	}
+	dumpResponse(t, "postConfigValidate", rec.Body.Bytes())
 	if len(body) != 8 {
 		t.Fatalf("validation has %d properties, want 8: %v", len(body), body)
 	}

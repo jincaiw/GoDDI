@@ -3,6 +3,8 @@ package v2handler_test
 import (
 	"database/sql"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -37,4 +39,21 @@ func setIPAMServicesDB(t *testing.T, db *sql.DB) {
 	previous := handler.IPAMServices
 	handler.IPAMServices = &handler.IPAMServiceContainer{DB: db}
 	t.Cleanup(func() { handler.IPAMServices = previous })
+}
+
+// dumpResponse writes a real handler response for the external contract
+// checker. It is a no-op unless V38_RESPONSE_DUMP is set, so normal test runs
+// are unaffected. The file is named after the contract operationId.
+func dumpResponse(t *testing.T, operationID string, body []byte) {
+	t.Helper()
+	dir := os.Getenv("V38_RESPONSE_DUMP")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("creating the response dump dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, operationID+".json"), body, 0o644); err != nil {
+		t.Fatalf("dumping a response: %v", err)
+	}
 }

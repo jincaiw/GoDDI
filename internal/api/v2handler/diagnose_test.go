@@ -54,6 +54,7 @@ func TestDiagnoseDNSReportsRealLocalRecords(t *testing.T) {
 	if !strings.Contains(out.Summary, "1 local authoritative") {
 		t.Fatalf("summary = %q", out.Summary)
 	}
+	dumpResponse(t, "postDnsDiagnose", rec.Body.Bytes())
 }
 
 // A view that does not exist is refused: a visibility diagnostic against a
