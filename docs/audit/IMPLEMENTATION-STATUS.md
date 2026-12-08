@@ -3414,3 +3414,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 观测法 claimed 从 **10 → 12**。
 - **M6：393 BLOCKED_LOCAL + 85 PASS_LOCAL**；累计 PASS_LOCAL **297 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4989 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1gd. V3.8 实现 ipam/sites，解锁 2 个 M6 子用例（2026-12-08，任务 task/v38-local-complete）
+
+- 契约定义的五个操作此前一律 404。`IpamSites` 是简单实体 `{name, description?, id, revision}`，迁移 060 建一张表，handler 沿用既有 v2 模式。
+- **site 的 id 保持独立 UUID**：改名只改 name 并递增 revision，**从不改 id**，因为 SPEC §151 把空间 UUID 作为占用域，禁止由站点名派生。
+- description 缺省存 NULL，使 v2 读路径**无法混淆「从未设置」与「被其他路径设为空」**。
+- 观测法 claimed 从 **12 → 14**。
+- **M6：391 BLOCKED_LOCAL + 87 PASS_LOCAL**；累计 PASS_LOCAL **299 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4991 通过 / 0 失败 / 1 个 race-only 跳过**。
