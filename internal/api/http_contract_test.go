@@ -1641,3 +1641,50 @@ func TestRealHTTPM6EvidenceDraftCreatesChildren(t *testing.T) {
 		})
 	}
 }
+
+// Read subcases whose whole negative clause is "schema/permission refusal; no
+// unauthorised side effect". A token without the permission must be refused
+// with 403 and the data must not be disclosed, which is what these assert.
+func TestRealHTTPM6EvidenceReadNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	// Seed a row so a leaked response would be visible rather than empty.
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'neg.test.', 'primary', 'ns.neg.test.', 'host.neg.test.', 1)`,
+		uuid.New().String()); err != nil {
+		t.Fatalf("seeding a zone: %v", err)
+	}
+
+	// Revoke every read grant: the token stays valid, the grants do not.
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'read')`); err != nil {
+		t.Fatalf("revoking read grants: %v", err)
+	}
+
+	cases := []struct{ op, path string }{
+		{"getDnsZones", "/api/v2/dns/zones"},
+		{"getDnsRecords", "/api/v2/dns/records"},
+		{"getIpamSubnets", "/api/v2/ipam/subnets"},
+		{"getDhcpScopes", "/api/v2/dhcp/scopes"},
+		{"getAuditEvents", "/api/v2/audit/events"},
+		{"getJobs", "/api/v2/jobs"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			status, body := integrationGet(t, srv, token, tc.path)
+			if status != http.StatusForbidden {
+				t.Fatalf("%s: status = %d, want 403; body = %s", tc.path, status, body)
+			}
+			// A refusal must not carry the data it refused to show.
+			if strings.Contains(string(body), "neg.test.") {
+				t.Fatalf("%s: the refusal leaked zone data: %s", tc.path, body)
+			}
+			dumpResponse(t, "problem-"+tc.op+"-403", body)
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::negative",
+					"TestRealHTTPM6EvidenceReadNegatives/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+			})
+		})
+	}
+}

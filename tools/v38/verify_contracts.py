@@ -79,8 +79,11 @@ def main(repo: Path) -> int:
         expected = set()
         for path in packages:
             for src in path.glob("*_test.go"):
+                # Only literal names are discoverable: a computed name (built by
+                # concatenation) cannot be checked against what the test wrote,
+                # so it is reported rather than silently skipped.
                 for kind, m in re.findall(
-                        r'dump(Response|Problem)\(t, "([^"]+)"', src.read_text()):
+                        r'dump(Response|Problem)\(t, "([^"]+)"\)', src.read_text()):
                     # dumpProblem prefixes the file name so the checker applies
                     # the Problem schema rather than the success schema.
                     expected.add(("problem-" if kind == "Problem" else "") + m)

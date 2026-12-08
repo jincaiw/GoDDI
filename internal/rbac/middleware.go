@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/jincaiw/GoDDI/internal/auth"
 )
@@ -104,23 +105,23 @@ func RequirePermission(rbacMgr *RBACManager, resource, action string) func(http.
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			userID := GetUserID(r.Context())
 			if userID == "" {
-				writeJSONError(w, http.StatusUnauthorized, 401, "未认证")
+				writeRequestError(r, w, http.StatusUnauthorized, 401, "未认证")
 				return
 			}
 
 			if apiToken := GetAPIToken(r.Context()); apiToken != nil && !auth.TokenScopeAllows(apiToken.Scope, resource, action) {
-				writeJSONError(w, http.StatusForbidden, 403, "API令牌范围不足")
+				writeRequestError(r, w, http.StatusForbidden, 403, "API令牌范围不足")
 				return
 			}
 
 			allowed, err := rbacMgr.CheckPermission(userID, resource, action)
 			if err != nil {
-				writeJSONError(w, http.StatusInternalServerError, 500, "权限检查失败")
+				writeRequestError(r, w, http.StatusInternalServerError, 500, "权限检查失败")
 				return
 			}
 
 			if !allowed {
-				writeJSONError(w, http.StatusForbidden, 403, "权限不足")
+				writeRequestError(r, w, http.StatusForbidden, 403, "权限不足")
 				return
 			}
 
@@ -135,13 +136,13 @@ func RequireRole(rbacMgr *RBACManager, roleName string) func(http.Handler) http.
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			userID := GetUserID(r.Context())
 			if userID == "" {
-				writeJSONError(w, http.StatusUnauthorized, 401, "未认证")
+				writeRequestError(r, w, http.StatusUnauthorized, 401, "未认证")
 				return
 			}
 
 			roles, err := rbacMgr.GetUserRoles(userID)
 			if err != nil {
-				writeJSONError(w, http.StatusInternalServerError, 500, "角色检查失败")
+				writeRequestError(r, w, http.StatusInternalServerError, 500, "角色检查失败")
 				return
 			}
 
@@ -154,7 +155,7 @@ func RequireRole(rbacMgr *RBACManager, roleName string) func(http.Handler) http.
 			}
 
 			if !hasRole {
-				writeJSONError(w, http.StatusForbidden, 403, "角色不足")
+				writeRequestError(r, w, http.StatusForbidden, 403, "角色不足")
 				return
 			}
 
@@ -172,4 +173,44 @@ func writeJSONError(w http.ResponseWriter, statusCode int, code int, message str
 		"code":    code,
 		"message": message,
 	})
+}
+
+// writeRequestError writes the error shape the request's API version defines.
+//
+// The v1 surface answers {code,message}. The v2 surface answers an RFC 9457
+// Problem whose schema requires title, status, code and requestId, and whose
+// code is a string, not a number. Returning the v1 body from a v2 route is a
+// contract violation: a client parsing Problem would find no title and a
+// numeric code where a string belongs.
+func writeRequestError(r *http.Request, w http.ResponseWriter, statusCode int, code int, message string) {
+	if !strings.HasPrefix(r.URL.Path, "/api/v2/") {
+		writeJSONError(w, statusCode, code, message)
+		return
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"type":      "about:blank",
+		"title":     http.StatusText(statusCode),
+		"status":    statusCode,
+		"detail":    message,
+		"code":      v2ErrorCode(statusCode),
+		"requestId": r.Header.Get("X-Request-ID"),
+	})
+}
+
+// v2ErrorCode maps a status to the stable machine code the contract's error
+// catalogue uses.
+func v2ErrorCode(status int) string {
+	switch status {
+	case http.StatusUnauthorized:
+		return "UNAUTHENTICATED"
+	case http.StatusForbidden:
+		return "FORBIDDEN"
+	case http.StatusServiceUnavailable:
+		return "AUTHORITY_UNAVAILABLE"
+	default:
+		return "INTERNAL_ERROR"
+	}
 }
