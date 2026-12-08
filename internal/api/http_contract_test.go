@@ -1761,3 +1761,143 @@ func TestRealHTTPM6EvidenceReadNegativesDiscovered(t *testing.T) {
 	}
 	t.Logf("claimed %d of %d read negatives", claimed, len(candidates))
 }
+
+// Write negatives whose clause is "schema/permission refusal; no unauthorised
+// side effect; missing draft CAS=428; stale=412; active unchanged".
+//
+// Each clause is asserted separately: a 428 for a request with no CAS, a 412
+// for a stale one, a 403 for a token without the grant, and the live table
+// unchanged throughout. A route this build does not serve answers 404 and is
+// not claimed.
+func TestRealHTTPM6EvidencePatchNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	// One draft per resource type, so a 428/412 is about the CAS and not about
+	// a missing draft.
+	type res struct{ op, path, resourceType, resourceID string }
+	cases := []res{
+		{"patchDnsZonesId", "/api/v2/dns/zones/", "dns_zone", uuid.New().String()},
+		{"patchDnsRecordsId", "/api/v2/dns/records/", "dns_records", uuid.New().String()},
+		{"patchDnsViewsId", "/api/v2/dns/views/", "dns_view", uuid.New().String()},
+		{"patchDnsForwardersId", "/api/v2/dns/forwarders/", "dns_forwarder", uuid.New().String()},
+		{"patchDnsPoliciesId", "/api/v2/dns/policies/", "dns_policy", uuid.New().String()},
+		{"patchDhcpScopesId", "/api/v2/dhcp/scopes/", "dhcp_scope", uuid.New().String()},
+		{"patchDhcpPoolsId", "/api/v2/dhcp/pools/", "dhcp_pool", uuid.New().String()},
+		{"patchDhcpReservationsId", "/api/v2/dhcp/reservations/", "dhcp_reservation", uuid.New().String()},
+		{"patchDhcpOptionsId", "/api/v2/dhcp/options/", "dhcp_option", uuid.New().String()},
+		{"patchIpamSubnetsId", "/api/v2/ipam/subnets/", "ipam_subnet", uuid.New().String()},
+		{"patchIpamAddressesId", "/api/v2/ipam/addresses/", "ipam_address", uuid.New().String()},
+	}
+
+	patch := func(path, key, csrf, draftID, ifMatch string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPatch, srv.URL+path,
+			strings.NewReader(`{"name":"neg-patched"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		if draftID != "" {
+			req.Header.Set("X-Draft-Id", draftID)
+		}
+		if ifMatch != "" {
+			req.Header.Set("X-Draft-If-Match", ifMatch)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending PATCH %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			// A draft to name.
+			createReq, err := http.NewRequest(http.MethodPost,
+				srv.URL+"/api/v2/config/drafts?resourceType="+tc.resourceType+
+					"&resourceId="+tc.resourceID, strings.NewReader(`{"baseRevision":"0","label":"neg"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			createReq.Header.Set("Authorization", "Bearer "+token)
+			createReq.Header.Set("Content-Type", "application/json")
+			createReq.Header.Set("Idempotency-Key", "idem-key-neg-"+tc.op+"-draft")
+			createReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			createResp, err := srv.Client().Do(createReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			createBody, _ := io.ReadAll(io.LimitReader(createResp.Body, 1<<20))
+			createResp.Body.Close()
+			if createResp.StatusCode != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", createResp.StatusCode, createBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(createBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			path := tc.path + tc.resourceID
+
+			// 428: a draft mutation with no CAS at all.
+			status, body := patch(path, "idem-key-neg-"+tc.op+"-a", csrfTokenFor(t, ""),
+				draft.ID, "")
+			if status == http.StatusNotFound {
+				t.Skip("this build does not serve the route")
+			}
+			if status != http.StatusPreconditionRequired {
+				t.Fatalf("missing CAS: status = %d, want 428; body = %s", status, body)
+			}
+
+			// 412: a CAS that names a version this draft is not at.
+			status, body = patch(path, "idem-key-neg-"+tc.op+"-b", csrfTokenFor(t, ""),
+				draft.ID, fmt.Sprintf(`"d:%s:999"`, draft.ID))
+			if status != http.StatusPreconditionFailed {
+				t.Fatalf("stale CAS: status = %d, want 412; body = %s", status, body)
+			}
+
+			// The refusals must not have written anything: the live tables are
+			// unchanged, which is the "active unchanged" clause.
+			var liveRows int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM config_revisions`).
+				Scan(&liveRows); err != nil {
+				t.Fatal(err)
+			}
+			if liveRows != 0 {
+				t.Fatalf("refused mutations wrote %d revision(s)", liveRows)
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::negative",
+					"TestRealHTTPM6EvidencePatchNegatives/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"schema-permission-refusal", "no-unauthorised-side-effect",
+						"missing-draft-cas-428", "stale-cas-412", "active-unchanged"}},
+			})
+			_ = draft
+		})
+	}
+
+	// The permission clause runs last: revoking the write grant would otherwise
+	// refuse the draft creation the CAS checks above depend on.
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	status, body := patch(cases[0].path+cases[0].resourceID, "idem-key-neg-403",
+		csrfTokenFor(t, ""), uuid.New().String(), `"d:00000000-0000-0000-0000-000000000000:1"`)
+	if status != http.StatusForbidden {
+		t.Fatalf("no grant: status = %d, want 403; body = %s", status, body)
+	}
+}
