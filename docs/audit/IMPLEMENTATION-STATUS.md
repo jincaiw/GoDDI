@@ -3423,3 +3423,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 观测法 claimed 从 **12 → 14**。
 - **M6：391 BLOCKED_LOCAL + 87 PASS_LOCAL**；累计 PASS_LOCAL **299 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4991 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ge. V3.8 实现 ipam/vlans，解锁 2 个 M6 子用例（2026-12-08，任务 task/v38-local-complete）
+
+- 契约定义的五个操作此前一律 404。`IpamVlans` 为 `{siteId, spaceId, number(1-4094), name, id, revision}`，迁移 061 建表并对 number 加 CHECK。
+- **SPEC §151 的 VLAN 边界在存储与写入两层强制**：0 与 4095 不是业务 VLAN。存储层 CHECK 兜底，handler 在写入时以精确字段错误拒绝，**任何路径都造不出不可用的 VLAN**。number 在空间内唯一，非全局唯一。
+- 测试先断言 VLAN 0 与 4095 被拒，再断言 100 成功；id 保持独立，部分 PATCH 保留 number 并递增 revision。
+- 观测法 claimed 从 **14 → 16**。
+- **M6：389 BLOCKED_LOCAL + 89 PASS_LOCAL**；累计 PASS_LOCAL **301 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4993 通过 / 0 失败 / 1 个 race-only 跳过**。
