@@ -3496,3 +3496,11 @@ Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 D
 - 新增回归测试覆盖：变更集 PATCH 保留其他元素、过期 CAS=412、无草案=400、
   PATCH 响应体是资源、PATCH/DELETE 不改变在线表。
 - 候选与证据尚未重冻；本轮代码变更需要下一轮完整证据重建后绑定新的 candidateSha256。
+
+## 1gi. V3.8 执行 normaliseContent 契约：PATCH 校验顺序（2026-12-08，任务 task/v38-local-complete）
+
+复现：`TestRealHTTPM6EvidencePatchNegatives` 的 412 子例在新代码下返回 400
+（内容先于 CAS 校验）。契约 §2 规定过期 token 为 412「CAS_FAILED/缺失草案 CAS=428；
+过期=412」，故 CAS 必须在请求体解释之前判定——过期 token 描述的是调用方未看到的内容，
+不存在可编辑的 cut。修复：在 PatchDraft 中于读取 body 之前比较 ref.Version 与 d.Version。
+复测：internal/api 全套通过，无回归。
