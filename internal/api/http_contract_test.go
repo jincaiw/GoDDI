@@ -79,6 +79,7 @@ func integrationServer(t *testing.T) (*httptest.Server, *sql.DB, string) {
 		{"role", "read"}, {"role", "write"}, {"backup", "read"}, {"backup", "write"},
 		{"system", "read"}, {"system", "write"}, {"audit", "read"}, {"config", "read"},
 		{"config", "write"}, {"job", "read"}, {"lease", "read"},
+		{"settings", "read"}, {"settings", "write"},
 	} {
 		permID := uuid.New().String()
 		if _, err := db.Exec(
@@ -313,4 +314,69 @@ func TestRealHTTPMiddlewareAuditNamesTheV2Resource(t *testing.T) {
 	if resourceType == "" {
 		t.Fatal("the middleware wrote an audit row with no resource type")
 	}
+}
+
+// Two more list endpoints over real HTTP. A list envelope is where
+// additionalProperties:false bites: an extra field or a missing nextCursor
+// passes a field assertion and fails the schema.
+func TestRealHTTPListEndpoints(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	if _, err := db.Exec(`
+		INSERT INTO v2_jobs (job_id, request_id, status, commit_state, result, problem,
+			revision_id, created_at, updated_at)
+		VALUES (?, 'req-1', 'running', 'committed', NULL, NULL, NULL,
+			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, uuid.New().String()); err != nil {
+		t.Fatalf("seeding a job: %v", err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO audit_logs (id, username, action, resource_type, resource_id,
+			created_at, success, entry_hash)
+		VALUES ('aud-1', 'alice', 'create', 'role', 'r-1',
+			'2026-01-01T00:00:00Z', 1,
+			'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')`); err != nil {
+		t.Fatalf("seeding an audit row: %v", err)
+	}
+
+	for _, tc := range []struct{ path, op string }{
+		{"/api/v2/jobs", "getJobs"},
+		{"/api/v2/audit/events", "getAuditEvents"},
+	} {
+		status, body := integrationGet(t, srv, token, tc.path)
+		if status != http.StatusOK {
+			t.Fatalf("%s: status = %d, body = %s", tc.path, status, body)
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			t.Fatalf("%s: body is not JSON: %v", tc.path, err)
+		}
+		if _, ok := envelope["items"]; !ok {
+			t.Fatalf("%s: no items: %v", tc.path, envelope)
+		}
+		dumpResponse(t, tc.op, body)
+	}
+}
+
+// A detail endpoint over real HTTP: the bare object, not an envelope.
+func TestRealHTTPJobDetail(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	jobID := uuid.New().String()
+	if _, err := db.Exec(`
+		INSERT INTO v2_jobs (job_id, request_id, status, commit_state, result, problem,
+			revision_id, created_at, updated_at)
+		VALUES (?, 'req-2', 'running', 'committed', NULL, NULL, NULL,
+			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, jobID); err != nil {
+		t.Fatalf("seeding a job: %v", err)
+	}
+	status, body := integrationGet(t, srv, token, "/api/v2/jobs/"+jobID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, body)
+	}
+	var job map[string]any
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := job["items"]; ok {
+		t.Fatal("a detail response carried an items envelope")
+	}
+	dumpResponse(t, "getJobsId", body)
 }
