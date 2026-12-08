@@ -4474,3 +4474,16 @@ R8-046 断言要求 422/403 且账户不得启用，而 handler 此前返回 400
 契约样本 **224 → 225**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。
+
+## 1id. V3.8 展示设置的 R11 主断言证据（2026-12-09，任务 task/v38-local-complete）
+
+在既有真实 HTTP presentation 流程测试中补齐 R11 可本地证明的三个子用例：
+- R11-001：active view 默认 zh-CN / Asia/Shanghai；
+- R11-004：time-zone 目录来自固定 asset；PATCH 拒绝 CST、+08:00、Local
+  与 `../../etc/passwd`，无需重启；
+- R11-005：同一 draft/publish/owner 路径，非法修改无侧效应，
+  合法发布先 stage 再由 outbox apply，且 DHCP 租约期限不变。
+
+认领数 **316 → 319**，累计 PASS_LOCAL **528 → 531**。契约样本不变（225）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。

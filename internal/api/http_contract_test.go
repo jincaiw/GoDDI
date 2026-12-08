@@ -3305,10 +3305,13 @@ func TestRealHTTPM6EvidencePatchPresentationSettings(t *testing.T) {
 		fmt.Sprintf(`"d:%s:999"`, draft.ID)); st != http.StatusPreconditionFailed {
 		t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
 	}
-	if st, body := call(http.MethodPatch, "/api/v2/system/presentation",
-		"idem-key-m6-pres-badzone", `{"timeZone":"CST"}`, draft.ID, etag); st !=
-		http.StatusBadRequest {
-		t.Fatalf("illegal zone: status = %d, want 400; body = %s", st, body)
+	for i, zone := range []string{"CST", "+08:00", "Local", "../../etc/passwd"} {
+		body := fmt.Sprintf(`{"timeZone":%q}`, zone)
+		key := fmt.Sprintf("idem-key-m6-pres-badzone-%d", i)
+		if st, resp := call(http.MethodPatch, "/api/v2/system/presentation",
+			key, body, draft.ID, etag); st != http.StatusBadRequest {
+			t.Fatalf("illegal zone %q: status = %d, body = %s", zone, st, resp)
+		}
 	}
 	if st, body := call(http.MethodPatch, "/api/v2/system/presentation",
 		"idem-key-m6-pres-badloc", `{"locale":"fr-FR"}`, draft.ID, etag); st !=
@@ -3426,6 +3429,16 @@ func TestRealHTTPM6EvidencePatchPresentationSettings(t *testing.T) {
 			"TestRealHTTPM6EvidencePatchPresentationSettings", "m6-http-proof.log",
 			[]string{"stale-cas-412", "illegal-zone-400", "illegal-locale-400",
 				"no-unauthorised-side-effect"}},
+		{"R11-001::main", "TestRealHTTPM6EvidencePatchPresentationSettings",
+			"m6-http-proof.log", []string{"contract-defaults-observed"}},
+		{"R11-004::main", "TestRealHTTPM6EvidencePatchPresentationSettings",
+			"m6-http-proof.log",
+			[]string{"canonical-zone-catalogue", "reject-cst-offset-local-path",
+				"no-restart-required"}},
+		{"R11-005::main", "TestRealHTTPM6EvidencePatchPresentationSettings",
+			"m6-http-proof.log",
+			[]string{"draft-publish-owner", "illegal-no-side-effect",
+				"lease-deadlines-unchanged"}},
 	})
 }
 
