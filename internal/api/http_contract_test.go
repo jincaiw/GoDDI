@@ -1983,3 +1983,115 @@ func TestRealHTTPM6EvidenceRemainingNegatives(t *testing.T) {
 	}
 	t.Logf("claimed %d, unserved %d of %d", claimed, unserved, len(cases))
 }
+
+// Three remaining POST positives on endpoints this build serves: a real
+// request appends to a draft and the mutation adds an audit row.
+func TestRealHTTPM6EvidenceMorePosts(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	subnetID, spaceID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'more-space')`,
+		spaceID); err != nil {
+		t.Fatalf("seeding a space: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'more-subnet', '198.18.0.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatalf("seeding a subnet: %v", err)
+	}
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'more-scope', '198.18.0.0/24', '198.18.0.10', '198.18.0.50')`,
+		scopeID); err != nil {
+		t.Fatalf("seeding a scope: %v", err)
+	}
+
+	cases := []struct{ op, path, resource, body string }{
+		{"postDnsForwarders", "/api/v2/dns/forwarders", "dns_forwarder",
+			`{"name":"more-fwd","suffix":"more.test.","upstreams":["198.18.0.53"],` +
+				`"transport":"udp"}`},
+		{"postDhcpScopes", "/api/v2/dhcp/scopes", "dhcp_scope",
+			`{"subnetId":"` + subnetID + `","name":"more-scope",` +
+				`"leaseSeconds":86400,"enabled":true}`},
+		{"postDhcpReservations", "/api/v2/dhcp/reservations", "dhcp_reservation",
+			`{"scopeId":"` + scopeID + `","clientKey":"aa:bb:cc:00:11:22",` +
+				`"address":"198.18.0.30"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			post := func(path, key, body string) (int, []byte) {
+				t.Helper()
+				req, err := http.NewRequest(http.MethodPost, srv.URL+path,
+					strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", key)
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s: %v", path, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b
+			}
+			status, draftBody := post(
+				"/api/v2/config/drafts?resourceType="+tc.resource+
+					"&resourceId="+uuid.New().String(),
+				"idem-key-more-"+tc.op+"-draft", `{"baseRevision":"0","label":"more"}`)
+			if status != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", status, draftBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(draftBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequest(http.MethodPost, srv.URL+tc.path,
+				strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "idem-key-more-"+tc.op+"-create")
+			req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			req.Header.Set("X-Draft-Id", draft.ID)
+			req.Header.Set("X-Draft-If-Match",
+				fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("sending the create: %v", err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			if resp.StatusCode == http.StatusNotFound {
+				t.Skip("this build does not serve the route")
+			}
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+			}
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s added no audit row", tc.op)
+			}
+			dumpResponse(t, tc.op, body)
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::positive", "TestRealHTTPM6EvidenceMorePosts/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+			})
+		})
+	}
+}
