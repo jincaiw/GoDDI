@@ -751,6 +751,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 
 			r.Route("/dns", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
+					v2contract.DraftMutation).Post("/zones/import", v2handler.ImportDNSZones)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
 					v2contract.DraftMutation).Post("/zones/import-preview", v2handler.PreviewDNSZones)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
 					v2contract.DraftMutation).Post("/zones", v2handler.CreateDNSZone)
@@ -833,6 +835,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Patch("/addresses/{id}", v2handler.PatchIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftCAS).Delete("/addresses/{id}", v2handler.DeleteIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Post("/addresses", v2handler.CreateIPAMAddress)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Post("/import", v2handler.ImportIPAM)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Post("/import-preview", v2handler.PreviewIPAM)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),

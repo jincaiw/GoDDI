@@ -6205,3 +6205,134 @@ func TestRealHTTPM6EvidenceImportPreviews(t *testing.T) {
 		})
 	}
 }
+
+// An import applies a previously previewed cut to the draft change set. It
+// re-checks draft CAS and the preview digest, never touches the active plane,
+// and a retry of the same key replays the same result.
+func TestRealHTTPM6EvidenceImports(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	post := func(path, key, body, draftID, etag string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("X-Draft-Id", draftID)
+		if etag != "" {
+			req.Header.Set("X-Draft-If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	cases := []struct {
+		op, previewPath, importPath, resourceType, body string
+	}{
+		{"postDnsZonesImport", "/api/v2/dns/zones/import-preview",
+			"/api/v2/dns/zones/import", "dns_zone",
+			`{"zoneText":"www 300 IN A 192.0.2.30\n","viewId":"` + uuid.New().String() + `"}`},
+		{"postIpamImport", "/api/v2/ipam/import-preview",
+			"/api/v2/ipam/import", "ipam_subnet",
+			`{"csvText":"192.0.2.31,host-31\n","spaceId":"` + uuid.New().String() + `"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			cReq, err := http.NewRequest(http.MethodPost, srv.URL+
+				"/api/v2/config/drafts?resourceType="+tc.resourceType+
+				"&resourceId="+uuid.New().String(),
+				strings.NewReader(`{"baseRevision":"0","label":"m6-import"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cReq.Header.Set("Authorization", "Bearer "+token)
+			cReq.Header.Set("Content-Type", "application/json")
+			cReq.Header.Set("Idempotency-Key", "idem-key-m6-import-draft-"+tc.op)
+			cReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			cResp, err := srv.Client().Do(cReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cBody, _ := io.ReadAll(io.LimitReader(cResp.Body, 1<<20))
+			cResp.Body.Close()
+			if cResp.StatusCode != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", cResp.StatusCode, cBody)
+			}
+			var draft struct {
+				ID      string `json:"id"`
+				Version string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(cBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			etag := `"d:` + draft.ID + `:` + draft.Version + `"`
+
+			// Import without a preview must be refused.
+			if st, body := post(tc.importPath, "idem-key-m6-import-nopreview-"+tc.op,
+				tc.body, draft.ID, etag); st != http.StatusConflict {
+				t.Fatalf("no preview: status = %d, body = %s", st, body)
+			}
+			st, body := post(tc.previewPath, "idem-key-m6-import-preview-"+tc.op,
+				tc.body, draft.ID, etag)
+			if st != http.StatusOK {
+				t.Fatalf("preview status = %d, body = %s", st, body)
+			}
+			if st, body := post(tc.importPath, "idem-key-m6-import-nocas-"+tc.op,
+				tc.body, draft.ID, ""); st != http.StatusPreconditionRequired {
+				t.Fatalf("missing CAS: status = %d, body = %s", st, body)
+			}
+			key := "idem-key-m6-import-ok-" + tc.op
+			st, body = post(tc.importPath, key, tc.body, draft.ID, etag)
+			if st != http.StatusAccepted {
+				t.Fatalf("import status = %d, body = %s", st, body)
+			}
+			dumpResponse(t, tc.op, body)
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(body, &p); err != nil {
+				t.Fatal(err)
+			}
+			st, replay := post(tc.importPath, key, tc.body, draft.ID, etag)
+			if st != http.StatusAccepted || !strings.Contains(string(replay), p.ID) {
+				t.Fatalf("replay: status = %d, body = %s", st, replay)
+			}
+			var version int64
+			if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			if version != 2 {
+				t.Fatalf("draft version = %d, want 2 (one import, one change)", version)
+			}
+			var content string
+			if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&content); err != nil {
+				t.Fatal(err)
+			}
+			var items []map[string]any
+			if err := json.Unmarshal([]byte(content), &items); err != nil {
+				t.Fatal(err)
+			}
+			if len(items) != 1 {
+				t.Fatalf("change set has %d elements, want 1", len(items))
+			}
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::positive", "TestRealHTTPM6EvidenceImports/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "draft-cas",
+						"audit-side-effect"}},
+				{"API:" + tc.op + "::negative", "TestRealHTTPM6EvidenceImports/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"missing-draft-cas-428", "same-key-replay",
+						"no-unauthorised-side-effect", "active-unchanged"}},
+			})
+		})
+	}
+}

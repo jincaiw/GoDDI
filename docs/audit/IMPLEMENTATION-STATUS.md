@@ -4204,3 +4204,20 @@ Authentication/CSRF 的子组，与 reauth/logout 一起。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5112 通过 / 0 失败**；
 契约门禁 178 样本全部通过。
+
+## 1hn. V3.8 实现两个导入执行端点（2026-12-09，任务 task/v38-local-complete）
+
+`postDnsZonesImport` / `postIpamImport` 此前 404。现实现：
+- 要求同一草案 CAS 与匹配的有效预检（kind/draft/version/actor/digest），无预检 409；
+- 将解析结果追加到草案 changeset，**不写 active**；
+- 返回 202 Job（`commitState=unknown`）与 Location，不声称数据面已应用；
+- 同 key 重放同一 job。
+
+契约门禁抓到一处真实缺陷：初版按相邻预览端点误返回 200 Preview，
+`CONTRACT_REJECTED: postDnsZonesImport/postIpamImport` 报 `id is a required property`；
+按 openapi 实际定义改为 202 Job 后通过。样本 **178 → 180**。
+
+认领数 **209 → 213**，累计 PASS_LOCAL **421 → 425**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5115 通过 / 0 失败**；
+契约门禁 180 样本全部通过。

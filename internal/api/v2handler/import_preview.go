@@ -250,3 +250,157 @@ func PreviewDNSZones(w http.ResponseWriter, r *http.Request) {
 func PreviewIPAM(w http.ResponseWriter, r *http.Request) {
 	createPreview(w, r, "ipam_import", parseIPAMCSV)
 }
+
+// applyImport appends parsed rows to the named draft's change set. The active
+// plane is never touched by an import: it produces draft changes that must go
+// through the ordinary validate/publish gates.
+func applyImport(w http.ResponseWriter, r *http.Request, kind string,
+	parse func(string) ([]string, []string), parserVersion string) {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	ds := draftService()
+	if ds == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration services are not available")
+		return
+	}
+	db := ds.DB()
+	ref, err := v2contract.ParseDraftRef(r)
+	if err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	scope := "post-" + kind + "-import"
+	digest := requestDigest(r, ref.ID, ref.ETag)
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredMutation(w, prior)
+		return
+	}
+	d, err := ds.Get(ref.ID)
+	if err != nil {
+		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	if d.ETag() != ref.ETag {
+		v2contract.WriteProblem(w, mustV2Problem(v2contract.CASMismatch()))
+		return
+	}
+	var body struct {
+		ZoneText   string `json:"zoneText"`
+		CSVText    string `json:"csvText"`
+		ArtifactID string `json:"artifactId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	inline := body.CSVText
+	if kind == "zone_import" {
+		inline = body.ZoneText
+	}
+	input, artifactDigest, err := previewInput(db, body.ArtifactID, inline)
+	if err != nil {
+		writeV2Error(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	errors, _ := parse(string(input))
+	if len(errors) != 0 {
+		writeV2Error(w, http.StatusUnprocessableEntity,
+			"the import could not be parsed: "+strings.Join(errors, "; "))
+		return
+	}
+	actor := rbac.GetUserID(r.Context())
+	if actor == "" {
+		actor = rbac.GetUsername(r.Context())
+	}
+	cutDigest := previewDigest(kind, d.ID, strconv.FormatInt(d.Version, 10),
+		actor, append([]byte(artifactDigest+":"), input...))
+	// A matching preview must exist and still be current. The import cannot be
+	// based on a verdict produced from a different cut or actor.
+	var storedDigest string
+	err = db.QueryRow(`SELECT input_hash FROM import_previews
+		WHERE kind = ? AND draft_id = ? AND draft_version = ? AND actor = ?
+		ORDER BY created_at DESC LIMIT 1`,
+		kind, d.ID, d.Version, actor).Scan(&storedDigest)
+	if err == sql.ErrNoRows {
+		writeV2Error(w, http.StatusConflict,
+			"a valid preview for this exact draft cut is required before import")
+		return
+	}
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the preview failed")
+		return
+	}
+	if storedDigest != cutDigest {
+		writeV2Error(w, http.StatusConflict, "the preview does not match this import")
+		return
+	}
+
+	var items []map[string]any
+	if len(d.Content) > 0 {
+		if err := json.Unmarshal(d.Content, &items); err != nil {
+			writeV2Error(w, http.StatusInternalServerError, "the draft is not a change set")
+			return
+		}
+	}
+	for _, line := range strings.Split(string(input), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		items = append(items, map[string]any{
+			"id": uuid.New().String(), "kind": kind, "source": line,
+			"actor": actor, "parser": parserVersion, "digest": cutDigest,
+		})
+	}
+	merged, err := json.Marshal(items)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the change set failed")
+		return
+	}
+	updated, err := ds.Update(d.ID, d.Version, merged, actor)
+	if err != nil {
+		writeV2Error(w, http.StatusConflict, "the draft changed since the preview")
+		return
+	}
+	// The draft change is durable, but no node has acknowledged it. The
+	// contract therefore returns a 202 Job with commitState unknown rather
+	// than claiming the data plane has applied the import.
+	now := time.Now().UTC().Format(time.RFC3339)
+	job := Job{
+		ID: uuid.New().String(), Status: "reconciling", RequestID: key,
+		CreatedAt: now, UpdatedAt: now, CommitState: "unknown", Result: nil, Problem: nil,
+	}
+	if err := saveJob(db, &job, ""); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "recording the import job failed")
+		return
+	}
+	payload, err := json.Marshal(job)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the import result failed")
+		return
+	}
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest,
+		http.StatusAccepted, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	w.Header().Set("X-Draft-ETag", updated.ETag())
+	w.Header().Set("Location", "/api/v2/jobs/"+job.ID)
+	writeV2JSON(w, http.StatusAccepted, job)
+}
+
+// ImportDNSZones handles POST /api/v2/dns/zones/import.
+func ImportDNSZones(w http.ResponseWriter, r *http.Request) {
+	applyImport(w, r, "zone_import", parseZoneText, "zone-text-v1")
+}
+
+// ImportIPAM handles POST /api/v2/ipam/import.
+func ImportIPAM(w http.ResponseWriter, r *http.Request) {
+	applyImport(w, r, "ipam_import", parseIPAMCSV, "ipam-csv-v1")
+}
