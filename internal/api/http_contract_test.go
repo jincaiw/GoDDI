@@ -1512,3 +1512,132 @@ func TestRealHTTPM6EvidenceDraftCreates(t *testing.T) {
 		})
 	}
 }
+
+// Four more draft-creating endpoints. Each needs a real parent row to exist,
+// because a child that names a parent the server cannot find must be refused
+// rather than stored against a dangling reference.
+func TestRealHTTPM6EvidenceDraftCreatesChildren(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'child-space')`,
+		spaceID); err != nil {
+		t.Fatalf("seeding a space: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'child-subnet', '203.0.113.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatalf("seeding a subnet: %v", err)
+	}
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'child.test.', 'primary', 'ns.child.test.', 'host.child.test.', 1)`,
+		zoneID); err != nil {
+		t.Fatalf("seeding a zone: %v", err)
+	}
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'child-scope', '203.0.113.0/24', '203.0.113.10', '203.0.113.50')`,
+		scopeID); err != nil {
+		t.Fatalf("seeding a scope: %v", err)
+	}
+
+	cases := []struct{ name, path, resource, body string }{
+		{"postDnsRecords", "/api/v2/dns/records", "dns_records",
+			`{"zoneId":"` + zoneID + `","name":"www.child.test.","rrtype":"A",` +
+				`"ttl":300,"rdata":"203.0.113.10"}`},
+		{"postIpamAddresses", "/api/v2/ipam/addresses", "ipam_address",
+			`{"subnetId":"` + subnetID + `","address":"203.0.113.20","plan":"static"}`},
+		{"postDhcpOptions", "/api/v2/dhcp/options", "dhcp_option",
+			`{"level":"scope","targetId":"` + scopeID + `","code":6,"family":4,` +
+				`"encoding":"ipv4_list","value":"203.0.113.53"}`},
+		{"postDhcpPools", "/api/v2/dhcp/pools", "dhcp_pool",
+			`{"scopeId":"` + scopeID + `","start":"203.0.113.30",` +
+				`"end":"203.0.113.40","enabled":true,"kind":"address"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			post := func(path, key, body string) (int, []byte) {
+				t.Helper()
+				req, err := http.NewRequest(http.MethodPost, srv.URL+path,
+					strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", key)
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s: %v", path, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b
+			}
+
+			status, draftBody := post(
+				"/api/v2/config/drafts?resourceType="+tc.resource+
+					"&resourceId="+uuid.New().String(),
+				"idem-key-m6-"+tc.name+"-draft", `{"baseRevision":"0","label":"m6"}`)
+			if status != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", status, draftBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(draftBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequest(http.MethodPost, srv.URL+tc.path,
+				strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "idem-key-m6-"+tc.name+"-create")
+			req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			req.Header.Set("X-Draft-Id", draft.ID)
+			req.Header.Set("X-Draft-If-Match",
+				fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("sending the create: %v", err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+			}
+			var created map[string]any
+			if err := json.Unmarshal(body, &created); err != nil {
+				t.Fatal(err)
+			}
+			if created["id"] == nil {
+				t.Fatalf("created object has no id: %v", created)
+			}
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s added no audit row (%d before, %d after)", tc.name, before, after)
+			}
+			dumpResponse(t, tc.name, body)
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.name + "::positive",
+					"TestRealHTTPM6EvidenceDraftCreatesChildren/" + tc.name,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+			})
+		})
+	}
+}
