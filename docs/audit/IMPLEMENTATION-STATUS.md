@@ -4296,6 +4296,9 @@ handler 返回 403，可真实覆盖该负例。
 的 `requestId=""`——虽然通过 schema 类型检查，却无法与访问日志关联。
 已改为 `chimw.GetReqID(r.Context())`，与 v2 其他 Problem 一致。
 
-认领数 **217 → 218**，累计 PASS_LOCAL **429 → 430**。
+**认领更正**：`getClusterNodes::negative` 早已由
+`TestRealHTTPM6EvidenceRemainingNegatives` 认领，本轮新增测试只是补充了
+Problem 的 requestId 校验，**不增加认领数**。认领数保持 **217**，
+PASS_LOCAL 保持 **429**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 184 样本全部通过。
