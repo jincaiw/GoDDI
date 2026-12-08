@@ -138,26 +138,13 @@ func validateSiteInput(b siteInput) *v2contract.FieldError {
 }
 
 // CreateIPAMSite handles POST /api/v2/ipam/sites.
+//
+// The contract marks this operation draft-write: it carries X-Draft-Id and
+// X-Draft-If-Match and returns X-Draft-ETag, so the resource is appended to the
+// draft's change set rather than written to the live table. A create that wrote
+// the live table would skip validate and publish, which is the whole point of
+// the draft plane.
 func CreateIPAMSite(w http.ResponseWriter, r *http.Request) {
-	key, err := v2contract.IdempotencyKey(r)
-	if err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	}
-	db, ok := siteDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	scope := "post-ipam-sites"
-	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	} else if prior != nil {
-		replayStoredMutation(w, prior)
-		return
-	}
 	var body siteInput
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
@@ -167,98 +154,24 @@ func CreateIPAMSite(w http.ResponseWriter, r *http.Request) {
 		v2contract.WriteProblem(w, ferr.Problem())
 		return
 	}
-	id := uuid.New().String()
-	if _, err := db.Exec(`INSERT INTO ipam_sites (id, name, description, revision)
-		VALUES (?, ?, ?, 1)`, id, strings.TrimSpace(body.Name), siteNullIfEmpty(body.Description)); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			writeV2Error(w, http.StatusConflict, "a site with that name already exists")
-			return
-		}
-		writeV2Error(w, http.StatusInternalServerError, "creating the site failed")
-		return
+	obj := map[string]any{
+		"id": uuid.New().String(), "name": strings.TrimSpace(body.Name), "revision": "1",
 	}
-	s := IpamSite{Name: strings.TrimSpace(body.Name), Description: body.Description,
-		ID: id, Revision: "1"}
-	payload, _ := json.Marshal(s)
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
+	if body.Description != "" {
+		obj["description"] = body.Description
 	}
-	writeV2JSON(w, http.StatusCreated, s)
+	CreateInDraft(w, r, "ipam_site", func() (map[string]any, error) { return obj, nil })
 }
 
 // PatchIPAMSite handles PATCH /api/v2/ipam/sites/{id}.
 func PatchIPAMSite(w http.ResponseWriter, r *http.Request) {
-	db, ok := siteDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	id := strings.TrimSpace(chiParam(r, "id"))
-	if _, err := uuid.Parse(id); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "site id must be a UUID")
-		return
-	}
-	var body siteInput
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
-		return
-	}
-	cur, err := scanIpamSite(db.QueryRow(`SELECT id, name, description, revision
-		FROM ipam_sites WHERE id = ?`, id))
-	if err == sql.ErrNoRows {
-		writeV2Error(w, http.StatusNotFound, "no IPAM site with that id")
-		return
-	}
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "reading the site failed")
-		return
-	}
-	if strings.TrimSpace(body.Name) != "" {
-		cur.Name = strings.TrimSpace(body.Name)
-	}
-	if body.Description != "" {
-		cur.Description = body.Description
-	}
-	if ferr := validateSiteInput(siteInput{Name: cur.Name, Description: cur.Description}); ferr != nil {
-		v2contract.WriteProblem(w, ferr.Problem())
-		return
-	}
-	rev, _ := strconv.ParseInt(cur.Revision, 10, 64)
-	if _, err := db.Exec(`UPDATE ipam_sites SET name = ?, description = ?, revision = ?,
-		updated_at = datetime('now') WHERE id = ?`,
-		cur.Name, siteNullIfEmpty(cur.Description), rev+1, id); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			writeV2Error(w, http.StatusConflict, "a site with that name already exists")
-			return
-		}
-		writeV2Error(w, http.StatusInternalServerError, "updating the site failed")
-		return
-	}
-	cur.Revision = strconv.FormatInt(rev+1, 10)
-	writeV2JSON(w, http.StatusOK, cur)
+	PatchDraft(w, r, "ipam_site", strings.TrimSpace(chiParam(r, "id")))
 }
 
 // DeleteIPAMSite handles DELETE /api/v2/ipam/sites/{id}.
+//
+// The contract marks this operation draft-write, so it removes the resource's
+// pending change from the draft and leaves the live row alone.
 func DeleteIPAMSite(w http.ResponseWriter, r *http.Request) {
-	db, ok := siteDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	id := strings.TrimSpace(chiParam(r, "id"))
-	if _, err := uuid.Parse(id); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "site id must be a UUID")
-		return
-	}
-	res, err := db.Exec(`DELETE FROM ipam_sites WHERE id = ?`, id)
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "deleting the site failed")
-		return
-	}
-	if affected, err := res.RowsAffected(); err == nil && affected == 0 {
-		writeV2Error(w, http.StatusNotFound, "no IPAM site with that id")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	DeleteInDraft(w, r, "ipam_site", strings.TrimSpace(chiParam(r, "id")))
 }

@@ -728,7 +728,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/diagnose", v2handler.DiagnoseDHCP)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/classes", v2handler.ListDHCPClasses)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/classes/{id}", v2handler.GetDHCPClass)
-				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/classes", v2handler.CreateDHCPClass)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),
+					v2contract.DraftMutation).Post("/classes", v2handler.CreateDHCPClass)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),
 					v2contract.DraftMutation).Patch("/classes/{id}", v2handler.PatchDHCPClass)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),
@@ -768,21 +769,24 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 					v2contract.DraftMutation).Delete("/assets/{id}", v2handler.DeleteIPAMAsset)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/vlans", v2handler.ListIPAMVlans)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/vlans/{id}", v2handler.GetIPAMVlan)
-				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/vlans", v2handler.CreateIPAMVlan)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Post("/vlans", v2handler.CreateIPAMVlan)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Patch("/vlans/{id}", v2handler.PatchIPAMVlan)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Delete("/vlans/{id}", v2handler.DeleteIPAMVlan)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/sites", v2handler.ListIPAMSites)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/sites/{id}", v2handler.GetIPAMSite)
-				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/sites", v2handler.CreateIPAMSite)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Post("/sites", v2handler.CreateIPAMSite)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Patch("/sites/{id}", v2handler.PatchIPAMSite)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Delete("/sites/{id}", v2handler.DeleteIPAMSite)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/spaces", v2handler.ListIPAMSpaces)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/spaces/{id}", v2handler.GetIPAMSpace)
-				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/spaces", v2handler.CreateIPAMSpace)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Post("/spaces", v2handler.CreateIPAMSpace)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Patch("/spaces/{id}", v2handler.PatchIPAMSpace)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),

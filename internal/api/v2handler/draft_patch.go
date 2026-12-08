@@ -1,8 +1,10 @@
 package v2handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -55,6 +57,79 @@ func applyMerge(target, patch any) any {
 	return tObj
 }
 
+// patchDraftContent applies a merge patch to the element of a change set that
+// describes resourceID.
+//
+// A draft's content is a change-set array: a resource POST appends an element
+// and a PATCH edits one. Applying the merge patch to the array itself would
+// replace the whole change set with the patched object, silently discarding
+// every other change in the draft -- and leaving content whose shape no longer
+// matches what CreateInDraft and configver's normaliseContent expect. The
+// element is therefore located and patched, and the array is written back.
+//
+// A content shape that is neither an array nor an object is refused rather than
+// guessed at. A one-element array whose element names a different id is refused
+// too: patching it would edit a change the caller did not name.
+func patchDraftContent(content json.RawMessage, resourceID string, patch json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(content)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("the draft has no content to patch")
+	}
+	switch trimmed[0] {
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return nil, fmt.Errorf("the draft's change set is empty; there is no element to patch")
+		}
+		idx, err := changeSetElement(items, resourceID)
+		if err != nil {
+			return nil, err
+		}
+		merged, err := mergePatch(items[idx], patch)
+		if err != nil {
+			return nil, err
+		}
+		items[idx] = merged
+		return json.Marshal(items)
+	case '{':
+		// An object draft is the legacy single-object shape. Patching it in
+		// place is the only reading that preserves what it holds.
+		return mergePatch(trimmed, patch)
+	default:
+		return nil, fmt.Errorf("the draft's content is not an object or a change set")
+	}
+}
+
+// changeSetElement returns the index of the element a patch names.
+//
+// An element without an id cannot be identified, so it is never chosen: with a
+// single anonymous element the choice would be a guess, and a wrong guess edits
+// a change the caller did not name.
+func changeSetElement(items []json.RawMessage, resourceID string) (int, error) {
+	match := -1
+	for i, raw := range items {
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			continue
+		}
+		id, _ := obj["id"].(string)
+		if id == "" || id != resourceID {
+			continue
+		}
+		if match >= 0 {
+			return -1, fmt.Errorf("the change set has more than one element for %s", resourceID)
+		}
+		match = i
+	}
+	if match < 0 {
+		return -1, fmt.Errorf("the draft has no change for %s", resourceID)
+	}
+	return match, nil
+}
+
 // PatchDraft applies a merge patch to a draft under CAS.
 //
 // This is the write half of the contract's two-step model: a client creates a
@@ -83,12 +158,22 @@ func PatchDraft(w http.ResponseWriter, r *http.Request, resourceType, resourceID
 			"the draft belongs to a different resource")
 		return
 	}
+	// The CAS is checked before the body is interpreted. A token that names a
+	// version this draft is no longer at describes an edit of content the
+	// caller never saw, so the answer is 412 whatever the body says: validating
+	// the patch first would report a content error for a request whose real
+	// problem is that it is stale.
+	if ref.Version != d.Version {
+		writeV2Error(w, http.StatusPreconditionFailed,
+			"the draft changed since it was read; re-read its ETag")
+		return
+	}
 	var patch json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON merge patch body is required")
 		return
 	}
-	merged, err := mergePatch(d.Content, patch)
+	merged, err := patchDraftContent(d.Content, resourceID, patch)
 	if err != nil {
 		writeV2Error(w, http.StatusBadRequest, "the patch is not valid JSON")
 		return
@@ -103,10 +188,39 @@ func PatchDraft(w http.ResponseWriter, r *http.Request, resourceType, resourceID
 		writeV2Error(w, http.StatusBadRequest, "updating the draft failed")
 		return
 	}
-	// The response is the draft's current content in the v2 resource shape.
-	// The ETag names the new version for the next edit.
+	// The contract's 200 schema for every PATCH is the resource itself, not the
+	// draft: the body is the patched object and the draft version travels in
+	// X-Draft-ETag. Returning the Draft here answered a question the caller did
+	// not ask and made the response fail its own schema.
+	patched, err := patchedResource(updated.Content, resourceID)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError,
+			"the patched change is not readable")
+		return
+	}
 	w.Header().Set("X-Draft-ETag", updated.ETag())
-	writeV2JSON(w, http.StatusOK, v2Draft(svc, updated))
+	writeV2JSON(w, http.StatusOK, patched)
+}
+
+// patchedResource extracts the element a patch just edited, so the response is
+// the resource in the contract's shape rather than the enclosing change set.
+func patchedResource(content json.RawMessage, resourceID string) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(content)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil, err
+		}
+		idx, err := changeSetElement(items, resourceID)
+		if err != nil {
+			return nil, err
+		}
+		return items[idx], nil
+	}
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return trimmed, nil
+	}
+	return nil, errDraftNotAChangeSet
 }
 
 // PatchDNSZone handles PATCH /api/v2/dns/zones/{id}.

@@ -140,26 +140,10 @@ func validateVlanInput(b vlanInput) *v2contract.FieldError {
 }
 
 // CreateIPAMVlan handles POST /api/v2/ipam/vlans.
+//
+// The contract marks this operation draft-write, so the VLAN is appended to the
+// draft's change set rather than written to the live table.
 func CreateIPAMVlan(w http.ResponseWriter, r *http.Request) {
-	key, err := v2contract.IdempotencyKey(r)
-	if err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	}
-	db, ok := vlanDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	scope := "post-ipam-vlans"
-	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	} else if prior != nil {
-		replayStoredMutation(w, prior)
-		return
-	}
 	var body vlanInput
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
@@ -169,106 +153,22 @@ func CreateIPAMVlan(w http.ResponseWriter, r *http.Request) {
 		v2contract.WriteProblem(w, ferr.Problem())
 		return
 	}
-	id := uuid.New().String()
-	if _, err := db.Exec(`INSERT INTO ipam_vlans (id, site_id, space_id, number, name, revision)
-		VALUES (?, ?, ?, ?, ?, 1)`, id, body.SiteID, body.SpaceID, *body.Number,
-		strings.TrimSpace(body.Name)); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			writeV2Error(w, http.StatusConflict, "that VLAN number is already used in this space")
-			return
-		}
-		writeV2Error(w, http.StatusInternalServerError, "creating the IPAM VLAN failed")
-		return
+	obj := map[string]any{
+		"id": uuid.New().String(), "siteId": body.SiteID, "spaceId": body.SpaceID,
+		"number": *body.Number, "name": strings.TrimSpace(body.Name), "revision": "1",
 	}
-	v := IpamVlan{SiteID: body.SiteID, SpaceID: body.SpaceID, Number: *body.Number,
-		Name: strings.TrimSpace(body.Name), ID: id, Revision: "1"}
-	payload, _ := json.Marshal(v)
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	}
-	writeV2JSON(w, http.StatusCreated, v)
+	CreateInDraft(w, r, "ipam_vlan", func() (map[string]any, error) { return obj, nil })
 }
 
 // PatchIPAMVlan handles PATCH /api/v2/ipam/vlans/{id}.
 func PatchIPAMVlan(w http.ResponseWriter, r *http.Request) {
-	db, ok := vlanDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	id := strings.TrimSpace(chiParam(r, "id"))
-	if _, err := uuid.Parse(id); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "VLAN id must be a UUID")
-		return
-	}
-	var body vlanInput
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
-		return
-	}
-	cur, err := scanIpamVlan(db.QueryRow(`SELECT id, site_id, space_id, number, name, revision
-		FROM ipam_vlans WHERE id = ?`, id))
-	if err == sql.ErrNoRows {
-		writeV2Error(w, http.StatusNotFound, "no IPAM VLAN with that id")
-		return
-	}
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "reading the VLAN failed")
-		return
-	}
-	if body.SiteID != "" {
-		cur.SiteID = body.SiteID
-	}
-	if body.SpaceID != "" {
-		cur.SpaceID = body.SpaceID
-	}
-	if body.Number != nil {
-		cur.Number = *body.Number
-	}
-	if strings.TrimSpace(body.Name) != "" {
-		cur.Name = strings.TrimSpace(body.Name)
-	}
-	if ferr := validateVlanInput(vlanInput{SiteID: cur.SiteID, SpaceID: cur.SpaceID,
-		Number: &cur.Number, Name: cur.Name}); ferr != nil {
-		v2contract.WriteProblem(w, ferr.Problem())
-		return
-	}
-	rev, _ := strconv.ParseInt(cur.Revision, 10, 64)
-	if _, err := db.Exec(`UPDATE ipam_vlans SET site_id = ?, space_id = ?, number = ?,
-		name = ?, revision = ?, updated_at = datetime('now') WHERE id = ?`,
-		cur.SiteID, cur.SpaceID, cur.Number, cur.Name, rev+1, id); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			writeV2Error(w, http.StatusConflict, "that VLAN number is already used in this space")
-			return
-		}
-		writeV2Error(w, http.StatusInternalServerError, "updating the VLAN failed")
-		return
-	}
-	cur.Revision = strconv.FormatInt(rev+1, 10)
-	writeV2JSON(w, http.StatusOK, cur)
+	PatchDraft(w, r, "ipam_vlan", strings.TrimSpace(chiParam(r, "id")))
 }
 
 // DeleteIPAMVlan handles DELETE /api/v2/ipam/vlans/{id}.
+//
+// The contract marks this operation draft-write, so it removes the resource's
+// pending change from the draft and leaves the live row alone.
 func DeleteIPAMVlan(w http.ResponseWriter, r *http.Request) {
-	db, ok := vlanDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	id := strings.TrimSpace(chiParam(r, "id"))
-	if _, err := uuid.Parse(id); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "VLAN id must be a UUID")
-		return
-	}
-	res, err := db.Exec(`DELETE FROM ipam_vlans WHERE id = ?`, id)
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "deleting the VLAN failed")
-		return
-	}
-	if affected, err := res.RowsAffected(); err == nil && affected == 0 {
-		writeV2Error(w, http.StatusNotFound, "no IPAM VLAN with that id")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	DeleteInDraft(w, r, "ipam_vlan", strings.TrimSpace(chiParam(r, "id")))
 }

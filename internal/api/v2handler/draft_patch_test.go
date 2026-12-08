@@ -129,3 +129,120 @@ func TestPatchDraftNullRemovesAField(t *testing.T) {
 		t.Fatalf("an unrelated field changed: %v", content)
 	}
 }
+
+// A draft's content is a change set: a resource POST appends an element and a
+// PATCH edits one. Applying the merge patch to the array itself replaced the
+// whole change set with the patched object, which silently discarded every
+// other change in the draft and left content whose shape CreateInDraft and
+// configver's normaliseContent refuse. This test pins the element-level edit.
+func TestPatchDraftEditsTheChangeSetElementNotTheArray(t *testing.T) {
+	ds := newPatchDraft(t)
+	db := ds.DB()
+	// Two changes in one draft: the named zone and an unrelated one.
+	if _, err := db.Exec(`UPDATE config_drafts SET content = ?, version = 1
+		WHERE draft_id = ?`,
+		`[{"id":"`+patchZoneID+`","name":"a.test.","defaultTtl":300},`+
+			`{"id":"99999999-9999-9999-9999-999999999999","name":"b.test.","defaultTtl":60}]`,
+		patchDraftID); err != nil {
+		t.Fatal(err)
+	}
+
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/dns/zones/{id}": v2handler.PatchDNSZone,
+	})
+	r := patchReq(t, patchDraftID, `"d:`+patchDraftID+`:1"`, patchDraftKey, `{"defaultTtl":600}`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	var content string
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		patchDraftID).Scan(&content); err != nil {
+		t.Fatal(err)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(content), &items); err != nil {
+		t.Fatalf("the draft is no longer a change set: %v (%s)", err, content)
+	}
+	if len(items) != 2 {
+		t.Fatalf("the change set has %d elements, want the 2 it started with: %s",
+			len(items), content)
+	}
+	if items[0]["defaultTtl"] != float64(600) {
+		t.Fatalf("the named change was not patched: %v", items[0])
+	}
+	if items[0]["name"] != "a.test." {
+		t.Fatalf("the patch dropped an unpatched field: %v", items[0])
+	}
+	// The unrelated change must survive untouched.
+	if items[1]["defaultTtl"] != float64(60) || items[1]["name"] != "b.test." {
+		t.Fatalf("the patch modified a change it did not name: %v", items[1])
+	}
+}
+
+// A patch that names a resource the change set does not contain is refused
+// rather than applied to whatever element happens to be there.
+func TestPatchDraftRefusesWhenTheChangeSetHasNoSuchElement(t *testing.T) {
+	ds := newPatchDraft(t)
+	if _, err := ds.DB().Exec(`UPDATE config_drafts SET content = ?, version = 1
+		WHERE draft_id = ?`,
+		`[{"id":"99999999-9999-9999-9999-999999999999","name":"b.test."}]`,
+		patchDraftID); err != nil {
+		t.Fatal(err)
+	}
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/dns/zones/{id}": v2handler.PatchDNSZone,
+	})
+	r := patchReq(t, patchDraftID, `"d:`+patchDraftID+`:1"`, patchDraftKey, `{"defaultTtl":600}`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Every PATCH operation declares the resource itself as its 200 response
+// schema. Returning the Draft envelope here made the response fail its own
+// contract, so the body must be the patched element and the draft version must
+// travel only in X-Draft-ETag.
+func TestPatchDraftReturnsTheResourceNotTheDraft(t *testing.T) {
+	ds := newPatchDraft(t)
+	if _, err := ds.Update(patchDraftID, 1, json.RawMessage(
+		`[{"id":"`+patchZoneID+`","name":"a.test.","kind":"primary","defaultTtl":300,"revision":"1"}]`),
+		"alice"); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := ds.Get(patchDraftID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/dns/zones/{id}": v2handler.PatchDNSZone,
+	})
+	r := patchReq(t, patchDraftID, cur.ETag(), patchDraftKey, `{"defaultTtl":600}`)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, draftOnly := range []string{"draftVersion", "contentHash", "validationId", "state"} {
+		if _, present := body[draftOnly]; present {
+			t.Fatalf("PATCH returned a Draft field %q, but the 200 schema is the resource: %s",
+				draftOnly, rec.Body.String())
+		}
+	}
+	if body["defaultTtl"] != float64(600) || body["name"] != "a.test." {
+		t.Fatalf("PATCH did not return the patched resource: %s", rec.Body.String())
+	}
+	if etag := rec.Header().Get("X-Draft-ETag"); etag == "" {
+		t.Fatal("PATCH did not return the next draft CAS token")
+	}
+	dumpResponse(t, "patchDnsZonesId", rec.Body.Bytes())
+}

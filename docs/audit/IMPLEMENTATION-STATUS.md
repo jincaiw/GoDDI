@@ -3450,3 +3450,49 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 观测法 claimed 从 **18 → 20**。
 - **M6：385 BLOCKED_LOCAL + 93 PASS_LOCAL**；累计 PASS_LOCAL **305 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4997 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1gh. V3.8 修复三个真实缺陷：草案平面、变更集编辑与 PATCH 响应（2026-12-08，任务 task/v38-local-complete）
+
+本轮不是新增端点，而是修复在契约对照中发现的**真实缺陷**；每项先以测试复现，再改最小代码，再复测。
+
+### 缺陷 1：受管资源绕过草案平面
+
+`dhcp_classes`、`ipam_sites`、`ipam_spaces`、`ipam_vlans` 的 POST/PATCH/DELETE
+在冻结契约中是 `x-config-plane: draft-write`，`X-Draft-Id` 与 `X-Draft-If-Match`
+为必填，SPEC §70 也点名。但此前实现直接写在线表，POST 路由甚至没有 `DraftMutation`。
+这意味着一个无草案、无 CAS、未验证、未发布的请求可以修改生产配置。
+
+修复：四类资源的写操作统一走 `CreateInDraft` / `PatchDraft` / 新增的 `DeleteInDraft`；
+POST 与 DELETE 路由挂载 `DraftMutation`。DELETE 在草案平面中的语义是移除待发布
+变更而非删除在线资源——契约没有定义「删除」标记，自造标记属于猜测协议。
+
+### 缺陷 2：PATCH 静默丢弃草案变更集
+
+`PatchDraft` 对整个草案内容做 merge patch。资源 POST 追加元素形成数组后，
+一次 PATCH 会把数组替换成对象（已用测试复现：两元素变更集变为 `{"defaultTtl":600}`），
+静默丢弃其他变更，并留下 `normaliseContent` 拒绝的结构。
+
+修复：`patchDraftContent` 先定位变更集中 `id` 匹配的元素，只修改该元素并写回数组；
+找不到目标时拒绝而不是猜。CAS 校验前移到内容解释之前，保证过期 token 返回 412
+而不是内容错误。
+
+### 缺陷 3：PATCH 返回错误的响应形状
+
+每个 PATCH 的 200 schema 都是资源本身（`DnsZones`、`IpamSites` 等），但实现返回
+Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 Draft 字段）。
+
+修复：`patchedResource` 从更新后的草案中提取被修改的元素作为响应体，草案版本只通过
+`X-Draft-ETag` 回传。
+
+### 决策与边界
+
+按 **ADR-0020** 记录。四类资源目前没有 configver 适配器，因此其草案可编辑、可验证，
+但发布会被明确拒绝——与 `dhcp_reservation` 的既有边界一致；不声称未验证的能力。
+
+### 验证
+
+- `gofmt -l cmd internal pkg` 空，`go vet ./...` 通过。
+- `go test ./...`：**5008 通过 / 0 失败 / 1 个 race-only 跳过**（较上轮 4997 增加 11 个测试）。
+- 新增回归测试覆盖：变更集 PATCH 保留其他元素、过期 CAS=412、无草案=400、
+  PATCH 响应体是资源、PATCH/DELETE 不改变在线表。
+- 候选与证据尚未重冻；本轮代码变更需要下一轮完整证据重建后绑定新的 candidateSha256。

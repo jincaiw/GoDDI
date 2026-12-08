@@ -186,40 +186,13 @@ func validateSpaceInput(b spaceInput) *v2contract.FieldError {
 	return nil
 }
 
-func writeSpaceSites(db *sql.DB, spaceID string, ids []string) error {
-	if _, err := db.Exec(`DELETE FROM ipam_space_sites WHERE space_id = ?`, spaceID); err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if _, err := db.Exec(`INSERT INTO ipam_space_sites (space_id, site_id) VALUES (?, ?)`,
-			spaceID, id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // CreateIPAMSpace handles POST /api/v2/ipam/spaces.
+//
+// The contract marks this operation draft-write, so the space is appended to the
+// draft's change set rather than written to the live table. The id is a fresh
+// UUID: SPEC §151 forbids deriving the ownership domain from a site name or VRF
+// display name.
 func CreateIPAMSpace(w http.ResponseWriter, r *http.Request) {
-	key, err := v2contract.IdempotencyKey(r)
-	if err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	}
-	db, ok := spaceDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	scope := "post-ipam-spaces"
-	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	} else if prior != nil {
-		replayStoredMutation(w, prior)
-		return
-	}
 	var body spaceInput
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
@@ -229,140 +202,27 @@ func CreateIPAMSpace(w http.ResponseWriter, r *http.Request) {
 		v2contract.WriteProblem(w, ferr.Problem())
 		return
 	}
-	// The id is a fresh UUID: SPEC §151 forbids deriving the ownership domain
-	// from a site name or VRF display name.
-	id := uuid.New().String()
-	tx, err := db.Begin()
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "starting the space write failed")
-		return
-	}
-	if _, err := tx.Exec(`INSERT INTO ipam_spaces (id, name, site_id, vrf, revision, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 1, datetime('now'), datetime('now'))`,
-		id, strings.TrimSpace(body.Name), body.SiteID, strings.TrimSpace(body.VRF)); err != nil {
-		_ = tx.Rollback()
-		if strings.Contains(err.Error(), "UNIQUE") {
-			writeV2Error(w, http.StatusConflict, "a space with that name already exists")
-			return
-		}
-		writeV2Error(w, http.StatusInternalServerError, "creating the space failed")
-		return
-	}
 	ids := body.SiteIDs
 	if len(ids) == 0 {
 		ids = []string{body.SiteID}
 	}
-	for _, sid := range ids {
-		if _, err := tx.Exec(`INSERT INTO ipam_space_sites (space_id, site_id) VALUES (?, ?)`,
-			id, sid); err != nil {
-			_ = tx.Rollback()
-			writeV2Error(w, http.StatusInternalServerError, "recording the site set failed")
-			return
-		}
+	obj := map[string]any{
+		"id": uuid.New().String(), "siteId": body.SiteID,
+		"name": strings.TrimSpace(body.Name), "vrf": strings.TrimSpace(body.VRF),
+		"revision": "1", "siteIds": ids,
 	}
-	if err := tx.Commit(); err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "committing the space failed")
-		return
-	}
-	s := IpamSpace{SiteID: body.SiteID, Name: strings.TrimSpace(body.Name),
-		VRF: strings.TrimSpace(body.VRF), ID: id, Revision: "1", SiteIDs: ids}
-	payload, err := json.Marshal(s)
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "encoding the space failed")
-		return
-	}
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	}
-	writeV2JSON(w, http.StatusCreated, s)
+	CreateInDraft(w, r, "ipam_space", func() (map[string]any, error) { return obj, nil })
 }
 
 // PatchIPAMSpace handles PATCH /api/v2/ipam/spaces/{id}.
 func PatchIPAMSpace(w http.ResponseWriter, r *http.Request) {
-	db, ok := spaceDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	id := strings.TrimSpace(chiParam(r, "id"))
-	if _, err := uuid.Parse(id); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "space id must be a UUID")
-		return
-	}
-	var body spaceInput
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
-		return
-	}
-	cur, valid, err := scanIpamSpace(db.QueryRow(`SELECT id, name, site_id, vrf, revision
-		FROM ipam_spaces WHERE id = ?`, id))
-	if err == sql.ErrNoRows || (err == nil && !valid) {
-		writeV2Error(w, http.StatusNotFound, "no IPAM space with that id")
-		return
-	}
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "reading the space failed")
-		return
-	}
-	// PATCH is top-level partial: omitted fields keep their value.
-	if body.SiteID != "" {
-		cur.SiteID = body.SiteID
-	}
-	if strings.TrimSpace(body.Name) != "" {
-		cur.Name = strings.TrimSpace(body.Name)
-	}
-	if strings.TrimSpace(body.VRF) != "" {
-		cur.VRF = strings.TrimSpace(body.VRF)
-	}
-	if ferr := validateSpaceInput(spaceInput{
-		SiteID: cur.SiteID, Name: cur.Name, VRF: cur.VRF, SiteIDs: body.SiteIDs,
-	}); ferr != nil {
-		v2contract.WriteProblem(w, ferr.Problem())
-		return
-	}
-	rev, _ := strconv.ParseInt(cur.Revision, 10, 64)
-	if _, err := db.Exec(`UPDATE ipam_spaces SET name = ?, site_id = ?, vrf = ?,
-		revision = ?, updated_at = datetime('now') WHERE id = ?`,
-		cur.Name, cur.SiteID, cur.VRF, rev+1, id); err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
-			writeV2Error(w, http.StatusConflict, "a space with that name already exists")
-			return
-		}
-		writeV2Error(w, http.StatusInternalServerError, "updating the space failed")
-		return
-	}
-	if body.SiteIDs != nil {
-		if err := writeSpaceSites(db, id, body.SiteIDs); err != nil {
-			writeV2Error(w, http.StatusInternalServerError, "updating the site set failed")
-			return
-		}
-	}
-	cur.Revision = strconv.FormatInt(rev+1, 10)
-	cur.SiteIDs = loadSpaceSites(db, id)
-	writeV2JSON(w, http.StatusOK, cur)
+	PatchDraft(w, r, "ipam_space", strings.TrimSpace(chiParam(r, "id")))
 }
 
 // DeleteIPAMSpace handles DELETE /api/v2/ipam/spaces/{id}.
+//
+// The contract marks this operation draft-write, so it removes the resource's
+// pending change from the draft and leaves the live row alone.
 func DeleteIPAMSpace(w http.ResponseWriter, r *http.Request) {
-	db, ok := spaceDBV2()
-	if !ok {
-		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
-		return
-	}
-	id := strings.TrimSpace(chiParam(r, "id"))
-	if _, err := uuid.Parse(id); err != nil {
-		writeV2Error(w, http.StatusBadRequest, "space id must be a UUID")
-		return
-	}
-	res, err := db.Exec(`DELETE FROM ipam_spaces WHERE id = ?`, id)
-	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "deleting the space failed")
-		return
-	}
-	if affected, err := res.RowsAffected(); err == nil && affected == 0 {
-		writeV2Error(w, http.StatusNotFound, "no IPAM space with that id")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	DeleteInDraft(w, r, "ipam_space", strings.TrimSpace(chiParam(r, "id")))
 }
