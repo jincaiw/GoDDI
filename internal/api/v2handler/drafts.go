@@ -156,6 +156,10 @@ func GetDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
+	// A client that reads a draft must be able to carry the exact version it
+	// saw into X-Draft-If-Match. Without the header it would have to guess from
+	// the body, which defeats the draft CAS.
+	w.Header().Set("X-Draft-ETag", d.ETag())
 	writeV2JSON(w, http.StatusOK, v2Draft(s, d))
 }
 

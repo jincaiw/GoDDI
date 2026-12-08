@@ -5365,3 +5365,60 @@ func TestM6EvidenceRejectsAuditClaimsOnReads(t *testing.T) {
 		t.Fatalf("the guard refused a valid claim: %v", err)
 	}
 }
+
+// A draft detail read must hand back the CAS token for the exact version it
+// described. Without X-Draft-ETag the client cannot make the next edit's
+// X-Draft-If-Match anything but a guess.
+func TestRealHTTPDraftDetailReturnsCas(t *testing.T) {
+	srv, _, token := integrationServer(t)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+uuid.New().String(),
+		strings.NewReader(`{"baseRevision":"0","label":"m6-detail-cas"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-detail-cas-create")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", resp.StatusCode, body)
+	}
+	var draft struct {
+		ID      string `json:"id"`
+		Version string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	status, detail := integrationGet(t, srv, token, "/api/v2/config/drafts/"+draft.ID)
+	if status != http.StatusOK {
+		t.Fatalf("detail status = %d, body = %s", status, detail)
+	}
+	// integrationGet has no header access; repeat with a direct request.
+	r, err := http.NewRequest(http.MethodGet,
+		srv.URL+"/api/v2/config/drafts/"+draft.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer "+token)
+	dresp, err := srv.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	etag := dresp.Header.Get("X-Draft-ETag")
+	dresp.Body.Close()
+	want := `"d:` + draft.ID + `:` + draft.Version + `"`
+	if etag != want {
+		t.Fatalf("X-Draft-ETag = %q, want %q", etag, want)
+	}
+	if !regexp.MustCompile(`^"d:[0-9a-f-]{36}:[1-9][0-9]{0,18}"$`).MatchString(etag) {
+		t.Fatalf("X-Draft-ETag = %q does not match the contract pattern", etag)
+	}
+}
