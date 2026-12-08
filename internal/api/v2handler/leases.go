@@ -163,5 +163,6 @@ func GetDHCPLease(w http.ResponseWriter, r *http.Request) {
 	}
 	l.Epoch = strconv.FormatInt(epochReader(), 10)
 	l.Version = strconv.FormatInt(generation, 10)
+	setResourceETag(w, l.Version)
 	writeV2JSON(w, http.StatusOK, l)
 }

@@ -3898,3 +3898,19 @@ notification-routes detail/PATCH 响应上设置。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5097 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。
+
+## 1h6. 环境阻塞：证据卷空间耗尽（2026-12-08，任务 task/v38-local-complete）
+
+本轮尝试实现 `POST/GET /api/v2/system/artifacts*`（契约已声明、当前 404），
+新增迁移 064 与计数守卫更新。构建失败的原因是**环境**而非代码：
+`/Volumes/My-Data` 使用率 100%，仅剩 288 MiB，`go build` 在链接阶段
+`write() failed, errno=28`（no space left on device）。证据缓存本身占 14 GiB。
+
+按「保留已有成果、变更可回滚」，已撤销未提交的半成品迁移与守卫修改，
+工作树回到上一候选。改用根卷缓存 `/private/tmp/goddi-v38-cache` 后
+`go build`/`go vet`/`go test`/契约门禁全部通过；并补上 DHCP lease detail 的
+强资源 ETag（契约声明、原缺失），未提交。
+
+**恢复命令**：释放 `/Volumes/My-Data` 空间（需人工批准删除策略）后，
+以 `GOCACHE=/private/tmp/goddi-v38-cache GOTMPDIR=/private/tmp/goddi-v38-tmp`
+重跑本轮完整门禁与证据重建。在此之前不把未验证的制品端点写入候选。
