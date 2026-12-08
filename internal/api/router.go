@@ -658,6 +658,19 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	if err := v2RevisionService.Register(configver.NewIPAMSubnetAdapter()); err != nil {
 		slog.Error("registering the IPAM subnet publish adapter failed", "error", err)
 	}
+	// Display settings are governed too: PATCH /system/presentation is
+	// draft-write, so the change only reaches the settings table through
+	// validate and publish.
+	// The settings manager is installed by the process into the system
+	// container; the router does not construct it. Registering only when it is
+	// present keeps a router built without one from claiming it can publish
+	// settings it cannot reach.
+	if handler.SystemServices != nil && handler.SystemServices.SettingsMgr != nil {
+		if err := v2RevisionService.Register(
+			configver.NewPresentationAdapter()); err != nil {
+			slog.Error("registering the presentation publish adapter failed", "error", err)
+		}
+	}
 	// The DNS adapters need a store that can reload synchronously: a revision is
 	// only applied once the data plane answers from the new content.
 	if handler.DNSServices != nil && handler.DNSServices.ZoneStore != nil {
@@ -819,6 +832,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/system", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/presentation", v2handler.GetPresentation)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/time-zones", v2handler.GetTimeZoneCatalog)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write"),
+					v2contract.DraftMutation).Patch("/presentation", v2handler.PatchPresentation)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes", v2handler.ListNotificationRoutes)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes/{id}", v2handler.GetNotificationRoute)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/notification-routes", v2handler.CreateNotificationRoute)

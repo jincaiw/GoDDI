@@ -3615,3 +3615,27 @@ DELETE/PATCH 负例补真实 HTTP 证据（共 12 个子用例）。
 **117 PASS_LOCAL / 361 BLOCKED**。累计 PASS_LOCAL **317 → 329**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿。
+
+## 1gp. V3.8 实现 patchPresentationSettings：显示设置的草案写入与发布生效（2026-12-08，任务 task/v38-local-complete）
+
+该操作此前完全未实现，而契约声明为 `draft-write`（SPEC §230）。本轮新增：
+
+- configver 资源类型 `presentation`（单例 id `global`）与 `PresentationAdapter`；
+  `Validate` 在发布前再次拒绝非法 locale 与非规范时区，`Apply` 在调用方事务内写入
+  `server_language` 与 `server_timezone`，与修订行原子提交。
+- `PatchPresentation`：按草案 CAS 编辑显示设置；省略字段保持原值；非法值在写入时拒绝。
+- router 在构造时注册 adapter（与真实进程的装配顺序一致）。
+
+**过程中复现并修复一个真实死锁**：`Exists` 通过 `system.Manager.GetSetting` 查询，
+发布时在持有写事务状态下对单连接 SQLite 发起第二次查询，互相等待导致测试超时
+600 秒。改为使用 configver 传入的 `Queryer`（同一 `*sql.Tx`）查询，符合 ADR-0016
+的事务约束。详见 **ADR-0022**。
+
+真实 HTTP 端到端验证：428/412/400 分别断言；发布前 active 仍为 `zh-CN`；
+`validate → publish → DrainOutbox` 后 active 变为 `en-US`/`UTC`；DHCP 租约数量不变。
+
+观测认领数 **117 → 119**；M6 由 117 PASS_LOCAL / 361 BLOCKED 变为
+**119 PASS_LOCAL / 359 BLOCKED**。累计 PASS_LOCAL **329 → 331**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5035 通过 / 0 失败 / 1 个 race-only 跳过**。
+候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。

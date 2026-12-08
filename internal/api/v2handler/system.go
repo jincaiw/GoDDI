@@ -1,10 +1,13 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/api/v2contract"
+	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/tzcat"
 )
 
@@ -120,4 +123,99 @@ func GetTimeZoneCatalog(w http.ResponseWriter, r *http.Request) {
 	writeV2JSON(w, http.StatusOK, TimeZoneCatalog{
 		TZDBVersion: tzcat.Version(), Zones: tzcat.Zones(),
 	})
+}
+
+// presentationInput is the PresentationSettingsPatch body.
+type presentationInput struct {
+	Locale   string `json:"locale"`
+	TimeZone string `json:"timeZone"`
+}
+
+// PatchPresentation handles PATCH /api/v2/system/presentation.
+//
+// The contract marks this operation draft-write and requires X-Draft-Id and
+// X-Draft-If-Match, so the change is a draft edit: it must go through validate
+// and publish like any other configuration. Writing the settings table directly
+// here would let a request that never entered the draft plane change the
+// default language and display zone for every operator.
+//
+// The stored shape is the contract's own two fields, so a publish applies
+// exactly what the draft holds.
+func PatchPresentation(w http.ResponseWriter, r *http.Request) {
+	ref, err := v2contract.ParseDraftRef(r)
+	if err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
+	svc := draftService()
+	if svc == nil {
+		writeV2Error(w, http.StatusServiceUnavailable, "configuration drafts are not available")
+		return
+	}
+	d, err := svc.Get(ref.ID)
+	if err != nil {
+		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	if d.ResourceType != "presentation" {
+		writeV2Error(w, http.StatusBadRequest,
+			"the draft belongs to a different resource type")
+		return
+	}
+	if ref.Version != d.Version {
+		writeV2Error(w, http.StatusPreconditionFailed,
+			"the draft changed since it was read; re-read its ETag")
+		return
+	}
+	var body presentationInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
+		return
+	}
+	if body.Locale == "" && body.TimeZone == "" {
+		writeV2Error(w, http.StatusBadRequest, "at least one field is required")
+		return
+	}
+	if body.Locale != "" && body.Locale != "zh-CN" && body.Locale != "en-US" {
+		v2contract.WriteProblem(w, (&v2contract.FieldError{
+			Type: "about:blank", Status: http.StatusBadRequest, Code: "VALIDATION_FAILED",
+			Field: "locale", Detail: "locale must be zh-CN or en-US"}).Problem())
+		return
+	}
+	if body.TimeZone != "" && !tzcat.Contains(body.TimeZone) {
+		v2contract.WriteProblem(w, (&v2contract.FieldError{
+			Type: "about:blank", Status: http.StatusBadRequest, Code: "VALIDATION_FAILED",
+			Field:  "timeZone",
+			Detail: "timeZone must be a canonical identifier from the embedded catalogue",
+		}).Problem())
+		return
+	}
+
+	// The patch is applied to the draft's current content, which is the stored
+	// pair. An omitted field keeps its value.
+	var current configver.PresentationContent
+	if err := json.Unmarshal(d.Content, &current); err != nil {
+		// A draft that holds no pair yet starts from the contract defaults, so
+		// a first edit does not have to restate them.
+		current = configver.PresentationContent{Locale: "zh-CN", TimeZone: "Asia/Shanghai"}
+	}
+	if body.Locale != "" {
+		current.Locale = body.Locale
+	}
+	if body.TimeZone != "" {
+		current.TimeZone = body.TimeZone
+	}
+	merged, err := json.Marshal(current)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the draft failed")
+		return
+	}
+	updated, err := svc.Update(ref.ID, ref.Version, merged, "v2-client")
+	if err != nil {
+		writeV2Error(w, http.StatusPreconditionFailed,
+			"the draft changed since it was read; re-read its ETag")
+		return
+	}
+	w.Header().Set("X-Draft-ETag", updated.ETag())
+	writeV2JSON(w, http.StatusOK, current)
 }

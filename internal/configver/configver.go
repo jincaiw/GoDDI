@@ -85,12 +85,20 @@ const (
 	// revision already stored under the old type -- which a diff would then
 	// report as a change of the zone.
 	ResourceDNSRecords ResourceType = "dns_records"
+	// ResourcePresentation governs the global display settings (locale and
+	// display time zone). It is a governed resource because the contract
+	// declares PATCH /system/presentation as draft-write: the change must go
+	// through validate and publish like any other configuration, rather than
+	// being written straight into the settings table by a request that never
+	// entered the draft plane.
+	ResourcePresentation ResourceType = "presentation"
 )
 
 // Valid reports whether t is a known resource type.
 func (t ResourceType) Valid() bool {
 	switch t {
-	case ResourceDNSZone, ResourceDHCPScope, ResourceIPAMSubnet, ResourceDNSRecords:
+	case ResourceDNSZone, ResourceDHCPScope, ResourceIPAMSubnet, ResourceDNSRecords,
+		ResourcePresentation:
 		return true
 	}
 	return false

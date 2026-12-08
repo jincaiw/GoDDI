@@ -1,6 +1,7 @@
 package v2handler_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/v2handler"
+	"github.com/jincaiw/GoDDI/internal/configdraft"
 	"github.com/jincaiw/GoDDI/internal/system"
 )
 
@@ -196,4 +198,76 @@ func TestTimeZoneCatalogueContractShape(t *testing.T) {
 		t.Fatalf("UTC or the contract default is missing")
 	}
 	dumpResponse(t, "getTimeZoneCatalog", rec.Body.Bytes())
+}
+
+// patchPresentationSettings is draft-write: a request with no draft is refused,
+// a stale CAS is 412, and a good edit changes the draft only -- the active
+// setting must not move until a publish applies it.
+func TestPatchPresentationEditsTheDraftOnly(t *testing.T) {
+	db := newControlServices(t)
+	settings := system.NewManager(db)
+	prev := handler.SystemServices
+	handler.SystemServices = &handler.SystemServiceContainer{DB: db, SettingsMgr: settings}
+	ds := configdraft.New(db)
+	v2handler.SetDraftService(ds)
+	t.Cleanup(func() {
+		handler.SystemServices = prev
+		v2handler.SetDraftService(nil)
+	})
+
+	d, err := ds.Create("presentation", "global", 0,
+		json.RawMessage(`{"locale":"zh-CN","timeZone":"Asia/Shanghai"}`), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/system/presentation": v2handler.PatchPresentation,
+	})
+	patch := func(etag, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPatch, "/api/v2/system/presentation",
+			bytes.NewBufferString(body))
+		r.Header.Set("X-Draft-Id", d.ID)
+		if etag != "" {
+			r.Header.Set("X-Draft-If-Match", etag)
+		}
+		r.Header.Set("Idempotency-Key", "idem-key-presentation-001")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	// 428 without a CAS.
+	if rec := patch("", `{"locale":"en-US"}`); rec.Code != http.StatusPreconditionRequired {
+		t.Fatalf("missing CAS: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	// 412 on a stale CAS.
+	if rec := patch(`"d:`+d.ID+`:99"`, `{"locale":"en-US"}`); rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("stale CAS: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	// A non-canonical zone is refused at write.
+	if rec := patch(d.ETag(), `{"timeZone":"CST"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad zone: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec := patch(d.ETag(), `{"locale":"en-US","timeZone":"UTC"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("good patch: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var view v2handler.Presentation
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Locale != "en-US" || view.TimeZone != "UTC" {
+		t.Fatalf("patched view = %+v", view)
+	}
+	// The active setting is unchanged: only a publish may move it.
+	if got, _ := settings.GetSetting("server_language"); got != "zh-CN" {
+		t.Fatalf("a draft edit changed the active language to %q", got)
+	}
+	updated, _ := ds.Get(d.ID)
+	var stored map[string]any
+	_ = json.Unmarshal(updated.Content, &stored)
+	if stored["locale"] != "en-US" || stored["timeZone"] != "UTC" {
+		t.Fatalf("the draft was not edited: %v", stored)
+	}
 }

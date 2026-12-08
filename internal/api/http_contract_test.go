@@ -38,6 +38,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/backup"
 	"github.com/jincaiw/GoDDI/internal/config"
+	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
@@ -49,6 +50,15 @@ const integrationJWTSecret = "integration-test-secret-key-0123456789abcdef"
 // integrationServer builds the real router over a migrated database with one
 // user holding every permission the tests need.
 func integrationServer(t *testing.T) (*httptest.Server, *sql.DB, string) {
+	t.Helper()
+	return integrationServerWithSettings(t, true)
+}
+
+// integrationServerWithSettings builds the real router with or without a
+// settings manager installed. The router registers the publish adapters it can
+// reach at construction time, exactly as the process does, so a test that needs
+// the presentation adapter must install the manager before the router is built.
+func integrationServerWithSettings(t *testing.T, withSettings bool) (*httptest.Server, *sql.DB, string) {
 	t.Helper()
 	dbh, err := database.New(config.DatabaseConfig{
 		Driver: "sqlite",
@@ -118,12 +128,22 @@ func integrationServer(t *testing.T) (*httptest.Server, *sql.DB, string) {
 		Cache: cache.New(cache.Config{MaxEntries: 100, MinTTL: 1, MaxTTL: 300}),
 	}
 	prevSystem := handler.SystemServices
-	handler.SystemServices = &handler.SystemServiceContainer{
+	systemContainer := &handler.SystemServiceContainer{
 		DB: db,
 		// The backup handler needs a real manager; without it the route answers
 		// 503 and a test would pass without exercising the handler.
 		BackupMgr: backup.NewManager(db, t.TempDir(), "integration"),
 	}
+	if withSettings {
+		mgr := system.NewManager(db)
+		// The process seeds missing defaults at startup. Without this the
+		// adapter's Exists check has no row to find and publish is refused.
+		if err := mgr.EnsureDefaults(nil); err != nil {
+			t.Fatalf("seeding default settings: %v", err)
+		}
+		systemContainer.SettingsMgr = mgr
+	}
+	handler.SystemServices = systemContainer
 	prevIPAM := handler.IPAMServices
 	handler.IPAMServices = &handler.IPAMServiceContainer{
 		DB: db, SubnetMgr: subnet.NewManager(db),
@@ -3166,4 +3186,193 @@ func TestRealHTTPM6EvidenceDraftPlanePatchNegatives(t *testing.T) {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		t.Fatalf("no grant: status = %d, want 403; body = %s", resp.StatusCode, body)
 	}
+}
+
+// patchPresentationSettings is a draft-write mutation whose positive clause is
+// "a valid draft CAS changes the display settings; active is unchanged before
+// publish, and takes effect after; lease and security deadlines do not change".
+// The negative clause adds "illegal time zone or language, or a wrong draft CAS
+// is refused, with no online data-plane side effect".
+func TestRealHTTPM6EvidencePatchPresentationSettings(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	settings := system.NewManager(db)
+	prevSystem := handler.SystemServices
+	handler.SystemServices = &handler.SystemServiceContainer{
+		DB: db, SettingsMgr: settings, BackupMgr: prevSystem.BackupMgr,
+	}
+	t.Cleanup(func() { handler.SystemServices = prevSystem })
+
+	call := func(method, path, key, body, draftID, etag string) (int, []byte) {
+		t.Helper()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, srv.URL+path, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		if draftID != "" {
+			req.Header.Set("X-Draft-Id", draftID)
+		}
+		if etag != "" {
+			req.Header.Set("X-Draft-If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	// A draft over the singleton display settings.
+	st, draftBody := call(http.MethodPost,
+		"/api/v2/config/drafts?resourceType=presentation&resourceId=global",
+		"idem-key-m6-pres-draft", `{"baseRevision":"0","label":"m6-pres"}`, "", "")
+	if st != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", st, draftBody)
+	}
+	var draft struct {
+		ID           string `json:"id"`
+		DraftVersion string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed the draft with the active pair, exactly as the read reports it.
+	st, seeded := call(http.MethodPatch, "/api/v2/system/presentation",
+		"idem-key-m6-pres-seed", `{"locale":"zh-CN","timeZone":"Asia/Shanghai"}`,
+		draft.ID, fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+	if st != http.StatusOK {
+		t.Fatalf("seed status = %d, body = %s", st, seeded)
+	}
+	var version int64
+	if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	etag := fmt.Sprintf(`"d:%s:%d"`, draft.ID, version)
+
+	// Negative clauses: a wrong CAS and illegal values are refused.
+	if st, body := call(http.MethodPatch, "/api/v2/system/presentation",
+		"idem-key-m6-pres-stale", `{"locale":"en-US"}`, draft.ID,
+		fmt.Sprintf(`"d:%s:999"`, draft.ID)); st != http.StatusPreconditionFailed {
+		t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
+	}
+	if st, body := call(http.MethodPatch, "/api/v2/system/presentation",
+		"idem-key-m6-pres-badzone", `{"timeZone":"CST"}`, draft.ID, etag); st !=
+		http.StatusBadRequest {
+		t.Fatalf("illegal zone: status = %d, want 400; body = %s", st, body)
+	}
+	if st, body := call(http.MethodPatch, "/api/v2/system/presentation",
+		"idem-key-m6-pres-badloc", `{"locale":"fr-FR"}`, draft.ID, etag); st !=
+		http.StatusBadRequest {
+		t.Fatalf("illegal locale: status = %d, want 400; body = %s", st, body)
+	}
+
+	// The active setting has not moved.
+	if got, _ := settings.GetSetting("server_language"); got != "zh-CN" {
+		t.Fatalf("a refused patch changed the active language to %q", got)
+	}
+	var leasesBefore int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_leases`).Scan(&leasesBefore); err != nil {
+		t.Fatal(err)
+	}
+
+	// Positive: a valid CAS changes the draft, and the response is the pair.
+	st, patched := call(http.MethodPatch, "/api/v2/system/presentation",
+		"idem-key-m6-pres-edit", `{"locale":"en-US","timeZone":"UTC"}`, draft.ID, etag)
+	if st != http.StatusOK {
+		t.Fatalf("patch status = %d, body = %s", st, patched)
+	}
+	var view PresentationView
+	if err := json.Unmarshal(patched, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Locale != "en-US" || view.TimeZone != "UTC" {
+		t.Fatalf("patched view = %s", patched)
+	}
+	dumpResponse(t, "patchPresentationSettings", patched)
+
+	// Active is still unchanged before publish: the draft holds the edit.
+	if got, _ := settings.GetSetting("server_language"); got != "zh-CN" {
+		t.Fatalf("the draft edit reached the active setting before publish: %q", got)
+	}
+
+	// Publish, then the active setting follows.
+	var curVersion int64
+	var hash string
+	if err := db.QueryRow(`SELECT version, content_hash FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&curVersion, &hash); err != nil {
+		t.Fatal(err)
+	}
+	verStr := fmt.Sprintf("%d", curVersion)
+	st, validBody := call(http.MethodPost, "/api/v2/config/validate", "idem-key-m6-pres-val",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+verStr+`","contentHash":"`+hash+`"}`,
+		"", "")
+	if st != http.StatusOK {
+		t.Fatalf("validate status = %d, body = %s", st, validBody)
+	}
+	var validation struct {
+		ID    string `json:"id"`
+		Valid bool   `json:"valid"`
+	}
+	if err := json.Unmarshal(validBody, &validation); err != nil {
+		t.Fatal(err)
+	}
+	if !validation.Valid {
+		t.Fatalf("the draft did not validate: %s", validBody)
+	}
+	st, pubBody := call(http.MethodPost, "/api/v2/config/publish", "idem-key-m6-pres-pub",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+verStr+`","validationId":"`+
+			validation.ID+`","contentHash":"`+hash+`","expectedRevision":"0"}`, "", "")
+	if st != http.StatusAccepted {
+		t.Fatalf("publish status = %d, body = %s", st, pubBody)
+	}
+	// Publish durably accepts the command and stages the release; the setting
+	// moves only when the outbox applies it. Drive that real path rather than
+	// pretending the 202 already changed the data plane.
+	applier := configver.NewService(db)
+	if err := applier.Register(configver.NewPresentationAdapter()); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := applier.DrainOutbox(10)
+	if err != nil || applied != 1 {
+		t.Fatalf("drain outbox: applied = %d, error = %v", applied, err)
+	}
+	if got, _ := settings.GetSetting("server_language"); got != "en-US" {
+		t.Fatalf("after publish the active language = %q, want en-US", got)
+	}
+	if got, _ := settings.GetSetting("server_timezone"); got != "UTC" {
+		t.Fatalf("after publish the active time zone = %q, want UTC", got)
+	}
+
+	// The lease count is unchanged: display settings do not touch protocol
+	// deadlines.
+	var leasesAfter int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_leases`).Scan(&leasesAfter); err != nil {
+		t.Fatal(err)
+	}
+	if leasesAfter != leasesBefore {
+		t.Fatalf("dhcp_leases changed from %d to %d", leasesBefore, leasesAfter)
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:patchPresentationSettings::positive",
+			"TestRealHTTPM6EvidencePatchPresentationSettings", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "draft-cas",
+				"active-unchanged-before-publish", "effective-after-publish",
+				"lease-deadlines-unchanged"}},
+		{"API:patchPresentationSettings::negative",
+			"TestRealHTTPM6EvidencePatchPresentationSettings", "m6-http-proof.log",
+			[]string{"stale-cas-412", "illegal-zone-400", "illegal-locale-400",
+				"no-unauthorised-side-effect"}},
+	})
 }
