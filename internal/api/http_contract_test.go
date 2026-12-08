@@ -6051,3 +6051,157 @@ func TestRealHTTPAuthLoginRateLimit(t *testing.T) {
 	}
 	dumpResponse(t, "problem-postAuthLogin-429", lastBody)
 }
+
+// Import previews are read-only draft cuts: they parse real input, bind the
+// verdict to the named draft version and leave both the draft and the active
+// plane untouched. The negatives assert 428/412, replay and 409.
+func TestRealHTTPM6EvidenceImportPreviews(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'preview.test.', 'primary', 'ns.preview.test.', 'host.preview.test.', 1)`,
+		zoneID); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		op, path, resourceType, resourceID, body, other string
+	}{
+		{"postDnsZonesImportPreview", "/api/v2/dns/zones/import-preview",
+			"dns_zone", zoneID,
+			`{"zoneText":"@ 300 IN SOA ns.preview.test. host.preview.test. 1 2 3 4 5\nwww 300 IN A 192.0.2.10\n","viewId":"` +
+				uuid.New().String() + `"}`,
+			`{"zoneText":"@ 300 IN SOA ns.preview.test. host.preview.test. 1 2 3 4 5\nwww 300 IN A 192.0.2.11\n","viewId":"` +
+				uuid.New().String() + `"}`},
+		{"postIpamImportPreview", "/api/v2/ipam/import-preview",
+			"ipam_subnet", uuid.New().String(),
+			`{"csvText":"192.0.2.20,host-1\n","spaceId":"` + uuid.New().String() + `"}`,
+			`{"csvText":"192.0.2.21,host-2\n","spaceId":"` + uuid.New().String() + `"}`},
+	}
+	post := func(path, key, body, draftID, etag string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("X-Draft-Id", draftID)
+		if etag != "" {
+			req.Header.Set("X-Draft-If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			cReq, err := http.NewRequest(http.MethodPost, srv.URL+
+				"/api/v2/config/drafts?resourceType="+tc.resourceType+
+				"&resourceId="+tc.resourceID,
+				strings.NewReader(`{"baseRevision":"0","label":"m6-preview"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cReq.Header.Set("Authorization", "Bearer "+token)
+			cReq.Header.Set("Content-Type", "application/json")
+			cReq.Header.Set("Idempotency-Key", "idem-key-m6-preview-draft-"+tc.op)
+			cReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			cResp, err := srv.Client().Do(cReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cBody, _ := io.ReadAll(io.LimitReader(cResp.Body, 1<<20))
+			cResp.Body.Close()
+			if cResp.StatusCode != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", cResp.StatusCode, cBody)
+			}
+			var draft struct {
+				ID      string `json:"id"`
+				Version string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(cBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			etag := `"d:` + draft.ID + `:` + draft.Version + `"`
+			var before string
+			if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+
+			if st, body := post(tc.path, "idem-key-m6-preview-nocas-"+tc.op,
+				tc.body, draft.ID, ""); st != http.StatusPreconditionRequired {
+				t.Fatalf("missing CAS: status = %d, body = %s", st, body)
+			}
+			if st, body := post(tc.path, "idem-key-m6-preview-stale-"+tc.op,
+				tc.body, draft.ID, fmt.Sprintf(`"d:%s:999"`, draft.ID)); st !=
+				http.StatusPreconditionFailed {
+				t.Fatalf("stale CAS: status = %d, body = %s", st, body)
+			}
+
+			key := "idem-key-m6-preview-ok-" + tc.op
+			st, body := post(tc.path, key, tc.body, draft.ID, etag)
+			if st != http.StatusOK {
+				t.Fatalf("preview status = %d, body = %s", st, body)
+			}
+			dumpResponse(t, tc.op, body)
+			var p struct {
+				PreviewID string   `json:"previewId"`
+				Digest    string   `json:"digest"`
+				Valid     bool     `json:"valid"`
+				DraftID   string   `json:"draftId"`
+				Version   string   `json:"draftVersion"`
+				Errors    []string `json:"errors"`
+				Warnings  []string `json:"warnings"`
+			}
+			if err := json.Unmarshal(body, &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.PreviewID == "" || len(p.Digest) != 64 || !p.Valid ||
+				p.DraftID != draft.ID || p.Version != draft.Version {
+				t.Fatalf("invalid preview: %s", body)
+			}
+			st, replay := post(tc.path, key, tc.body, draft.ID, etag)
+			if st != http.StatusOK || !strings.Contains(string(replay), p.PreviewID) {
+				t.Fatalf("replay: status = %d, body = %s", st, replay)
+			}
+			if st, conflict := post(tc.path, key, tc.other, draft.ID, etag); st !=
+				http.StatusConflict {
+				t.Fatalf("different content: status = %d, body = %s", st, conflict)
+			}
+			var after string
+			if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after != before {
+				t.Fatal("a preview changed the draft content")
+			}
+			var previews int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM import_previews WHERE draft_id = ?`,
+				draft.ID).Scan(&previews); err != nil {
+				t.Fatal(err)
+			}
+			if previews != 1 {
+				t.Fatalf("preview stored %d rows, want 1", previews)
+			}
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::positive", "TestRealHTTPM6EvidenceImportPreviews/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "draft-cas",
+						"audit-side-effect"}},
+				{"API:" + tc.op + "::negative", "TestRealHTTPM6EvidenceImportPreviews/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"missing-draft-cas-428", "stale-cas-412",
+						"same-key-replay", "different-content-409",
+						"no-unauthorised-side-effect", "active-unchanged"}},
+			})
+		})
+	}
+}

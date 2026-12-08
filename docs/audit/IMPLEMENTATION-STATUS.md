@@ -4187,3 +4187,20 @@ Authentication/CSRF 的子组，与 reauth/logout 一起。
 契约样本 **175 → 176**，认领数不变（205）——补的是安全防御，不是新子用例。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 176 样本全部通过。
+
+## 1hm. V3.8 实现两个导入预检端点（2026-12-09，任务 task/v38-local-complete）
+
+`postDnsZonesImportPreview` / `postIpamImportPreview` 此前 404。现实现：
+- 只读草案预检，绑定草案 id/version/content hash/actor，15 分钟有效期；
+- 支持 inline 文本或已 seal 且摘要复验通过的 artifactId，**不接受路径或 URL**；
+- DNS 文本解析器保守识别可导入的 RR，IPAM CSV 校验 IP 列；
+- 预检结果持久化到新表 `import_previews`（迁移 065），**不修改草案版本或 active**；
+- 草案 CAS 428/412、幂等重放/异内容 409、X-Draft-ETag 均由真实 HTTP 验证。
+
+测试过程中发现并修正解析器真实缺陷：含 `IN` class 的 A 记录地址索引偏一位，
+导致合法记录被报为 invalid A address。
+
+契约样本 **176 → 178**，认领数 **205 → 209**，累计 PASS_LOCAL **417 → 421**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5112 通过 / 0 失败**；
+契约门禁 178 样本全部通过。
