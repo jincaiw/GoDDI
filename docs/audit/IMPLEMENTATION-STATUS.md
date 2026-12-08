@@ -3319,3 +3319,22 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 方法即条款：GET 以 GET 发送，因为**方法本身也是路由拒绝的一部分**。
 - **M6：403 BLOCKED_LOCAL + 75 PASS_LOCAL**；累计 PASS_LOCAL **287 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4975 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fv. V3.8 再认领 3 个 POST positive；M6 剩余池精确分类（2026-12-08，任务 task/v38-local-complete）
+
+- `postDnsForwarders`、`postDhcpScopes`、`postDhcpReservations` 取得端到端证据：真实请求追加进草案、变更新增审计行。
+- **剩余 400 个已按条款精确分类**（不再是估计）：
+
+| 类别 | 数量 | 阻塞性质 |
+|---|---|---|
+| positives | 147 | 其中 **69 个是 GET**，断言却要求「审计副作用」，GET 产生不了；其余指向本构建未提供的端点 |
+| browser | 51 | 需真实浏览器 |
+| simple-neg | 29 | 其中 23 个已实测为 404 |
+| MFA | 24 | 本构建**无 MFA 机制** |
+| terminal | 17 | job 生命周期，多属未提供操作 |
+| job-recovery | 9 | 响应丢失后从持久 job 读回 |
+| other | 126 | 跨切面断言，源 CSV **无可执行步骤** |
+
+- **GET 冲突是最大单一阻塞，且是契约问题不是实现缺口**：SPEC 写「所有 mutation 审计；GET 也检查 ACL」，而一致性清单把审计条款套到**每一个**操作。**需设计方裁决**。
+- **M6：400 BLOCKED_LOCAL + 78 PASS_LOCAL**；累计 PASS_LOCAL **290 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4979 通过 / 0 失败 / 1 个 race-only 跳过**。
