@@ -709,11 +709,22 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				next.ServeHTTP(w, req)
 			})
 		})
+		// Auth POSTs are mutations and must leave an audit row. Reads (preflight)
+		// are skipped by the middleware itself.
+		r.Use(audit.AuditMiddleware(auditMgr))
 		r.Get("/preflight", v2handler.Preflight)
 		r.Post("/login", v2handler.Login)
 		r.Post("/mfa/enroll", v2handler.MfaEnroll)
 		r.Post("/mfa/confirm", v2handler.MfaConfirm)
 		r.Post("/mfa/verify", v2handler.MfaVerify)
+		// Reauth and logout need a real subject and session, so they run the
+		// same Authentication and CSRF middleware as the rest of the API.
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
+			r.Use(middleware.CSRFProtection(cfg))
+			r.Post("/reauth", v2handler.Reauth)
+			r.Post("/logout", v2handler.Logout)
+		})
 	})
 
 	r.Route("/api/v2", func(r chi.Router) {
@@ -871,8 +882,6 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
 			})
 			r.Get("/auth/session", v2handler.GetAuthSession)
-			r.Post("/auth/reauth", v2handler.Reauth)
-			r.Post("/auth/logout", v2handler.Logout)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events", v2handler.ListAuditEvents)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events/{id}", v2handler.GetAuditEvent)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs", v2handler.ListJobs)

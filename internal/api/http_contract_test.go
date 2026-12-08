@@ -5579,3 +5579,170 @@ func secretFromOTPAuth(uri string) (string, error) {
 	}
 	return u.Query().Get("secret"), nil
 }
+
+// The remaining auth endpoints: an existing MFA user logs in to an
+// mfa_pending challenge, verifies it, re-authenticates with password plus a
+// current TOTP, then logs out and sees the session refused.
+func TestRealHTTPM6EvidenceMfaVerifyReauthLogout(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	totpMgr := auth.NewTOTPManager(db, "GoDDI", "integration-encryption-key-0123456789")
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id, username, password_hash, display_name, enabled)
+		VALUES (?, 'mfa-verify-user', ?, 'MFA Verify User', 1)`,
+		userID, mustHashPassword(t, "MfaVerify123!")); err != nil {
+		t.Fatal(err)
+	}
+	secret, _, err := totpMgr.GenerateTOTPSecret(userID, "mfa-verify-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := totpMgr.EnableTOTP(userID, secret); err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(path string, body any, token, csrf string) (int, []byte) {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, out
+	}
+
+	st, body := post("/api/v2/auth/login",
+		map[string]string{"username": "mfa-verify-user", "password": "MfaVerify123!"}, "", "")
+	if st != http.StatusOK {
+		t.Fatalf("login status = %d, body = %s", st, body)
+	}
+	var sess struct {
+		State       string  `json:"state"`
+		ChallengeID *string `json:"challengeId"`
+	}
+	if err := json.Unmarshal(body, &sess); err != nil {
+		t.Fatal(err)
+	}
+	if sess.State != "mfa_pending" || sess.ChallengeID == nil {
+		t.Fatalf("an enrolled user did not get mfa_pending: %s", body)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyBody, err := json.Marshal(map[string]string{
+		"challengeId": *sess.ChallengeID, "code": code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vreq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/auth/mfa/verify",
+		strings.NewReader(string(verifyBody)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vreq.Header.Set("Content-Type", "application/json")
+	vresp, err := srv.Client().Do(vreq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(io.LimitReader(vresp.Body, 1<<20))
+	vresp.Body.Close()
+	if vresp.StatusCode != http.StatusOK ||
+		!strings.Contains(string(body), `"state":"authenticated"`) {
+		t.Fatalf("verify status = %d, body = %s", vresp.StatusCode, body)
+	}
+	st = vresp.StatusCode
+	sessionToken := vresp.Header.Get("X-Session-Token")
+	if sessionToken == "" {
+		t.Fatal("verify did not issue a session token")
+	}
+	dumpResponse(t, "postAuthMfaVerify", body)
+
+	// The session token is returned exactly once in the header so the test can
+	// exercise the authenticated routes. It is not written into the body.
+	// Rebuild a JWT for those routes using the integration signer.
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roleID := ""
+	if err := db.QueryRow(`SELECT role_id FROM user_roles WHERE user_id = (
+		SELECT id FROM users WHERE username = 'it-user') LIMIT 1`).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	// The real session ID is the token the login flow issued; embed it in a
+	// JWT so Authentication sees a browser session, not a service-account
+	// token with no session context.
+	sessMgr := auth.NewSessionManager(db)
+	session, err := sessMgr.ValidateSession(sessionToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := jwtMgr.GenerateToken(userID, "mfa-verify-user", []string{roleID}, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err = totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, body = post("/api/v2/auth/reauth",
+		map[string]string{"password": "MfaVerify123!", "code": code}, token,
+		csrfTokenFor(t, session.ID))
+	if st != http.StatusOK {
+		t.Fatalf("reauth status = %d, body = %s", st, body)
+	}
+	dumpResponse(t, "postAuthReauth", body)
+
+	st, body = post("/api/v2/auth/logout", map[string]any{}, token,
+		csrfTokenFor(t, session.ID))
+	if st != http.StatusOK {
+		t.Fatalf("logout status = %d, body = %s", st, body)
+	}
+	dumpResponse(t, "postAuthLogout", body)
+
+	// The three POSTs must each leave an audit row; a Problem-only assertion
+	// would not prove the side effect the subcases demand.
+	var auditCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE resource_type = 'auth'`).
+		Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount < 3 {
+		t.Fatalf("auth POSTs wrote %d audit rows, want at least 3", auditCount)
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postAuthMfaVerify::positive", "TestRealHTTPM6EvidenceMfaVerifyReauthLogout",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "session-issued"}},
+		{"API:postAuthReauth::positive", "TestRealHTTPM6EvidenceMfaVerifyReauthLogout",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:postAuthLogout::positive", "TestRealHTTPM6EvidenceMfaVerifyReauthLogout",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+	})
+}
+
+func mustHashPassword(t *testing.T, password string) string {
+	t.Helper()
+	h, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}

@@ -4112,3 +4112,26 @@ BLOCKED 283 → 281；累计 PASS_LOCAL **407 → 409**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5103 通过 / 0 失败**；
 契约门禁 168 个响应样本全部通过。
+
+## 1hh. V3.8 补齐 MFA verify / reauth / logout 与审计（2026-12-09，任务 task/v38-local-complete）
+
+上一轮已实现 login/enroll/confirm，但 `mfa/verify`、`auth/reauth`、`auth/logout`
+仍未挂载或未被真实 HTTP 证明。本轮补齐：
+
+- `mfa/verify` 对已启用 MFA 的用户消费 mfa_pending 挑战、校验 TOTP、发 session；
+- `reauth` 要求正式 session + CSRF + 密码 + 当前 TOTP，返回 Ack；
+- `logout` 只删除调用者自己的 session。
+
+**过程中修正两处真实缺陷**：
+1. reauth/logout 被独立 `/api/v2/auth` mux 遮蔽而 404——改挂到该 mux 内带
+   Authentication/CSRF 的子组；
+2. 三个 POST 的断言都要求审计副作用，但 auth mux 没有 AuditMiddleware——
+   已加上，并断言至少 3 条 `audit_logs.resource_type='auth'`。
+
+测试中用真实 session token 生成带 sessionId claim 的 JWT，并用 HKDF CSRF key
+绑定该 session，避免用「空 session」的伪凭证通过。
+
+契约样本 **168 → 171**，认领数 **197 → 200**，累计 PASS_LOCAL **409 → 412**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5104 通过 / 0 失败**；
+契约门禁 171 个响应样本全部通过。
