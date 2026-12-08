@@ -3064,3 +3064,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 当前 4 个落盘响应全部满足 schema；无提取到 schema 的操作报 UNKNOWN 而非静默通过。
 - `dhcp_classes` 评估为 BLOCKED：`matchExpression` 语法与 client_class 求值接入点均未定义，建表会产生「有 class 但不影响行为」的假象，且自定义语法等于猜测协议。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ez. V3.8 publish job 状态契约违规修复 + 契约校验扩展（2026-12-08，任务 task/v38-local-complete）
+
+- **契约 allOf 规定 `commitState=unknown ⇒ status=reconciling`**，但 publish handler 写的是 `pending+unknown`。所有「字段存在」测试都接受了这个组合，**契约 schema 校验器抓到了它**。
+- `reconciling` 也更准确：revision 已持久接受、控制面在等节点 receipt，**不是仅仅排队**。job 读路径与测试同步改用该配对。
+- **12 个落盘真实响应全部满足 schema**（含本修复）。校验器从 openapi.yaml 解析 allOf，诸如此类的语义条件再也无法藏在「字段名正确」的表象下。
+- `dhcp_classes` 评估为 BLOCKED：`matchExpression` 语法与 client_class 求值接入点均未定义，建表会造出「有 class 但不影响行为」的假象。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
