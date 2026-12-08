@@ -1,6 +1,7 @@
 package v2handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -20,13 +21,23 @@ import (
 // There is no data-plane receipt for an in-memory cache, so commitState is
 // committed: the action is complete in the only plane it has.
 func FlushDNSCache(w http.ResponseWriter, r *http.Request) {
-	if _, err := v2contract.IdempotencyKey(r); err != nil {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	if handler.DNSServices == nil || handler.DNSServices.Cache == nil ||
 		handler.DNSServices.DB == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
+		return
+	}
+	scope := "post-dns-cache-flush"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(handler.DNSServices.DB, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredJob(w, prior)
 		return
 	}
 	before := handler.DNSServices.Cache.Stats().Entries
@@ -46,6 +57,16 @@ func FlushDNSCache(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := saveJob(handler.DNSServices.DB, &job, ""); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "recording the cache-flush job failed")
+		return
+	}
+	payload, err := json.Marshal(job)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the job failed")
+		return
+	}
+	if err := saveIdempotent(handler.DNSServices.DB, scope, key, digest,
+		http.StatusAccepted, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	w.Header().Set("Location", "/api/v2/jobs/"+job.ID)

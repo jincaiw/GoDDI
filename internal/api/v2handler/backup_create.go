@@ -26,8 +26,18 @@ func CreateBackup(w http.ResponseWriter, r *http.Request) {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
-	if handler.SystemServices == nil || handler.SystemServices.BackupMgr == nil {
+	if handler.SystemServices == nil || handler.SystemServices.BackupMgr == nil ||
+		handler.SystemServices.DB == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "backup services are not initialized")
+		return
+	}
+	scope := "post-system-backups"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(handler.SystemServices.DB, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredJob(w, prior)
 		return
 	}
 	var body struct {
@@ -81,6 +91,16 @@ func CreateBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := saveJob(handler.SystemServices.DB, &v2Job, ""); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "recording the backup job failed")
+		return
+	}
+	payload, err := json.Marshal(v2Job)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the job failed")
+		return
+	}
+	if err := saveIdempotent(handler.SystemServices.DB, scope, key, digest,
+		http.StatusAccepted, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	w.Header().Set("Location", "/api/v2/jobs/"+v2Job.ID)

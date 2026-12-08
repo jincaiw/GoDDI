@@ -295,3 +295,22 @@ func RollbackConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Draft-ETag", d.ETag())
 	writeV2JSON(w, http.StatusCreated, v2Draft(ds, d))
 }
+
+// replayStoredJob writes a cached successful mutation response. The Location
+// header is rebuilt from the job id in the body rather than stored separately,
+// so a replay gives the client the same polling URL as the first response.
+// Headers that describe the transport (Content-Length, Connection) are left to
+// net/http to set for this response.
+func replayStoredJob(w http.ResponseWriter, prior *idempotentResult) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(prior.Body, &body)
+	if body.ID != "" {
+		w.Header().Set("Location", "/api/v2/jobs/"+body.ID)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Idempotency-Replayed", "true")
+	w.WriteHeader(prior.Status)
+	_, _ = w.Write(prior.Body)
+}
