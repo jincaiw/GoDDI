@@ -1264,3 +1264,118 @@ func TestRealHTTPM6EvidencePublish(t *testing.T) {
 				"audit-side-effect"}},
 	})
 }
+
+// postIpamSubnets::positive: a real request appends a subnet to a draft, and
+// the middleware records an audit row.
+func TestRealHTTPM6EvidenceCreateSubnet(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	spaceID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'sub-space')`,
+		spaceID); err != nil {
+		t.Fatalf("seeding a space: %v", err)
+	}
+	post := func(path, key, body string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	status, draftBody := post(
+		"/api/v2/config/drafts?resourceType=ipam_subnet&resourceId="+uuid.New().String(),
+		"idem-key-m6-subnet-001", `{"baseRevision":"0","label":"m6-subnet"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", status, draftBody)
+	}
+	var draft struct {
+		ID           string `json:"id"`
+		DraftVersion string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+
+	var auditBefore int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&auditBefore); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/ipam/subnets",
+		strings.NewReader(`{"spaceId":"`+spaceID+`","cidr":"198.51.100.0/24",`+
+			`"name":"m6-subnet","container":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-subnet-002")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("X-Draft-Id", draft.ID)
+	req.Header.Set("X-Draft-If-Match",
+		fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("sending the subnet create: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	var created map[string]any
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created["cidr"] != "198.51.100.0/24" || created["id"] == nil {
+		t.Fatalf("created subnet = %v", created)
+	}
+	// The change must be in the draft, not in the live table: a draft mutation
+	// does not touch the data plane.
+	var live int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM ipam_subnets WHERE cidr = '198.51.100.0/24'`).
+		Scan(&live); err != nil {
+		t.Fatal(err)
+	}
+	if live != 0 {
+		t.Fatalf("a draft mutation wrote %d live subnet row(s)", live)
+	}
+	dumpResponse(t, "postIpamSubnets", body)
+
+	// The row must come from the subnet mutation, not from the draft creation
+	// that preceded it, so the count is compared rather than merely non-zero.
+	var auditAfter int
+	var auditType string
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&auditAfter); err != nil {
+		t.Fatal(err)
+	}
+	if auditAfter <= auditBefore {
+		t.Fatalf("the subnet mutation added no audit row (%d before, %d after)",
+			auditBefore, auditAfter)
+	}
+	if err := db.QueryRow(
+		`SELECT resource_type FROM audit_logs ORDER BY created_at DESC LIMIT 1`).
+		Scan(&auditType); err != nil {
+		t.Fatalf("reading the audit row: %v", err)
+	}
+	if auditType == "" {
+		t.Fatal("the subnet draft mutation wrote an audit row naming nothing")
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postIpamSubnets::positive", "TestRealHTTPM6EvidenceCreateSubnet",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "draft-only",
+				"audit-side-effect"}},
+	})
+}
