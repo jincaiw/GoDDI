@@ -3848,3 +3848,22 @@ SPEC §209 与 openapi 声明 v2 分页默认 50、最大 200，使用 `limit` �
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5094 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。
+
+## 1h3. V3.8 实现 postSystemDiagnostics，并修正 JobResult 形状（2026-12-08，任务 task/v38-local-complete）
+
+`POST /api/v2/system/diagnostics` 此前未实现。现返回 202 Job，结果只含本进程能真实观察的
+事实（Go 版本、OS/arch、goroutine 数、工作目录可用性），明确不声称探测远端节点或数据面。
+Job 异步接口用幂等键保护，同 key 重放同一 job，异内容 409，结果可从 `/jobs/{id}` 读回。
+
+**契约门禁发现并修正真实缺陷**：初版把 `details` 自定义数组放进 `JobResult`，
+`CONTRACT_REJECTED: getJobsId` 报 `additionalProperties:false` 违规。已把事实压缩进契约允许的
+`summary`，并把 kind 改为契约枚举 `diagnostic`。这说明 schema 门禁确实捕获了单测看不到的违规。
+
+真实 HTTP 证据覆盖 positive（202 job、schema、持久 job、审计行）与 negative
+（重放、409、无授权 403）。
+
+观测认领数 **188 → 190**；M6 由 188 PASS_LOCAL / 290 BLOCKED 变为
+**190 PASS_LOCAL / 288 BLOCKED**。累计 PASS_LOCAL **400 → 402**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5095 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 135 个响应样本全部通过。

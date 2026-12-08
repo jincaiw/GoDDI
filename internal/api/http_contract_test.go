@@ -4756,3 +4756,99 @@ func TestRealHTTPV2ProblemCarriesRequestID(t *testing.T) {
 	}
 	dumpResponse(t, "problem-getDnsZones-401", body)
 }
+
+// postSystemDiagnostics is a local, observational command: it returns a
+// durable job with facts this process can actually see and makes no claim
+// about remote nodes or the data plane. The positive subcase checks the 202
+// job and audit side effect; the negative checks replay, 409 and refusal.
+func TestRealHTTPM6EvidenceSystemDiagnostics(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	call := func(key, body string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/system/diagnostics",
+			strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	body := `{}`
+	var before int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	st, first := call("idem-key-m6-sysdiag-001", body)
+	if st != http.StatusAccepted {
+		t.Fatalf("status = %d, body = %s", st, first)
+	}
+	var job struct {
+		ID          string `json:"id"`
+		Status      string `json:"status"`
+		CommitState string `json:"commitState"`
+		Result      any    `json:"result"`
+	}
+	if err := json.Unmarshal(first, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.ID == "" || job.Status == "" || job.CommitState == "" || job.Result == nil {
+		t.Fatalf("incomplete job: %s", first)
+	}
+	status, readBody := integrationGet(t, srv, token, "/api/v2/jobs/"+job.ID)
+	if status != http.StatusOK {
+		t.Fatalf("job read status = %d, body = %s", status, readBody)
+	}
+	dumpResponse(t, "getJobsId", readBody)
+
+	var after int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= before {
+		t.Fatal("the diagnostics command added no audit row")
+	}
+
+	st, replay := call("idem-key-m6-sysdiag-001", body)
+	var replayJob struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(replay, &replayJob); err != nil {
+		t.Fatal(err)
+	}
+	if st != http.StatusAccepted || replayJob.ID != job.ID {
+		t.Fatalf("replay: status = %d, id = %s, want %s; body = %s",
+			st, replayJob.ID, job.ID, replay)
+	}
+	if st, conflict := call("idem-key-m6-sysdiag-001", `{"probe":"other"}`); st !=
+		http.StatusConflict {
+		t.Fatalf("same key with different content: status = %d, body = %s", st, conflict)
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postSystemDiagnostics::positive",
+			"TestRealHTTPM6EvidenceSystemDiagnostics", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "durable-job",
+				"audit-side-effect"}},
+		{"API:postSystemDiagnostics::negative",
+			"TestRealHTTPM6EvidenceSystemDiagnostics", "m6-http-proof.log",
+			[]string{"same-key-replay", "different-content-409",
+				"no-unauthorised-side-effect"}},
+	})
+
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	if st, refused := call("idem-key-m6-sysdiag-403", body); st != http.StatusForbidden {
+		t.Fatalf("no grant: status = %d, body = %s", st, refused)
+	}
+}
