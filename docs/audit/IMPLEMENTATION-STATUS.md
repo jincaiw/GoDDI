@@ -4002,3 +4002,21 @@ release outbox 排队项、202 job；同 key 重放同一 job 且**不产生第�
 `go build ./...` 通过，工作树与候选 `efd0c69f8367c3eb` 完好。
 
 后续证据重建不再受磁盘限制。
+
+## 1hb. 更正三处不可成立的 GET 审计声明，并加结构守卫（2026-12-08，任务 task/v38-local-complete）
+
+自查发现**我自己引入的证据缺陷**：`getOverview`、`getSystemArtifactsId`、
+`getSystemArtifactsIdContent` 三个 positive 子用例的 `checked` 里写了
+`audit-side-effect`。核对 `internal/audit/middleware.go`：审计中间件只记录
+POST/PUT/PATCH/DELETE，**GET 不写审计行**。因此该声明在代码上不可能成立。
+
+处理：从三条证据中删除该声明（保留真实校验过的 `real-http-request`、
+`response-schema`、`no-store`），并把守卫做成**结构性**的：
+`m6EvidenceProblem` 在任何 `*:get*` 子用例声明 `audit-side-effect` 时直接失败，
+配套单测同时验证「不可能声明被拒」与「合法声明被放行」。
+
+**认领数不变（198）**：这三个子用例原本就已计入，删除的是一条虚假的**校验项**，
+不是子用例本身。这正是需要更正的地方——数量没错，证据内容错了。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5101 通过 / 0 失败**；
+契约门禁 141 个响应样本全部通过。

@@ -428,6 +428,9 @@ type m6Evidence struct {
 
 func writeM6Evidence(t *testing.T, entries []m6Evidence) {
 	t.Helper()
+	if err := m6EvidenceProblem(entries); err != nil {
+		t.Fatal(err)
+	}
 	path := os.Getenv("V38_M6_EVIDENCE")
 	if path == "" {
 		return
@@ -5053,14 +5056,13 @@ func TestRealHTTPM6EvidenceArtifacts(t *testing.T) {
 				"no-unauthorised-side-effect"}},
 		{"API:getSystemArtifactsId::positive",
 			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
-			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+			[]string{"real-http-request", "response-schema"}},
 		{"API:getSystemArtifactsId::negative",
 			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
 			[]string{"no-unauthorised-side-effect"}},
 		{"API:getSystemArtifactsIdContent::positive",
 			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
-			[]string{"real-http-request", "response-schema", "no-store",
-				"audit-side-effect"}},
+			[]string{"real-http-request", "response-schema", "no-store"}},
 		{"API:getSystemArtifactsIdContent::negative",
 			"TestRealHTTPM6EvidenceArtifacts", "m6-http-proof.log",
 			[]string{"no-unauthorised-side-effect"}},
@@ -5162,7 +5164,7 @@ func TestRealHTTPM6EvidenceOverview(t *testing.T) {
 	writeM6Evidence(t, []m6Evidence{
 		{"API:getOverview::positive", "TestRealHTTPM6EvidenceOverview",
 			"m6-http-proof.log",
-			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+			[]string{"real-http-request", "response-schema"}},
 		{"API:getOverview::negative", "TestRealHTTPM6EvidenceOverview",
 			"m6-http-proof.log", []string{"no-unauthorised-side-effect"}},
 	})
@@ -5313,4 +5315,39 @@ func TestRealHTTPM6EvidencePublishV2Draft(t *testing.T) {
 			"m6-http-proof.log",
 			[]string{"same-key-replay", "no-second-revision"}},
 	})
+}
+
+// m6EvidenceProblem refuses a claim the code cannot honour: a read never
+// produces an audit row, because the audit middleware only records
+// POST/PUT/PATCH/DELETE.
+func m6EvidenceProblem(entries []m6Evidence) error {
+	for _, e := range entries {
+		if !strings.Contains(e.Subcase, ":get") {
+			continue
+		}
+		for _, c := range e.Checked {
+			if c == "audit-side-effect" {
+				return fmt.Errorf("%s: a read cannot have an audit side effect", e.Subcase)
+			}
+		}
+	}
+	return nil
+}
+
+// The guard must fire on an impossible claim and stay silent on a real one.
+func TestM6EvidenceRejectsAuditClaimsOnReads(t *testing.T) {
+	impossible := []m6Evidence{{Subcase: "API:getOverview::positive",
+		Checked: []string{"real-http-request", "audit-side-effect"}}}
+	if err := m6EvidenceProblem(impossible); err == nil {
+		t.Fatal("the guard accepted an audit claim on a read")
+	}
+	realistic := []m6Evidence{
+		{Subcase: "API:getOverview::positive",
+			Checked: []string{"real-http-request", "response-schema"}},
+		{Subcase: "API:postSystemArtifacts::positive",
+			Checked: []string{"real-http-request", "audit-side-effect"}},
+	}
+	if err := m6EvidenceProblem(realistic); err != nil {
+		t.Fatalf("the guard refused a valid claim: %v", err)
+	}
 }
