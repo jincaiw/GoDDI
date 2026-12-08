@@ -3439,6 +3439,10 @@ func TestRealHTTPM6EvidencePatchPresentationSettings(t *testing.T) {
 			"m6-http-proof.log",
 			[]string{"draft-publish-owner", "illegal-no-side-effect",
 				"lease-deadlines-unchanged"}},
+		{"R12-009::main", "TestRealHTTPM6EvidencePatchPresentationSettings",
+			"m6-http-proof.log",
+			[]string{"full-merge-validation", "illegal-draft-unchanged",
+				"illegal-version-unchanged"}},
 	})
 }
 
@@ -8970,5 +8974,105 @@ func TestRealHTTPM6EvidenceLastRecoverableAdmin(t *testing.T) {
 			[]string{"last-admin-refused", "second-admin-protected", "recoverable-by-mfa"}},
 		{"T062::main", "TestRealHTTPM6EvidenceLastRecoverableAdmin", "m6-http-proof.log",
 			[]string{"mfa-confirmed", "unused-recovery-code"}},
+	})
+}
+
+// R12-010: illegal RR combinations are refused, and a contract-legal unknown
+// real RR roundtrips through a draft as OTHER with its RFC code and RFC3597
+// generic rdata intact.
+func TestRealHTTPM6EvidenceRecordTypeCodes(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones
+		(id,name,type,soa_mname,soa_rname,serial)
+		VALUES (?, 'rr.test.', 'primary', 'ns.test.', 'host.test.', 1)`, zoneID); err != nil {
+		t.Fatal(err)
+	}
+	mkDraft := func(label string) (string, string) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/config/drafts?resourceType=dns_records&resourceId="+zoneID,
+			strings.NewReader(`{"baseRevision":"0","label":"`+label+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("Idempotency-Key", "idem-key-m6-rr-draft-"+label)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("draft = %s", b)
+		}
+		var d struct {
+			ID      string `json:"id"`
+			Version string `json:"draftVersion"`
+		}
+		if err := json.Unmarshal(b, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID, d.Version
+	}
+	post := func(draftID, version, key, body string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/records",
+			strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-Draft-Id", draftID)
+		req.Header.Set("X-Draft-If-Match", `"d:`+draftID+`:`+version+`"`)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	prefix := `{"zoneId":"` + zoneID + `","name":"x.rr.test.","ttl":300,`
+	for i, body := range []string{
+		prefix + `"rrtype":"A","rrtypeCode":1,"rdata":"192.0.2.1"}`,
+		prefix + `"rrtype":"OTHER","rrtypeCode":1,"rdata":"\\# 1 00"}`,
+		prefix + `"rrtype":"OTHER","rrtypeCode":65280,"rdata":"not-rfc3597"}`,
+		prefix + `"rrtype":"OTHER","rrtypeCode":0,"rdata":"\\# 1 00"}`,
+	} {
+		draftID, version := mkDraft(fmt.Sprintf("bad-%d", i))
+		st, resp := post(draftID, version, fmt.Sprintf("idem-key-m6-rr-bad-%d", i), body)
+		if st != http.StatusBadRequest {
+			t.Fatalf("illegal combo %d: status = %d, body = %s", i, st, resp)
+		}
+		var content string
+		if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+			draftID).Scan(&content); err != nil || content != "[]" {
+			t.Fatalf("illegal combo changed draft: %s (%v)", content, err)
+		}
+	}
+	draftID, version := mkDraft("good")
+	st, created := post(draftID, version, "idem-key-m6-rr-good",
+		prefix+`"rrtype":"OTHER","rrtypeCode":65280,"rdata":"\\# 4 01 02 03 04"}`)
+	if st != http.StatusCreated {
+		t.Fatalf("unknown RR = %s", created)
+	}
+	var rec struct {
+		Rrtype     string `json:"rrtype"`
+		RrtypeCode int    `json:"rrtypeCode"`
+		Rdata      string `json:"rdata"`
+	}
+	if err := json.Unmarshal(created, &rec); err != nil || rec.Rrtype != "OTHER" ||
+		rec.RrtypeCode != 65280 || rec.Rdata != `\# 4 01 02 03 04` {
+		t.Fatalf("record = %s", created)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R12-010::main", "TestRealHTTPM6EvidenceRecordTypeCodes",
+			"m6-http-proof.log",
+			[]string{"illegal-combinations-refused", "unknown-rr-roundtrip", "rfc3597"}},
 	})
 }

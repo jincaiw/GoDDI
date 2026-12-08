@@ -4557,3 +4557,21 @@ unused recovery code；若目标是唯一这样的管理员，删除或禁用返
 认领数 **340 → 342**，累计 PASS_LOCAL **552 → 554**。契约样本不变（225）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。
+
+## 1ii. V3.8 DNS 记录 RR type-code 契约（2026-12-09，任务 task/v38-local-complete）
+
+R12-009：既有 presentation 真实 HTTP 流程已证明非法 patch 不改草案内容、
+不改版本，登记该 main 子用例；未在新 RR 测试中重复认领。
+
+R12-010 暴露并修复一处真实缺陷：创建 DNS 记录时 `rrtypeCode` 在 named type
+上被静默忽略，而契约 `additionalProperties:false` + allOf 明确禁止该组合；
+`OTHER` 也未拒绝 named/meta 码与非 RFC3597 rdata。现按契约拒绝：
+- named type + rrtypeCode；
+- OTHER + named/meta code、0、非 `\#` rdata。
+
+真实 HTTP 测试还证明合法未知 RR（code 65280）以 OTHER + RFC3597 generic
+rdata 完整 roundtrip，且非法请求不改草案。
+
+认领数 **342 → 344**，累计 PASS_LOCAL **554 → 556**。契约样本不变（225）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。

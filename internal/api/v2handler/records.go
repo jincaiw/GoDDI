@@ -55,6 +55,18 @@ func v2Rrtype(t string) (string, *int) {
 	return "OTHER", nil
 }
 
+// namedRRCode lists RR codes the contract either names explicitly or treats
+// as meta/QTYPE ranges. OTHER is the escape hatch for genuinely unknown real
+// types, not a way to bypass those enumerations.
+func namedRRCode(code int) bool {
+	switch code {
+	case 1, 2, 5, 6, 12, 15, 16, 28, 33, 35, 39, 43, 44, 46, 47, 48,
+		50, 51, 52, 64, 65, 99, 256, 257, 41, 249, 250, 251, 252, 253, 254, 255:
+		return true
+	}
+	return false
+}
+
 var v2NamedRrtype = map[string]bool{
 	"A": true, "AAAA": true, "PTR": true, "SOA": true, "NS": true,
 	"CNAME": true, "MX": true, "TXT": true, "SRV": true, "CAA": true,
@@ -197,9 +209,15 @@ func CreateDNSRecord(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "rrtype is not a contract enum value")
 		return
 	}
-	obj := map[string]any{
-		"id": uuid.New().String(), "zoneId": zid.String(), "name": body.Name,
-		"rrtype": body.Rrtype, "ttl": body.TTL, "rdata": body.Rdata, "revision": "1",
+	// The contract's conditional forbids rrtypeCode on a named type. Ignoring
+	// it would silently accept a field the schema rejects and hide a caller's
+	// mistaken RR code. For OTHER, the code must be a real, non-meta type the
+	// contract has not already named; RFC3597's \# prefix carries its wire
+	// data in rdata.
+	if body.Rrtype != "OTHER" && body.RrtypeCode != 0 {
+		writeV2Error(w, http.StatusBadRequest,
+			"rrtypeCode is only valid when rrtype is OTHER")
+		return
 	}
 	if body.Rrtype == "OTHER" {
 		if body.RrtypeCode < 1 || body.RrtypeCode > 65534 {
@@ -207,6 +225,22 @@ func CreateDNSRecord(w http.ResponseWriter, r *http.Request) {
 				"OTHER requires rrtypeCode 1-65534")
 			return
 		}
+		if namedRRCode(body.RrtypeCode) {
+			writeV2Error(w, http.StatusBadRequest,
+				"OTHER must not reuse a named or meta RR code")
+			return
+		}
+		if !strings.HasPrefix(strings.TrimSpace(body.Rdata), `\#`) {
+			writeV2Error(w, http.StatusBadRequest,
+				"OTHER requires RFC3597 generic rdata starting with \\#")
+			return
+		}
+	}
+	obj := map[string]any{
+		"id": uuid.New().String(), "zoneId": zid.String(), "name": body.Name,
+		"rrtype": body.Rrtype, "ttl": body.TTL, "rdata": body.Rdata, "revision": "1",
+	}
+	if body.Rrtype == "OTHER" {
 		obj["rrtypeCode"] = body.RrtypeCode
 	}
 	CreateInDraft(w, r, "dns_records", func() (map[string]any, error) { return obj, nil })
