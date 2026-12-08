@@ -3263,3 +3263,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - ADR-0016 记录了该决策与被否决的替代方案。
 - **M6：466 BLOCKED_LOCAL + 12 PASS_LOCAL**；累计 PASS_LOCAL **224 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4883 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fo. V3.8 再证 postIpamSubnets（2026-12-08，任务 task/v38-local-complete）
+
+- 真实请求把子网追加进草案，中间件写审计行。测试还断言**变更留在草案内**：`ipam_subnets` 实表不得出现该 CIDR 行，**因为草案写不是数据面写**。
+- 审计断言**比较 subnet POST 前后的行数**，而非仅检查存在行——其前的草案创建本身会写行，非零检查会在 subnet 变更完全未被审计时也通过。
+- **`postSecurityRoles::negative` 刻意不认领**：其断言含「普通 bearer/过期 MFA 拒绝」，而本构建**无 MFA 机制**。其余四条款可满足，但**部分认领会误报该子用例**。
+- **M6：465 BLOCKED_LOCAL + 13 PASS_LOCAL**；累计 PASS_LOCAL **225 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4884 通过 / 0 失败 / 1 个 race-only 跳过**。
