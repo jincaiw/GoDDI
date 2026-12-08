@@ -4641,3 +4641,13 @@ token 绕过角色授权。现新增 `scopesDelegableBy`，只允许 scopes 是�
 认领数 **346 → 348**，累计 PASS_LOCAL **558 → 560**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ij5. V3.8 默认安全与弱凭据防护（2026-12-09，任务 task/v38-local-complete）
+
+T060：真实测试读取仓库实际 `config.yaml`，断言没有内嵌 jwt_secret /
+encryption_key，未经操作员配置无法通过 `config.Validate`；`auth.NewJWTManager`
+在没有显式开发覆盖时拒绝短密钥。隔离服务仍能用操作员提供的强密钥启动。
+
+认领数 **348 → 349**，累计 PASS_LOCAL **560 → 561**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过。

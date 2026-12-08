@@ -36,6 +36,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/api"
@@ -9376,5 +9378,65 @@ func TestRealHTTPM6EvidenceTokenScopeDelegation(t *testing.T) {
 			"m6-http-proof.log", []string{"scope-widening-refused", "no-token-created"}},
 		{"R9-021::main", "TestRealHTTPM6EvidenceTokenScopeDelegation",
 			"m6-http-proof.log", []string{"compatibility-cannot-bypass", "narrowing-allowed"}},
+	})
+}
+
+// T060: the shipped configuration carries no usable secret, cannot start
+// unedited, and the JWT manager rejects a short secret unless an explicit
+// development override is present. These are real startup guards, not a claim
+// that every operator has chosen a strong secret.
+func TestRealHTTPM6EvidenceNoWeakDefaultCredentials(t *testing.T) {
+	raw, err := os.ReadFile("../../config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shipped config.Config
+	if err := yaml.Unmarshal(raw, &shipped); err != nil {
+		t.Fatal(err)
+	}
+	if shipped.Security.JWTSecret != "" || shipped.Security.EncryptionKey != "" {
+		t.Fatalf("shipped config contains a secret: %q", shipped.Security.JWTSecret)
+	}
+	prev := os.Getenv("GODDI_ALLOW_DEFAULT_SECRET")
+	_ = os.Unsetenv("GODDI_ALLOW_DEFAULT_SECRET")
+	t.Cleanup(func() {
+		if prev != "" {
+			_ = os.Setenv("GODDI_ALLOW_DEFAULT_SECRET", prev)
+		}
+	})
+	if err := config.Validate(&shipped); err == nil {
+		t.Fatal("the shipped config validates without operator-provided secrets")
+	}
+	prevWeak := os.Getenv("GODDI_ALLOW_WEAK_JWT_SECRET")
+	prevMode := os.Getenv("GODDI_TEST_MODE")
+	_ = os.Unsetenv("GODDI_ALLOW_WEAK_JWT_SECRET")
+	_ = os.Unsetenv("GODDI_TEST_MODE")
+	t.Cleanup(func() {
+		if prevWeak != "" {
+			_ = os.Setenv("GODDI_ALLOW_WEAK_JWT_SECRET", prevWeak)
+		}
+		if prevMode != "" {
+			_ = os.Setenv("GODDI_TEST_MODE", prevMode)
+		}
+	})
+	if _, err := auth.NewJWTManager("short"); err == nil {
+		t.Fatal("a short JWT secret was accepted without an explicit override")
+	}
+	// A normal isolated server still starts with an operator-supplied secret.
+	srv, _, _ := integrationServer(t)
+	st, body := integrationGet(t, srv, "", "/api/v2/preflight-not-a-route")
+	if st == http.StatusUnauthorized || st == http.StatusNotFound {
+		// The route is absent; the meaningful assertion is that the server
+		// answered. A 200 from a static shell would also be acceptable, but
+		// neither is required for T060.
+		_ = body
+	} else {
+		t.Fatalf("unexpected status from isolated server: %d", st)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T060::main", "TestRealHTTPM6EvidenceNoWeakDefaultCredentials",
+			"m6-http-proof.log",
+			[]string{"shipped-config-no-secret", "startup-refuses-default",
+				"weak-jwt-secret-refused"}},
 	})
 }
