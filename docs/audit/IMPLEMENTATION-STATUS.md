@@ -3581,3 +3581,18 @@ Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 D
 `TimeZoneCatalog` schema，无权限 403 且不泄露目录。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿。候选与证据尚未重冻。
+
+## 1gn. V3.8 补齐 getPresentationSettings 的真实 HTTP 正反证据（2026-12-08，任务 task/v38-local-complete）
+
+`getPresentationSettings` 的正例断言是「读取正确的 active/授权草案或固定 tzdb 目录；
+默认值和实际返回一致」，不含 mutation 才要求的审计副作用，因此可诚实认领。
+
+新增 `TestRealHTTPM6EvidencePresentationSettings`：在组装好的 router 上断言 200 +
+`{locale:"zh-CN", timeZone:"Asia/Shanghai"}` 契约默认值；撤销 read 授权后断言 403
+且不泄露时区/`locale`。测试装配中补装真实 `system.NewManager(db)`——此前未安装会使
+处理器返回 503，证明不了 active 视图。
+
+观测认领数 **103 → 105**；M6 由 103 PASS_LOCAL / 375 BLOCKED 变为
+**105 PASS_LOCAL / 373 BLOCKED**。累计 PASS_LOCAL **315 → 317**。
+
+**复测**：候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。

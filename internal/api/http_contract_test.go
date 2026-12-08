@@ -41,6 +41,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
+	"github.com/jincaiw/GoDDI/internal/system"
 )
 
 const integrationJWTSecret = "integration-test-secret-key-0123456789abcdef"
@@ -2756,4 +2757,61 @@ func TestRealHTTPM6EvidenceTimeZoneCatalog(t *testing.T) {
 			"TestRealHTTPM6EvidenceTimeZoneCatalog", "m6-http-proof.log",
 			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
 	})
+}
+
+// getPresentationSettings is an active-or-draft read with no mandated audit
+// side effect; its positive clause asks for the correct active view and the
+// contract defaults, and its negative clause for a refusal that leaks nothing.
+func TestRealHTTPM6EvidencePresentationSettings(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	var view PresentationView
+	// The real process installs a settings manager; without one the handler
+	// answers 503 and the test would prove nothing about the active view.
+	prevSystem := handler.SystemServices
+	handler.SystemServices = &handler.SystemServiceContainer{
+		DB: db, SettingsMgr: system.NewManager(db),
+		BackupMgr: prevSystem.BackupMgr,
+	}
+	t.Cleanup(func() { handler.SystemServices = prevSystem })
+
+	status, body := integrationGet(t, srv, token, "/api/v2/system/presentation")
+	if status != http.StatusOK {
+		t.Fatalf("status with settings installed = %d, body = %s", status, body)
+	}
+	if err := json.Unmarshal(body, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Locale != "zh-CN" || view.TimeZone != "Asia/Shanghai" {
+		t.Fatalf("the active view does not hold the contract defaults: %s", body)
+	}
+	dumpResponse(t, "getPresentationSettings", body)
+
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'read')`); err != nil {
+		t.Fatal(err)
+	}
+	status, refusal := integrationGet(t, srv, token, "/api/v2/system/presentation")
+	if status != http.StatusForbidden {
+		t.Fatalf("refusal status = %d, want 403; body = %s", status, refusal)
+	}
+	if strings.Contains(string(refusal), "Asia/Shanghai") {
+		t.Fatalf("the refusal leaked the presentation settings: %s", refusal)
+	}
+	dumpResponse(t, "problem-getPresentationSettings-403", refusal)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getPresentationSettings::positive",
+			"TestRealHTTPM6EvidencePresentationSettings", "m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object",
+				"contract-defaults"}},
+		{"API:getPresentationSettings::negative",
+			"TestRealHTTPM6EvidencePresentationSettings", "m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+	})
+}
+
+// PresentationView is the v2 shape declared by PresentationSettings.
+type PresentationView struct {
+	Locale   string `json:"locale"`
+	TimeZone string `json:"timeZone"`
 }
