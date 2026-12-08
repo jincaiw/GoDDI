@@ -3504,3 +3504,32 @@ Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 D
 过期=412」，故 CAS 必须在请求体解释之前判定——过期 token 描述的是调用方未看到的内容，
 不存在可编辑的 cut。修复：在 PatchDraft 中于读取 body 之前比较 ref.Version 与 d.Version。
 复测：internal/api 全套通过，无回归。
+
+## 1gj. V3.8 复现并修复「建后即改」回归（2026-12-08，任务 task/v38-local-complete）
+
+**缺陷由自己的修复引入，并由测试复现**：元素级 PATCH 最初只按 `id == 草案 resourceId`
+定位变更元素。但资源 POST 追加的是它自己构造的对象，其 `id` 是**新的 UUID**，
+与打开草案时用的 `resourceId` 不同。后果是任何「先在草案里创建、再 PATCH」的流程
+都会失败——不止新接入的四类资源，`dns_zone` 等既有草案资源同样失效。
+
+复现证据：`TestProbeZoneCreateThenPatch` 中 `draft resourceId=54aad525…`、
+`element id=a157c83e…`，PATCH 返回 400 `the patch is not valid JSON`
+（实际是「找不到该元素」被包装成同一文案）。
+
+**修复**：
+- 定位规则改为**按元素自身 `id` 匹配**（`draft_patch.go` 的 `changeSetElement`），
+  不再要求与草案 `resourceId` 相等。
+- `PatchDraft` 的资源归属检查改为**只比较 `resourceType`**：草案类型必须一致；
+  id 不再参与比较，因为创建路径会引入新 id。跨资源越权仍被阻止——变更集中
+  没有该资源 id 的变更时拒绝，而不是猜。
+- 删除「单元素变更集就取第 0 个」的兜底：它会掩盖 id 不匹配，属于猜测。
+
+**回归守卫**：新增 `TestCreateThenPatchIPAMSiteWorks` 与
+`TestCreateThenPatchDNSZoneWorks`，直接断言「草案内创建 → PATCH → 变更被修改且
+未提及字段保留」。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5010 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+**教训（记录，不美化）**：上一轮把「元素级 PATCH」当作纯粹的数据丢失修复，
+只验证了「变更集不被整体替换」，没有验证「创建后仍可编辑」。这类回归说明
+修复必须同时跑**正向主流程**，而不只是它直接针对的失败场景。

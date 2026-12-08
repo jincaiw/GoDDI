@@ -129,3 +129,87 @@ func TestDeleteIPAMSiteRefusesWhenTheDraftHasNoChange(t *testing.T) {
 		t.Fatalf("status = %d, want 400; body = %s", rec.Code, rec.Body.String())
 	}
 }
+
+// A resource created through the draft plane must be editable afterwards. The
+// create appends the object it built, whose id is a fresh UUID rather than the
+// id the draft was opened with, so element matching cannot rely on the id
+// alone -- and if it does, "create then patch" silently stops working.
+func TestCreateThenPatchIPAMSiteWorks(t *testing.T) {
+	ds := setupDraftPlane(t)
+	d := newDraftFor(t, ds, "ipam_site", uuid.New().String())
+
+	body, _ := json.Marshal(map[string]any{"name": "site-a"})
+	post := httptest.NewRequest(http.MethodPost, "/api/v2/ipam/sites", bytes.NewReader(body))
+	draftHeaders(post, d)
+	prec := httptest.NewRecorder()
+	v2handler.CreateIPAMSite(prec, post)
+	if prec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", prec.Code, prec.Body.String())
+	}
+	var created v2handler.IpamSite
+	_ = json.Unmarshal(prec.Body.Bytes(), &created)
+
+	cur, err := ds.Get(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/ipam/sites/{id}": v2handler.PatchIPAMSite,
+	})
+	patch := httptest.NewRequest(http.MethodPatch, "/api/v2/ipam/sites/"+created.ID,
+		bytes.NewBufferString(`{"description":"edited"}`))
+	draftHeaders(patch, cur)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, patch)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a site created in a draft cannot be patched: status = %d, body = %s",
+			rec.Code, rec.Body.String())
+	}
+	items := draftContent(t, ds, d.ID)
+	if len(items) != 1 || items[0]["description"] != "edited" {
+		t.Fatalf("the patch did not reach the change: %v", items)
+	}
+	if items[0]["name"] != "site-a" {
+		t.Fatalf("the patch dropped an unpatched field: %v", items[0])
+	}
+}
+
+// The same flow for a zone, which is the pre-existing draft-plane family: this
+// is the regression that made element-level patching break every create-then-
+// patch flow, not just the four newly routed ones.
+func TestCreateThenPatchDNSZoneWorks(t *testing.T) {
+	ds := setupDraftPlane(t)
+	d := newDraftFor(t, ds, "dns_zone", uuid.New().String())
+
+	body, _ := json.Marshal(map[string]any{
+		"name": "z.test.", "kind": "primary", "defaultTtl": 300,
+	})
+	post := httptest.NewRequest(http.MethodPost, "/api/v2/dns/zones", bytes.NewReader(body))
+	draftHeaders(post, d)
+	prec := httptest.NewRecorder()
+	v2handler.CreateDNSZone(prec, post)
+	if prec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", prec.Code, prec.Body.String())
+	}
+	var created map[string]any
+	_ = json.Unmarshal(prec.Body.Bytes(), &created)
+
+	cur, _ := ds.Get(d.ID)
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/dns/zones/{id}": v2handler.PatchDNSZone,
+	})
+	patch := httptest.NewRequest(http.MethodPatch,
+		"/api/v2/dns/zones/"+created["id"].(string),
+		bytes.NewBufferString(`{"defaultTtl":600}`))
+	draftHeaders(patch, cur)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, patch)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a zone created in a draft cannot be patched: status = %d, body = %s",
+			rec.Code, rec.Body.String())
+	}
+	items := draftContent(t, ds, d.ID)
+	if len(items) != 1 || items[0]["defaultTtl"] != float64(600) {
+		t.Fatalf("the patch did not reach the change: %v", items)
+	}
+}

@@ -68,8 +68,7 @@ func applyMerge(target, patch any) any {
 // element is therefore located and patched, and the array is written back.
 //
 // A content shape that is neither an array nor an object is refused rather than
-// guessed at. A one-element array whose element names a different id is refused
-// too: patching it would edit a change the caller did not name.
+// guessed at.
 func patchDraftContent(content json.RawMessage, resourceID string, patch json.RawMessage) (json.RawMessage, error) {
 	trimmed := bytes.TrimSpace(content)
 	if len(trimmed) == 0 {
@@ -103,11 +102,13 @@ func patchDraftContent(content json.RawMessage, resourceID string, patch json.Ra
 	}
 }
 
-// changeSetElement returns the index of the element a patch names.
+// changeSetElement returns the index of the element a patch edits, matched by
+// the element's own id.
 //
-// An element without an id cannot be identified, so it is never chosen: with a
-// single anonymous element the choice would be a guess, and a wrong guess edits
-// a change the caller did not name.
+// The match is by id rather than by position because a draft can hold several
+// changes and editing the wrong one would silently rewrite a change the caller
+// did not name. An element without an id is never chosen, and a change set with
+// no matching element is refused rather than guessed at.
 func changeSetElement(items []json.RawMessage, resourceID string) (int, error) {
 	match := -1
 	for i, raw := range items {
@@ -115,19 +116,17 @@ func changeSetElement(items []json.RawMessage, resourceID string) (int, error) {
 		if err := json.Unmarshal(raw, &obj); err != nil {
 			continue
 		}
-		id, _ := obj["id"].(string)
-		if id == "" || id != resourceID {
-			continue
+		if id, _ := obj["id"].(string); id != "" && id == resourceID {
+			if match >= 0 {
+				return -1, fmt.Errorf("the change set has more than one element for %s", resourceID)
+			}
+			match = i
 		}
-		if match >= 0 {
-			return -1, fmt.Errorf("the change set has more than one element for %s", resourceID)
-		}
-		match = i
 	}
-	if match < 0 {
-		return -1, fmt.Errorf("the draft has no change for %s", resourceID)
+	if match >= 0 {
+		return match, nil
 	}
-	return match, nil
+	return -1, fmt.Errorf("the draft has no change for %s", resourceID)
 }
 
 // PatchDraft applies a merge patch to a draft under CAS.
@@ -153,9 +152,16 @@ func PatchDraft(w http.ResponseWriter, r *http.Request, resourceType, resourceID
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
-	if d.ResourceType != resourceType || d.ResourceID != resourceID {
+	// The draft must govern this resource type. The id is not compared to the
+	// draft's resourceId: a create appends the object it built, whose id is the
+	// id the caller then addresses, so equality with the draft's original
+	// resourceId would make every create-then-patch flow impossible. What
+	// protects against editing another resource's draft is that the change is
+	// located by its own id below -- a draft with no change for this resource is
+	// refused rather than patched.
+	if d.ResourceType != resourceType {
 		writeV2Error(w, http.StatusBadRequest,
-			"the draft belongs to a different resource")
+			"the draft belongs to a different resource type")
 		return
 	}
 	// The CAS is checked before the body is interpreted. A token that names a
