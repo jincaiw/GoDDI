@@ -8899,3 +8899,76 @@ func TestRealHTTPM6EvidenceAuditTraceabilityAndTamper(t *testing.T) {
 			[]string{"audit-chain", "append-only-refusal", "no-secret-in-audit"}},
 	})
 }
+
+// R8-047/T062: a confirmed MFA secret plus an unused recovery code makes an
+// account recoverable. The last such administrator cannot be deleted or
+// disabled; a second recoverable admin makes both operations safe.
+func TestRealHTTPM6EvidenceLastRecoverableAdmin(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	makeRecoverable := func(username string) string {
+		id := uuid.New().String()
+		if _, err := db.Exec(`INSERT INTO users
+			(id,username,password_hash,display_name,enabled)
+			VALUES (?, ?, 'h', ?, 1)`, id, username, username); err != nil {
+			t.Fatal(err)
+		}
+		totpMgr := auth.NewTOTPManager(db, "GoDDI", "integration-encryption-key-0123456789")
+		secret, _, err := totpMgr.GenerateTOTPSecret(id, username)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := totpMgr.EnableTOTP(id, secret); err != nil {
+			t.Fatal(err)
+		}
+		codes, err := totpMgr.GenerateRecoveryCodes(id)
+		if err != nil || len(codes) == 0 {
+			t.Fatalf("recovery codes: %v", err)
+		}
+		return id
+	}
+	first := makeRecoverable("recover-admin-1")
+	call := func(method, path, body, etag string) (int, []byte) {
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		if etag != "" {
+			req.Header.Set("If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	if st, body := call(http.MethodDelete, "/api/v2/security/users/"+first, "", `"r:1"`); st !=
+		http.StatusConflict {
+		t.Fatalf("last admin delete = %d, body = %s", st, body)
+	}
+	if st, body := call(http.MethodPatch, "/api/v2/security/users/"+first,
+		`{"enabled":false}`, `"r:1"`); st != http.StatusConflict {
+		t.Fatalf("last admin disable = %d, body = %s", st, body)
+	}
+	// A second recoverable admin makes the destructive write safe.
+	second := makeRecoverable("recover-admin-2")
+	if st, body := call(http.MethodPatch, "/api/v2/security/users/"+first,
+		`{"enabled":false}`, `"r:1"`); st != http.StatusOK {
+		t.Fatalf("safe disable = %d, body = %s", st, body)
+	}
+	if st, body := call(http.MethodDelete, "/api/v2/security/users/"+second, "", `"r:1"`); st !=
+		http.StatusConflict {
+		t.Fatalf("last remaining admin delete = %d, body = %s", st, body)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R8-047::main", "TestRealHTTPM6EvidenceLastRecoverableAdmin", "m6-http-proof.log",
+			[]string{"last-admin-refused", "second-admin-protected", "recoverable-by-mfa"}},
+		{"T062::main", "TestRealHTTPM6EvidenceLastRecoverableAdmin", "m6-http-proof.log",
+			[]string{"mfa-confirmed", "unused-recovery-code"}},
+	})
+}

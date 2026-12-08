@@ -190,6 +190,18 @@ func PatchSecurityUser(w http.ResponseWriter, r *http.Request) {
 		enabled := 0
 		if *body.Enabled {
 			enabled = 1
+		} else {
+			last, err := lastRecoverableAdmin(tx, id)
+			if err != nil {
+				writeV2Error(w, http.StatusInternalServerError,
+					"checking the recovery admin failed")
+				return
+			}
+			if last {
+				writeV2Error(w, http.StatusConflict,
+					"cannot disable the last recoverable administrator")
+				return
+			}
 		}
 		if _, err := tx.Exec(`UPDATE users SET enabled = ? WHERE id = ?`, enabled, id); err != nil {
 			writeV2Error(w, http.StatusInternalServerError, "updating the user failed")
@@ -227,6 +239,32 @@ func PatchSecurityUser(w http.ResponseWriter, r *http.Request) {
 	writeV2JSON(w, http.StatusOK, u)
 }
 
+// lastRecoverableAdmin returns true when this user is the only enabled
+// account with a confirmed MFA secret and an unused recovery code. Deleting or
+// disabling it would leave the system without a verifiable recovery path.
+func lastRecoverableAdmin(tx *sql.Tx, userID string) (bool, error) {
+	var n int
+	if err := tx.QueryRow(`
+		SELECT COUNT(DISTINCT u.id) FROM users u
+		JOIN user_totp_secrets t ON t.user_id = u.id AND t.enabled = 1
+		JOIN user_recovery_codes rc ON rc.user_id = u.id AND rc.used_at IS NULL
+		WHERE u.enabled = 1`).Scan(&n); err != nil {
+		return false, err
+	}
+	if n != 1 {
+		return false, nil
+	}
+	var target int
+	if err := tx.QueryRow(`
+		SELECT COUNT(DISTINCT u.id) FROM users u
+		JOIN user_totp_secrets t ON t.user_id = u.id AND t.enabled = 1
+		JOIN user_recovery_codes rc ON rc.user_id = u.id AND rc.used_at IS NULL
+		WHERE u.enabled = 1 AND u.id = ?`, userID).Scan(&target); err != nil {
+		return false, err
+	}
+	return target == 1, nil
+}
+
 // DeleteSecurityUser handles DELETE /api/v2/security/users/{id}.
 func DeleteSecurityUser(w http.ResponseWriter, r *http.Request) {
 	db, ok := controlDB()
@@ -242,13 +280,34 @@ func DeleteSecurityUser(w http.ResponseWriter, r *http.Request) {
 	if _, ok := securityCAS(w, r, db, "users", id); !ok {
 		return
 	}
-	res, err := db.Exec(`DELETE FROM users WHERE id = ?`, id)
+	tx, err := db.Begin()
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "starting the user delete failed")
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	last, err := lastRecoverableAdmin(tx, id)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError,
+			"checking the recovery admin failed")
+		return
+	}
+	if last {
+		writeV2Error(w, http.StatusConflict,
+			"cannot delete the last recoverable administrator")
+		return
+	}
+	res, err := tx.Exec(`DELETE FROM users WHERE id = ?`, id)
 	if err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "deleting the user failed")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		writeV2Error(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "committing the user delete failed")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
