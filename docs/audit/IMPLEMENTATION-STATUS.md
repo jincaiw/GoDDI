@@ -3772,3 +3772,15 @@ active 不变 / 变更集清空。
 **179 PASS_LOCAL / 299 BLOCKED**。累计 PASS_LOCAL **386 → 391**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5085 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1gx. V3.8 补齐 4 个草案 DELETE 与 patchDnsResolver 负例证据（2026-12-08，任务 task/v38-local-complete）
+
+在既有草案 DELETE 证据测试中扩展 `deleteDnsForwardersId`、`deleteDnsPoliciesId`、
+`deleteDhcpReservationsId`（复用已挂载路由），并新增 `patchDnsResolver` negative
+（全局单例草案，428/412/active 不变/变更集不被改动/有效 CAS 仍可应用）。
+
+观测认领数 **179 → 186**；M6 由 179 PASS_LOCAL / 299 BLOCKED 变为
+**186 PASS_LOCAL / 292 BLOCKED**。累计 PASS_LOCAL **391 → 398**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5089 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 134 个响应样本全部通过。

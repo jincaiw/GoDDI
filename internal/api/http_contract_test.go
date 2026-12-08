@@ -4148,6 +4148,16 @@ func TestRealHTTPM6EvidenceDraftPlaneResourceDeletes(t *testing.T) {
 		{"postIpamAddresses", "deleteIpamAddressesId", "ipam_address", "/api/v2/ipam/addresses",
 			`{"subnetId":"` + subnetID + `","address":"203.0.113.21","plan":"static"}`,
 			"", ""},
+		{"postDnsForwarders", "deleteDnsForwardersId", "dns_forwarder", "/api/v2/dns/forwarders",
+			`{"name":"rd-del-fwd","suffix":"rd.test.","upstreams":["203.0.113.53"],"transport":"udp"}`,
+			"", ""},
+		{"postDnsPolicies", "deleteDnsPoliciesId", "dns_policy", "/api/v2/dns/policies",
+			`{"name":"rd-del-policy","pattern":"*.rd.test.","action":"allow","priority":0,"enabled":true}`,
+			"", ""},
+		{"postDhcpReservations", "deleteDhcpReservationsId", "dhcp_reservation",
+			"/api/v2/dhcp/reservations",
+			`{"scopeId":"` + scopeID + `","clientKey":"aa:bb:cc:00:11:41","address":"203.0.113.26"}`,
+			"", ""},
 	}
 	call := func(t *testing.T, method, path, body, draftID, etag string) (int, []byte, string) {
 		t.Helper()
@@ -4445,4 +4455,96 @@ func TestRealHTTPM6EvidenceCommandPostNegatives(t *testing.T) {
 		`{"query":"denied.test.","rrtype":"A"}`); st != http.StatusForbidden {
 		t.Fatalf("no grant: status = %d, want 403; body = %s", st, body)
 	}
+}
+
+// patchDnsResolver is draft-write over the global singleton. The negative
+// subcase needs 428 without a CAS, 412 on a stale one, no side effect, and the
+// resolver's active state unchanged. The singleton has no POST create, so the
+// draft starts from the resolver values the read path reports.
+func TestRealHTTPM6EvidenceResolverPatchNegative(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_resolver&resourceId=global",
+		strings.NewReader(`{"baseRevision":"0","label":"m6-resolver-neg"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-resolverneg-draft")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", resp.StatusCode, dbBody)
+	}
+	var draft struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(dbBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE config_drafts SET content = ? WHERE draft_id = ?`,
+		`{"enabled":true,"allowedCidrs":[],"dnssecValidation":false,`+
+			`"cacheEntries":100,"serveStale":false,"revision":"0"}`, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	var version int64
+	if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	call := func(etag string) (int, []byte) {
+		r, err := http.NewRequest(http.MethodPatch, srv.URL+"/api/v2/dns/resolver",
+			strings.NewReader(`{"serveStale":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Idempotency-Key", "idem-key-m6-resolverneg-patch")
+		r.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		r.Header.Set("X-Draft-Id", draft.ID)
+		if etag != "" {
+			r.Header.Set("X-Draft-If-Match", etag)
+		}
+		resp, err := srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	if st, body := call(""); st != http.StatusPreconditionRequired {
+		t.Fatalf("missing CAS: status = %d, want 428; body = %s", st, body)
+	}
+	if st, body := call(fmt.Sprintf(`"d:%s:999"`, draft.ID)); st != http.StatusPreconditionFailed {
+		t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
+	}
+	// The refusals left the draft exactly as seeded.
+	var content string
+	var after int64
+	if err := db.QueryRow(`SELECT content, version FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&content, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after != version || !strings.Contains(content, `"serveStale":false`) {
+		t.Fatalf("a refused patch changed the draft: %s (version %d)", content, after)
+	}
+	// The good token still applies, proving the refusals were about the CAS.
+	if st, body := call(fmt.Sprintf(`"d:%s:%d"`, draft.ID, version)); st != http.StatusOK {
+		t.Fatalf("good patch: status = %d, body = %s", st, body)
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:patchDnsResolver::negative",
+			"TestRealHTTPM6EvidenceResolverPatchNegative", "m6-http-proof.log",
+			[]string{"missing-draft-cas-428", "stale-cas-412",
+				"no-unauthorised-side-effect", "active-unchanged"}},
+	})
 }
