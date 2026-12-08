@@ -3243,3 +3243,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 由 `postIpamSubnetsIdDdiDraft` 的真实 HTTP 证明发现——测试走了真实客户端的路径（先创建再填充），撞上了这堵墙。
 - **M6：468 BLOCKED_LOCAL + 10 PASS_LOCAL**；累计 PASS_LOCAL **222 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4881 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fm. V3.8 再证 rollback；记录 publish 端到端断裂（2026-12-08，任务 task/v38-local-complete）
+
+- `API:postConfigRollback::positive` 取得端到端证据：历史 revision 变回草案、**不激活任何东西**（revision 计数不变）、中间件写审计行。
+- **`postConfigPublish` 刻意不认领**，因为尝试中发现**真实端到端断裂**：v2 的 scope 草案以 v2 形状写入（`subnetId`/`leaseSeconds`），而 configver 的 DHCP adapter 读 `start_ip`/`end_ip`/`subnet`。**经 API 创建的草案无法发布**——adapter 以缺 `start_ip` 拒绝。**哪种形状拥有草案是设计问题，不该用测试掩盖**，故认领暂缓。
+- 另记录：v2 面**没有草案自身的 PATCH**，内容只能经资源 POST 追加；测试走的是这条真实路径。
+- **M6：467 BLOCKED_LOCAL + 11 PASS_LOCAL**；累计 PASS_LOCAL **223 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4882 通过 / 0 失败 / 1 个 race-only 跳过**。
