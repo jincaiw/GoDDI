@@ -3150,3 +3150,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **只有成功响应可重放**：错误可用同一 key 在修正请求后重试。
 - **本轮无新操作**（跨切面契约修复）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4863 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fa. V3.8 publish/DDI 草案幂等重放（2026-12-08，任务 task/v38-local-complete）
+
+- `configver.Publish` 以幂等 key 防重复 revision，但 v2 层仍**创建新 job id**并告诉客户端是不同命令；DDI 草案 handler 有同样缺口。
+- 两者现先检查请求 digest：同 key 同请求**重放原 job（同 id 同 Location）**；同 key 异请求为 **409 IDEMPOTENCY_CONFLICT**。
+- publish 测试现发两次相同请求，断言 job id 与 Location 不变，防止静默回归。
+- **本轮无新操作**（跨切面契约修复）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4863 通过 / 0 失败 / 1 个 race-only 跳过**。
