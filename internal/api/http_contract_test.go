@@ -6336,3 +6336,76 @@ func TestRealHTTPM6EvidenceImports(t *testing.T) {
 		})
 	}
 }
+
+// An artifact is bound to its uploader (SPEC §219). A second operator with
+// the same generic read permission must still be refused both metadata and
+// bytes; otherwise the owner_id column is decorative.
+func TestRealHTTPArtifactOwnerIsolation(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	payload := []byte("owner-bound artifact\n")
+	sum := sha256.Sum256(payload)
+	upload := func(token string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/system/artifacts",
+			bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("Idempotency-Key", "idem-key-m6-artifact-owner")
+		req.Header.Set("X-Artifact-Kind", "diagnostic")
+		req.Header.Set("X-Content-SHA256", hex.EncodeToString(sum[:]))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, body := upload(token)
+	if st != http.StatusCreated {
+		t.Fatalf("upload status = %d, body = %s", st, body)
+	}
+	var a struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &a); err != nil {
+		t.Fatal(err)
+	}
+	roleID := ""
+	if err := db.QueryRow(`SELECT role_id FROM user_roles WHERE user_id = (
+		SELECT id FROM users WHERE username = 'it-user') LIMIT 1`).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	otherID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users (id, username, password_hash, display_name, enabled)
+		VALUES (?, 'artifact-other', 'h', 'Other', 1)`, otherID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)`,
+		otherID, roleID); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherToken, err := jwtMgr.GenerateToken(otherID, "artifact-other", []string{roleID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"/api/v2/system/artifacts/" + a.ID,
+		"/api/v2/system/artifacts/" + a.ID + "/content",
+	} {
+		status, out := integrationGet(t, srv, otherToken, path)
+		if status != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403; body = %s", path, status, out)
+		}
+		if !strings.Contains(string(out), `"code":"FORBIDDEN"`) {
+			t.Fatalf("%s: not a Problem: %s", path, out)
+		}
+	}
+}

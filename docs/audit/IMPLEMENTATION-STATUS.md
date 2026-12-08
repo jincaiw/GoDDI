@@ -4221,3 +4221,17 @@ Authentication/CSRF 的子组，与 reauth/logout 一起。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5115 通过 / 0 失败**；
 契约门禁 180 样本全部通过。
+
+## 1ho. V3.8 修复制品未按 owner 隔离（2026-12-09，任务 task/v38-local-complete）
+
+安全审查发现制品实现记录了 `owner_id`，但 `getSystemArtifactsId` 与
+`getSystemArtifactsIdContent` **从未检查它**：任何拥有通用读权限的用户都能读取
+另一用户上传的制品元数据与字节，违反 SPEC §219「与 actor/管理域/对象绑定」。
+
+修复：两个读端点都查询 owner 并与当前主体比较，不符返回 403 Problem。
+真实 HTTP 测试：用户 A 上传制品，用户 B 拥有相同角色/读权限，
+对元数据与内容端点均得到 403 且 code 为 FORBIDDEN。
+
+认领数不变（213）——补的是安全隔离，不是新子用例。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 180 样本全部通过。

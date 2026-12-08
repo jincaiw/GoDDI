@@ -178,6 +178,17 @@ func CreateArtifact(w http.ResponseWriter, r *http.Request) {
 	writeV2JSON(w, http.StatusCreated, a)
 }
 
+// artifactOwnerIsCaller enforces the owner binding from SPEC §219. An upload
+// is not a shared file: another operator with the same generic read
+// permission must not fetch its bytes or metadata.
+func artifactOwnerIsCaller(r *http.Request, owner string) bool {
+	subject := rbac.GetUserID(r.Context())
+	if subject == "" {
+		subject = rbac.GetUsername(r.Context())
+	}
+	return subject != "" && subject == owner
+}
+
 // GetArtifact handles GET /api/v2/system/artifacts/{id}.
 func GetArtifact(w http.ResponseWriter, r *http.Request) {
 	db, ok := artifactDB()
@@ -190,9 +201,13 @@ func GetArtifact(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "artifact id must be a UUID")
 		return
 	}
-	row := db.QueryRow(`SELECT id, kind, sha256, size_bytes,
-		created_at, expires_at, state FROM system_artifacts WHERE id = ?`, id)
-	a, err := artifactRow(row.Scan)
+	var owner string
+	var a Artifact
+	var size int64
+	var expires sql.NullString
+	err := db.QueryRow(`SELECT id, kind, sha256, size_bytes,
+		created_at, expires_at, state, owner_id FROM system_artifacts WHERE id = ?`, id).
+		Scan(&a.ID, &a.Kind, &a.SHA256, &size, &a.CreatedAt, &expires, &a.State, &owner)
 	if err == sql.ErrNoRows {
 		writeV2Error(w, http.StatusNotFound, "artifact not found")
 		return
@@ -200,6 +215,14 @@ func GetArtifact(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "reading the artifact failed")
 		return
+	}
+	if !artifactOwnerIsCaller(r, owner) {
+		writeV2Error(w, http.StatusForbidden, "this artifact belongs to another principal")
+		return
+	}
+	a.SizeBytes = strconv.FormatInt(size, 10)
+	if expires.Valid {
+		a.ExpiresAt = &expires.String
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeV2JSON(w, http.StatusOK, a)
@@ -223,12 +246,17 @@ func GetArtifactContent(w http.ResponseWriter, r *http.Request) {
 	var content []byte
 	var want string
 	var state string
-	if err := db.QueryRow(`SELECT sha256, content, state FROM system_artifacts WHERE id = ?`,
-		id).Scan(&want, &content, &state); err == sql.ErrNoRows {
+	var owner string
+	if err := db.QueryRow(`SELECT sha256, content, state, owner_id FROM system_artifacts WHERE id = ?`,
+		id).Scan(&want, &content, &state, &owner); err == sql.ErrNoRows {
 		writeV2Error(w, http.StatusNotFound, "artifact not found")
 		return
 	} else if err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "reading the artifact failed")
+		return
+	}
+	if !artifactOwnerIsCaller(r, owner) {
+		writeV2Error(w, http.StatusForbidden, "this artifact belongs to another principal")
 		return
 	}
 	if state != "sealed" {
