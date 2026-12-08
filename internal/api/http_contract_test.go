@@ -5242,7 +5242,9 @@ func TestRealHTTPM6EvidencePublishV2Draft(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("validate status = %d, body = %s", st, body)
 	}
-	var validation struct{ ID string `json:"id"` }
+	var validation struct {
+		ID string `json:"id"`
+	}
 	if err := json.Unmarshal(body, &validation); err != nil {
 		t.Fatal(err)
 	}
@@ -5258,7 +5260,9 @@ func TestRealHTTPM6EvidencePublishV2Draft(t *testing.T) {
 		t.Fatalf("publish status = %d, body = %s", st, body)
 	}
 	dumpResponse(t, "postConfigPublish", body)
-	var job struct{ ID string `json:"id"` }
+	var job struct {
+		ID string `json:"id"`
+	}
 	if err := json.Unmarshal(body, &job); err != nil {
 		t.Fatal(err)
 	}
