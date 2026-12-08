@@ -3550,3 +3550,12 @@ Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 D
 
 **全仓回归**：`gofmt`/`go vet` 干净，`go test ./...` **5012 通过 / 0 失败 / 1 个 race-only 跳过**。
 候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。
+
+## 1gl. V3.8 修正证据样本的操作名（2026-12-08，任务 task/v38-local-complete）
+
+`TestRealHTTPM6EvidenceDraftPlaneFamilies` 最初用字符串拼接得到 PATCH 操作名，
+生成了 `patchIpamSites` 等**契约中不存在**的名字。`refreeze.py` 的
+`CONTRACT_UNKNOWN` 明确报告了 4 个样本没有 schema 可校验——虽然门禁通过，
+但那 4 个响应实际上没有被验证。已改为逐项声明契约中的真实 `operationId`
+（`patchDhcpClassesId`、`patchIpamSitesId`、`patchIpamSpacesId`、`patchIpamVlansId`）。
+复测：`CONTRACT_OK` 覆盖 113 个响应，无 UNKNOWN。

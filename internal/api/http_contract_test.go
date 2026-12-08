@@ -2570,18 +2570,18 @@ func TestRealHTTPM6EvidenceDraftPlaneFamilies(t *testing.T) {
 	srv, db, token := integrationServer(t)
 
 	cases := []struct {
-		op, resourceType, path, body, patch string
+		op, patchOp, resourceType, path, body, patch string
 	}{
-		{"postDhcpClasses", "dhcp_class", "/api/v2/dhcp/classes",
+		{"postDhcpClasses", "patchDhcpClassesId", "dhcp_class", "/api/v2/dhcp/classes",
 			`{"name":"m6-class","matchExpression":"option82.circuit-id == 'A'","priority":7}`,
 			`{"priority":9}`},
-		{"postIpamSites", "ipam_site", "/api/v2/ipam/sites",
+		{"postIpamSites", "patchIpamSitesId", "ipam_site", "/api/v2/ipam/sites",
 			`{"name":"m6-site","description":"first"}`,
 			`{"description":"second"}`},
-		{"postIpamSpaces", "ipam_space", "/api/v2/ipam/spaces",
+		{"postIpamSpaces", "patchIpamSpacesId", "ipam_space", "/api/v2/ipam/spaces",
 			`{"siteId":"` + uuid.New().String() + `","name":"m6-space","vrf":"vrf-1"}`,
 			`{"name":"m6-space-2"}`},
-		{"postIpamVlans", "ipam_vlan", "/api/v2/ipam/vlans",
+		{"postIpamVlans", "patchIpamVlansId", "ipam_vlan", "/api/v2/ipam/vlans",
 			`{"siteId":"` + uuid.New().String() + `","spaceId":"` +
 				uuid.New().String() + `","number":100,"name":"m6-vlan"}`,
 			`{"name":"m6-vlan-2"}`},
@@ -2674,7 +2674,7 @@ func TestRealHTTPM6EvidenceDraftPlaneFamilies(t *testing.T) {
 			etag2 := fmt.Sprintf(`"d:%s:%d"`, draft.ID, version)
 
 			// Patch the created element: 200, patched object, audit row.
-			opID := "patch" + strings.TrimPrefix(tc.op, "post")
+			opID := tc.patchOp
 			st, patched := send(http.MethodPatch, tc.path+"/"+id,
 				"idem-key-m6-draftplane-patch-"+tc.op, tc.patch, draft.ID, etag2)
 			if st != http.StatusOK {
