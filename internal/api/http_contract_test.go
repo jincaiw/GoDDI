@@ -29,6 +29,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -9438,5 +9439,50 @@ func TestRealHTTPM6EvidenceNoWeakDefaultCredentials(t *testing.T) {
 			"m6-http-proof.log",
 			[]string{"shipped-config-no-secret", "startup-refuses-default",
 				"weak-jwt-secret-refused"}},
+	})
+}
+
+// R10-018: parsing YAML is not contract validation. The published OpenAPI
+// document must pass an independent validator, and a deliberately invalid copy
+// must be rejected with a nonzero exit so the control can actually fail.
+func TestRealHTTPM6EvidenceIndependentOpenAPIValidation(t *testing.T) {
+	venv := "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/venv/bin/python"
+	validator := "../../tools/v38/verify_openapi.py"
+	root := os.Getenv("V38_DESIGN_ROOT")
+	if root == "" {
+		root = "../../design/goddi-v3.8"
+	}
+	spec := filepath.Join(root, "contracts", "openapi.yaml")
+	run := func(path string) (int, string) {
+		out, err := exec.Command(venv, validator, path).CombinedOutput()
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				return ee.ExitCode(), string(out)
+			}
+			t.Fatal(err)
+		}
+		return 0, string(out)
+	}
+	code, out := run(spec)
+	if code != 0 {
+		t.Fatalf("published spec rejected: %s", out)
+	}
+	raw, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(t.TempDir(), "broken-openapi.yaml")
+	if err := os.WriteFile(broken,
+		[]byte(strings.Replace(string(raw), "\ninfo:\n", "\nnot_info:\n", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out = run(broken)
+	if code == 0 {
+		t.Fatalf("invalid spec was accepted: %s", out)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R10-018::main", "TestRealHTTPM6EvidenceIndependentOpenAPIValidation",
+			"m6-http-proof.log",
+			[]string{"independent-validator", "spec-valid", "invalid-rejected-nonzero"}},
 	})
 }

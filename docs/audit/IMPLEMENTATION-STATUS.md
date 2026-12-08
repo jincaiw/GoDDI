@@ -4651,3 +4651,19 @@ encryption_key，未经操作员配置无法通过 `config.Validate`；`auth.New
 认领数 **348 → 349**，累计 PASS_LOCAL **560 → 561**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ij6. V3.8 独立 OpenAPI 校验（2026-12-09，任务 task/v38-local-complete）
+
+R10-018：契约门禁此前只做 YAML 解析与响应样本 schema 校验，缺少独立
+OpenAPI spec validator。新增 `tools/v38/verify_openapi.py`，用 venv 中的
+`openapi-spec-validator` 校验权威 spec，validator 缺失或 spec 不合法均非零退出；
+`verify_contracts.py` 在任何响应样本校验之前先运行它。
+
+真实测试证明权威 spec 通过、把 `info:` 改名为 `not_info:` 的副本被拒且非零退出。
+先前我尝试把 `openapi: 3.1.0` 改成非法字符串，validator 仍接受，因此改用可靠
+的缺失必填字段反例，不把无效反例当成证据。
+
+认领数 **349 → 350**，累计 PASS_LOCAL **561 → 562**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过，
+独立 spec validator 先于响应样本执行。

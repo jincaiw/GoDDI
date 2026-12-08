@@ -48,6 +48,20 @@ def main(repo: Path) -> int:
         print("CONTRACT_GATE_FAILED: venv python missing", file=sys.stderr)
         return 1
 
+    # R10-018: parsing YAML is not contract validation. Run an independent
+    # OpenAPI validator over the authoritative spec before any response check.
+    design_root = Path(os.environ.get(
+        "V38_DESIGN_ROOT", str(repo / "design" / "goddi-v3.8"))).resolve()
+    spec = design_root / "contracts" / "openapi.yaml"
+    validator = repo / "tools" / "v38" / "verify_openapi.py"
+    spec_check = subprocess.run(
+        [str(venv_python), str(validator), str(spec)],
+        cwd=repo, capture_output=True, text=True)
+    if spec_check.returncode != 0:
+        print(f"CONTRACT_GATE_FAILED: OpenAPI spec validation failed:\n"
+              f"{spec_check.stderr[-1500:]}", file=sys.stderr)
+        return 1
+
     tests = capture_tests(repo)
     if not tests:
         print("CONTRACT_GATE_FAILED: no tests capture responses", file=sys.stderr)
