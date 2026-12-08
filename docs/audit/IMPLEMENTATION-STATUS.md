@@ -3251,3 +3251,15 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 另记录：v2 面**没有草案自身的 PATCH**，内容只能经资源 POST 追加；测试走的是这条真实路径。
 - **M6：467 BLOCKED_LOCAL + 11 PASS_LOCAL**；累计 PASS_LOCAL **223 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4882 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fn. V3.8 打通 v2 发布链路（三处真实断裂）（2026-12-08，任务 task/v38-local-complete）
+
+用真实 HTTP 证明 `postConfigPublish` 时发现**三处断裂**，合起来使发布路径**完全不可用**，而草案与验证仍正常——所以直到运维试图激活变更才会暴露：
+
+1. **router 建了 configver service 却一个 adapter 都没注册**。发布对任何资源都返回「no adapter registered」。四个 adapter 现全部注册；DNS 两个仅在 zone store 存在时注册——**revision 只有在数据面能从新内容应答后才算 applied**。
+2. **v2 草案是变更集（数组），configver 期望单对象**。单元素数组现作为内容；**零或多元素拒绝而非猜测**——「全部发布」与「一个都不发」是不同命令。
+3. **v2 scope 草案按 id 指定子网、不带地址范围**，而 adapter 要求 subnet/start_ip/end_ip。按 **ADR-0016**，adapter 是承担适配的边界：在事务内把 subnetId 解析成 CIDR，并用 IPAM 生成器同一个函数推导可用范围。**subnetId 指向不存在的行即拒绝，绝不猜测**。
+
+- ADR-0016 记录了该决策与被否决的替代方案。
+- **M6：466 BLOCKED_LOCAL + 12 PASS_LOCAL**；累计 PASS_LOCAL **224 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4883 通过 / 0 失败 / 1 个 race-only 跳过**。
