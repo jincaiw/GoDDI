@@ -3693,3 +3693,20 @@ DELETE/PATCH 负例补真实 HTTP 证据（共 12 个子用例）。
 **131 PASS_LOCAL / 347 BLOCKED**。累计 PASS_LOCAL **339 → 343**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5041 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1gt. V3.8 补齐 12 个草案平面 PATCH 正例（2026-12-08，任务 task/v38-local-complete）
+
+新增 `TestRealHTTPM6EvidenceDraftPlanePatchPositives`：在组装好的 router 上为每个资源
+先创建真实草案、通过资源 POST 把对象加入变更集，再按刚返回的草案 CAS 做 PATCH；
+断言响应是资源本身（含不变的 id）、契约 schema 合法、审计行增加。
+覆盖 zones/views/policies/forwarders/records/scopes/pools/reservations/options/subnets/
+addresses/resolver 共 12 个操作。
+
+过程中契约门禁 `CONTRACT_REJECTED` 抓到测试数据 `plan:"dynamic"` 不在契约枚举内，
+已改为合法值 `reserved`——这正是 schema 门禁存在的意义，单测本身不会发现。
+
+观测认领数 **131 → 143**；M6 由 131 PASS_LOCAL / 347 BLOCKED 变为
+**143 PASS_LOCAL / 335 BLOCKED**。累计 PASS_LOCAL **343 → 355**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5053 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 134 个响应样本全部通过。

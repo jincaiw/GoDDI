@@ -3602,3 +3602,254 @@ func TestRealHTTPM6EvidenceResourceCASMutations(t *testing.T) {
 		t.Fatalf("no grant: status = %d, want 403; body = %s", resp.StatusCode, body)
 	}
 }
+
+// The draft-plane PATCH positives: each resource is created into a real draft
+// over HTTP, then patched under the draft CAS it just received. The response
+// must be the patched resource in the contract's schema, and the mutation must
+// write an audit row. This covers the 11 PATCH operations whose positive
+// subcases previously had no assembled-router evidence.
+func TestRealHTTPM6EvidenceDraftPlanePatchPositives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'patch-space')`,
+		spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'patch-subnet', '198.51.100.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'patch.test.', 'primary', 'ns.patch.test.', 'host.patch.test.', 1)`,
+		zoneID); err != nil {
+		t.Fatal(err)
+	}
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'patch-scope', '198.51.100.0/24', '198.51.100.10', '198.51.100.50')`,
+		scopeID); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		postOp, patchOp, resourceType, path, body, patch string
+	}{
+		{"postDnsZones", "patchDnsZonesId", "dns_zone", "/api/v2/dns/zones",
+			`{"name":"p-zone.test.","kind":"primary","defaultTtl":300}`,
+			`{"defaultTtl":600}`},
+		{"postDnsViews", "patchDnsViewsId", "dns_view", "/api/v2/dns/views",
+			`{"name":"p-view","sourceCidrs":["198.51.100.0/24"],"priority":0}`,
+			`{"priority":1}`},
+		{"postDnsPolicies", "patchDnsPoliciesId", "dns_policy", "/api/v2/dns/policies",
+			`{"name":"p-policy","pattern":"*.p.test.","action":"allow","priority":0,"enabled":true}`,
+			`{"priority":2}`},
+		{"postDnsForwarders", "patchDnsForwardersId", "dns_forwarder", "/api/v2/dns/forwarders",
+			`{"name":"p-fwd","suffix":"p.test.","upstreams":["198.51.100.53"],"transport":"udp"}`,
+			`{"name":"p-fwd-2"}`},
+		{"postDnsRecords", "patchDnsRecordsId", "dns_records", "/api/v2/dns/records",
+			`{"zoneId":"` + zoneID + `","name":"p.patch.test.","rrtype":"A",` +
+				`"ttl":300,"rdata":"198.51.100.11"}`, `{"ttl":600}`},
+		{"postDhcpScopes", "patchDhcpScopesId", "dhcp_scope", "/api/v2/dhcp/scopes",
+			`{"subnetId":"` + subnetID + `","name":"p-scope","leaseSeconds":3600,"enabled":true}`,
+			`{"leaseSeconds":7200}`},
+		{"postDhcpPools", "patchDhcpPoolsId", "dhcp_pool", "/api/v2/dhcp/pools",
+			`{"scopeId":"` + scopeID + `","start":"198.51.100.20",` +
+				`"end":"198.51.100.30","enabled":true,"kind":"address"}`,
+			`{"enabled":false}`},
+		{"postDhcpReservations", "patchDhcpReservationsId", "dhcp_reservation",
+			"/api/v2/dhcp/reservations",
+			`{"scopeId":"` + scopeID + `","clientKey":"aa:bb:cc:00:11:22",` +
+				`"address":"198.51.100.25"}`,
+			`{"clientKey":"aa:bb:cc:00:11:23"}`},
+		{"postDhcpOptions", "patchDhcpOptionsId", "dhcp_option", "/api/v2/dhcp/options",
+			`{"level":"scope","targetId":"` + scopeID + `","code":6,"family":4,` +
+				`"encoding":"ipv4_list","value":"198.51.100.53"}`,
+			`{"value":"198.51.100.54"}`},
+		{"postIpamSubnets", "patchIpamSubnetsId", "ipam_subnet", "/api/v2/ipam/subnets",
+			`{"spaceId":"` + spaceID + `","name":"p-subnet","cidr":"198.51.101.0/24",` +
+				`"container":false}`, `{"name":"p-subnet-2"}`},
+		{"postIpamAddresses", "patchIpamAddressesId", "ipam_address", "/api/v2/ipam/addresses",
+			`{"subnetId":"` + subnetID + `","address":"198.51.100.21","plan":"static"}`,
+			`{"plan":"reserved"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.patchOp, func(t *testing.T) {
+			call := func(method, path, key, body, draftID, etag string) (int, []byte) {
+				t.Helper()
+				var reader io.Reader
+				if body != "" {
+					reader = strings.NewReader(body)
+				}
+				req, err := http.NewRequest(method, srv.URL+path, reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				if key != "" {
+					req.Header.Set("Idempotency-Key", key)
+				}
+				if draftID != "" {
+					req.Header.Set("X-Draft-Id", draftID)
+				}
+				if etag != "" {
+					req.Header.Set("X-Draft-If-Match", etag)
+				}
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s: %v", method, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b
+			}
+
+			st, draftBody := call(http.MethodPost,
+				"/api/v2/config/drafts?resourceType="+tc.resourceType+
+					"&resourceId="+uuid.New().String(),
+				"idem-key-m6-pp-draft-"+tc.patchOp,
+				`{"baseRevision":"0","label":"m6-patch"}`, "", "")
+			if st != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", st, draftBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(draftBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			st, created := call(http.MethodPost, tc.path,
+				"idem-key-m6-pp-create-"+tc.patchOp, tc.body, draft.ID,
+				fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+			if st != http.StatusCreated {
+				t.Fatalf("create status = %d, body = %s", st, created)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(created, &obj); err != nil {
+				t.Fatal(err)
+			}
+			id, _ := obj["id"].(string)
+
+			var version int64
+			if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+
+			st, patched := call(http.MethodPatch, tc.path+"/"+id,
+				"idem-key-m6-pp-patch-"+tc.patchOp, tc.patch, draft.ID,
+				fmt.Sprintf(`"d:%s:%d"`, draft.ID, version))
+			if st != http.StatusOK {
+				t.Fatalf("patch status = %d, body = %s", st, patched)
+			}
+			var patchedObj map[string]any
+			if err := json.Unmarshal(patched, &patchedObj); err != nil {
+				t.Fatal(err)
+			}
+			if patchedObj["id"] != id {
+				t.Fatalf("the patch changed the id: %v", patchedObj)
+			}
+			dumpResponse(t, tc.patchOp, patched)
+
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s added no audit row", tc.patchOp)
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.patchOp + "::positive",
+					"TestRealHTTPM6EvidenceDraftPlanePatchPositives/" + tc.patchOp,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "response-object",
+						"draft-cas", "audit-side-effect"}},
+			})
+		})
+	}
+
+	// Resolver is a singleton: it has no POST create, so the change set is
+	// seeded from the real resolver values before the PATCH. It still goes
+	// through the same draft CAS and audit path.
+	draftBody := func() (int, []byte) {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/config/drafts?resourceType=dns_resolver&resourceId=global",
+			strings.NewReader(`{"baseRevision":"0","label":"m6-resolver"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "idem-key-m6-pp-resolver-draft")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, dbBody := draftBody()
+	if st != http.StatusCreated {
+		t.Fatalf("resolver draft status = %d, body = %s", st, dbBody)
+	}
+	var draft struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(dbBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE config_drafts SET content = ? WHERE draft_id = ?`,
+		`{"enabled":true,"allowedCidrs":[],"dnssecValidation":false,`+
+			`"cacheEntries":100,"serveStale":false,"revision":"0"}`, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	var version int64
+	if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/v2/dns/resolver",
+		strings.NewReader(`{"serveStale":true}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-pp-resolver-patch")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("X-Draft-Id", draft.ID)
+	req.Header.Set("X-Draft-If-Match", fmt.Sprintf(`"d:%s:%d"`, draft.ID, version))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("resolver patch status = %d, body = %s", resp.StatusCode, rbody)
+	}
+	dumpResponse(t, "patchDnsResolver", rbody)
+	var after int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= before {
+		t.Fatal("resolver patch added no audit row")
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:patchDnsResolver::positive",
+			"TestRealHTTPM6EvidenceDraftPlanePatchPositives/patchDnsResolver",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "response-object",
+				"draft-cas", "audit-side-effect"}},
+	})
+}
