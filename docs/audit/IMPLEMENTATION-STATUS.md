@@ -3867,3 +3867,21 @@ Job 异步接口用幂等键保护，同 key 重放同一 job，异内容 409，
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5095 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 135 个响应样本全部通过。
+
+## 1h4. V3.8 让 v2 错误码落在契约闭集内（2026-12-08，任务 task/v38-local-complete）
+
+SPEC §209/§231 要求「错误 code 固定」，operation-rules.json 声明 17 个机器码的闭集。
+审查发现两处偏离：
+- `WriteProblem` 以 HTTP 状态文本生成 code（`NOT_FOUND`/`SERVICE_UNAVAILABLE` 等），
+  不在闭集内；
+- 若干本地命名（`CAS_REQUIRED`/`CAS_FAILED`/`INVALID_IDEMPOTENCY_KEY`/`INVALID_DRAFT`/
+  `BACKUP_FAILED`）也不在闭集内，客户端无法按 code 分支。
+
+修复：`WriteProblem` 在 code 为空**或不在闭集内**时，改用该状态的契约码
+（404→RESOURCE_NOT_FOUND、412→CAS_MISMATCH、428→PRECONDITION_REQUIRED、
+503→AUTHORITY_UNAVAILABLE 等）；已在闭集内的调用方 code 保持不变。
+
+回归测试：13 个状态/输入组合断言最终 code 属于闭集且符合状态映射，显式契约码被保留。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5096 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。

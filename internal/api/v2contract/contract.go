@@ -52,6 +52,58 @@ const (
 )
 
 // WriteProblem writes one RFC 9457 response.
+
+// contractErrorCode maps a status to the machine code declared for it in
+// operation-rules.json. 500 has no declared code because the contract expects
+// handlers to report a specific reason; INTERNAL_ERROR is kept as a last
+// resort so the required field is never empty.
+func contractErrorCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "VALIDATION_FAILED"
+	case http.StatusUnauthorized:
+		return "UNAUTHENTICATED"
+	case http.StatusForbidden:
+		return "FORBIDDEN"
+	case http.StatusNotFound:
+		return "RESOURCE_NOT_FOUND"
+	case http.StatusConflict:
+		return "IDEMPOTENCY_CONFLICT"
+	case http.StatusPreconditionFailed:
+		return "CAS_MISMATCH"
+	case http.StatusRequestEntityTooLarge:
+		return "ARTIFACT_TOO_LARGE"
+	case http.StatusUnsupportedMediaType:
+		return "UNSUPPORTED_MEDIA_TYPE"
+	case http.StatusUnprocessableEntity:
+		return "VALIDATION_FAILED"
+	case http.StatusPreconditionRequired:
+		return "PRECONDITION_REQUIRED"
+	case http.StatusTooManyRequests:
+		return "RATE_LIMITED"
+	case http.StatusServiceUnavailable:
+		return "AUTHORITY_UNAVAILABLE"
+	default:
+		return "INTERNAL_ERROR"
+	}
+}
+
+// knownErrorCode reports whether a code is one the contract declares. A code
+// outside this set cannot be translated by a client and is replaced by the
+// status's declared code.
+func knownErrorCode(code string) bool {
+	switch code {
+	case "DRAFT_REQUIRED", "UNAUTHENTICATED", "FORBIDDEN", "RESOURCE_NOT_FOUND",
+		"IDEMPOTENCY_CONFLICT", "SECRET_ALREADY_ISSUED", "BASE_REVISION_CHANGED",
+		"VALIDATION_EXPIRED", "FENCE_UNPROVEN", "CHALLENGE_CONSUMED",
+		"CAS_MISMATCH", "ARTIFACT_TOO_LARGE", "UNSUPPORTED_MEDIA_TYPE",
+		"VALIDATION_FAILED", "PRECONDITION_REQUIRED", "RATE_LIMITED",
+		"AUTHORITY_UNAVAILABLE":
+		return true
+	}
+	return false
+}
+
 func WriteProblem(w http.ResponseWriter, p Problem) {
 	if p.Type == "" {
 		p.Type = "about:blank"
@@ -59,13 +111,18 @@ func WriteProblem(w http.ResponseWriter, p Problem) {
 	if p.Title == "" {
 		p.Title = http.StatusText(p.Status)
 	}
-	// code and requestId are required by the schema. A caller that did not
-	// supply a code gets the status text. The request id comes from the
-	// response header the router sets from the request context: an empty
-	// requestId satisfies the type but cannot be correlated with the access
-	// log, which defeats the purpose of the field.
-	if p.Code == "" {
-		p.Code = strings.ToUpper(strings.ReplaceAll(http.StatusText(p.Status), " ", "_"))
+	// code and requestId are required. A caller that did not supply a code
+	// gets the contract's fixed code for that status, not the HTTP status text:
+	// operation-rules.json declares a closed catalogue (RESOURCE_NOT_FOUND,
+	// AUTHORITY_UNAVAILABLE, ...) and a client cannot branch on a code that is
+	// not in it. Explicit codes from callers are preserved.
+	// The contract fixes a closed set of error codes (operation-rules.json).
+	// A caller that supplies a code outside that set -- a local name like
+	// CAS_REQUIRED -- would make a client unable to branch on it, so it is
+	// normalised to the catalogue code for the status. Codes already in the
+	// catalogue are preserved.
+	if p.Code == "" || !knownErrorCode(p.Code) {
+		p.Code = contractErrorCode(p.Status)
 	}
 	if p.RequestID == "" {
 		p.RequestID = w.Header().Get("X-Request-Id")

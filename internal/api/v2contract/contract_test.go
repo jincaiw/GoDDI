@@ -192,3 +192,44 @@ func TestAValidRequestReachesTheHandler(t *testing.T) {
 		t.Fatalf("called=%v status=%d", called, rec.Code)
 	}
 }
+
+// Every emitted problem must carry a code from the contract's closed catalogue
+// (operation-rules.json). A local name such as CAS_REQUIRED cannot be branched
+// on by a client, so WriteProblem normalises it to the status's declared code.
+func TestProblemsCarryCatalogueCodesOnly(t *testing.T) {
+	cases := []struct {
+		status int
+		in     string
+		want   string
+	}{
+		{http.StatusBadRequest, "", "VALIDATION_FAILED"},
+		{http.StatusBadRequest, "CAS_REQUIRED", "VALIDATION_FAILED"},
+		{http.StatusUnauthorized, "", "UNAUTHENTICATED"},
+		{http.StatusForbidden, "", "FORBIDDEN"},
+		{http.StatusNotFound, "", "RESOURCE_NOT_FOUND"},
+		{http.StatusConflict, "", "IDEMPOTENCY_CONFLICT"},
+		{http.StatusPreconditionRequired, "CAS_REQUIRED", "PRECONDITION_REQUIRED"},
+		{http.StatusPreconditionRequired, "", "PRECONDITION_REQUIRED"},
+		{http.StatusPreconditionFailed, "CAS_FAILED", "CAS_MISMATCH"},
+		{http.StatusPreconditionFailed, "", "CAS_MISMATCH"},
+		{http.StatusUnprocessableEntity, "", "VALIDATION_FAILED"},
+		{http.StatusServiceUnavailable, "", "AUTHORITY_UNAVAILABLE"},
+		// A caller-supplied catalogue code is preserved.
+		{http.StatusConflict, "IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_CONFLICT"},
+		{http.StatusBadRequest, "DRAFT_REQUIRED", "DRAFT_REQUIRED"},
+	}
+	for _, c := range cases {
+		rec := httptest.NewRecorder()
+		WriteProblem(rec, Problem{Status: c.status, Code: c.in})
+		var p Problem
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+			t.Fatalf("status %d: %v", c.status, err)
+		}
+		if p.Code != c.want {
+			t.Fatalf("status %d code %q = %q, want %q", c.status, c.in, p.Code, c.want)
+		}
+		if p.RequestID == "" && rec.Header().Get("X-Request-Id") != "" {
+			t.Fatalf("requestId not filled")
+		}
+	}
+}
