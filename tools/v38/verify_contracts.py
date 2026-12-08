@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Run response-capture tests and validate every captured response against
+the published OpenAPI schemas, in one gate.
+
+This is a control, not a suggestion. A response that has the right field names
+but the wrong allOf pairing (or an extra field under additionalProperties:false)
+passes ordinary field assertions. That is exactly why the schema check runs
+here against freshly captured real handler output, and why this script refuses
+to pass if any captured response is invalid.
+
+The set of tests to run is discovered from the dumpResponse calls in the v2
+handler tests: every test that captures a response belongs in the gate, so a
+newly added capture cannot be left unchecked.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def capture_tests(repo: Path) -> list[str]:
+    """Find test functions that call dumpResponse, so coverage cannot rot."""
+    tests: list[str] = []
+    for path in (repo / "internal/api/v2handler").glob("*_test.go"):
+        text = path.read_text()
+        # A dumpResponse call belongs to the nearest preceding func Test...
+        lines = text.splitlines()
+        current = None
+        for line in lines:
+            m = re.match(r"func (Test\w+)\(", line)
+            if m:
+                current = m.group(1)
+            if "dumpResponse(t," in line and current:
+                tests.append(current)
+    return sorted(set(tests))
+
+
+def main(repo: Path) -> int:
+    venv_python = Path("/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/venv/bin/python")
+    if not venv_python.exists():
+        print("CONTRACT_GATE_FAILED: venv python missing", file=sys.stderr)
+        return 1
+
+    tests = capture_tests(repo)
+    if not tests:
+        print("CONTRACT_GATE_FAILED: no tests capture responses", file=sys.stderr)
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="v38-responses-") as td:
+        env = dict(os.environ)
+        env["V38_RESPONSE_DUMP"] = td
+        env.setdefault("GOCACHE", "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/gocache")
+        env.setdefault("GOTMPDIR", "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/gotmp")
+
+        run = subprocess.run(
+            ["go", "test", "-mod=readonly", "-count=1", "./internal/api/v2handler/",
+             "-run", "^(" + "|".join(tests) + ")$"],
+            cwd=repo, env=env, capture_output=True, text=True)
+        if run.returncode != 0:
+            print(f"CONTRACT_GATE_FAILED: capture tests failed:\n{run.stdout[-1500:]}\n{run.stderr[-1500:]}",
+                  file=sys.stderr)
+            return 1
+
+        count = len(list(Path(td).glob("*.json")))
+        # Every capturing test should have produced a file; a test that stopped
+        # dumping would silently reduce coverage.
+        if count < len(tests):
+            print(f"CONTRACT_GATE_FAILED: {len(tests)} capturing tests produced only "
+                  f"{count} response files", file=sys.stderr)
+            return 1
+
+        check = subprocess.run(
+            [str(venv_python), str(Path(__file__).parent / "contract_check.py"),
+             str(repo / "design/goddi-v3.8/contracts/openapi.yaml"), td],
+            cwd=repo, capture_output=True, text=True)
+        sys.stdout.write(check.stdout)
+        sys.stderr.write(check.stderr)
+        if check.returncode != 0:
+            print("CONTRACT_GATE_FAILED: response schemas rejected", file=sys.stderr)
+            return 1
+
+    print(f"CONTRACT_GATE_OK: {len(tests)} capturing tests, {count} responses checked")
+    return 0
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("repo", type=Path)
+    sys.exit(main(ap.parse_args().repo.resolve()))

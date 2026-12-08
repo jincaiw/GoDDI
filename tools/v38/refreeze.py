@@ -48,6 +48,19 @@ def main(repo: Path, evidence: Path) -> int:
     sys.path.insert(0, str(HERE))
     from v38accept import candidate as candidate_mod
 
+    # The response-contract gate must pass before anything is re-frozen. A
+    # response with correct field names but a wrong allOf pairing passes unit
+    # tests and still violates the published contract; this gate is the only
+    # check that catches that class of defect.
+    gate = subprocess.run(
+        [sys.executable, str(HERE / "verify_contracts.py"), str(repo)],
+        cwd=repo, capture_output=True, text=True)
+    sys.stdout.write(gate.stdout)
+    sys.stderr.write(gate.stderr)
+    if gate.returncode != 0:
+        print("REFREEZE_FAILED: response contract gate did not pass", file=sys.stderr)
+        return 1
+
     binaries = build_binaries(repo, evidence)
     history = json.loads((evidence / "history-inventory.json").read_text())
     manifest = candidate_mod.candidate_manifest(
