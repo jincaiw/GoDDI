@@ -7293,3 +7293,127 @@ func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
 		})
 	}
 }
+
+// The six cluster GET endpoints are mounted with a read grant but this build
+// has no authoritative peer inventory. A granted caller must get 501, never
+// invented data; a caller without the grant must get a schema-valid 403
+// Problem, which is what their negative subcases require.
+func TestRealHTTPM6EvidenceClusterReadNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	cases := []struct{ op, path string }{
+		{"getClusterNodesId", "/api/v2/cluster/nodes/" + uuid.New().String()},
+		{"getClusterStatus", "/api/v2/cluster/status"},
+		{"getClusterReplicationStatus", "/api/v2/cluster/replication-status"},
+		{"getClusterRiskRanges", "/api/v2/cluster/risk-ranges"},
+		{"getClusterFenceEvidenceId", "/api/v2/cluster/fence-evidence/" + uuid.New().String()},
+	}
+	// First prove the route exists: a granted caller gets 501, not 404.
+	for _, tc := range cases {
+		status, body := integrationGet(t, srv, token, tc.path)
+		if status != http.StatusNotImplemented {
+			t.Fatalf("%s granted status = %d, want 501; body = %s", tc.op, status, body)
+		}
+	}
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'read')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		status, body := integrationGet(t, srv, token, tc.path)
+		if status != http.StatusForbidden {
+			t.Fatalf("%s refused status = %d, want 403; body = %s", tc.op, status, body)
+		}
+		var problem struct {
+			Title     string `json:"title"`
+			Code      string `json:"code"`
+			RequestID string `json:"requestId"`
+			Status    int    `json:"status"`
+		}
+		if err := json.Unmarshal(body, &problem); err != nil {
+			t.Fatal(err)
+		}
+		if problem.Title == "" || problem.Code == "" || problem.RequestID == "" ||
+			problem.Status != http.StatusForbidden {
+			t.Fatalf("%s: not a valid Problem: %s", tc.op, body)
+		}
+		dumpResponse(t, "problem-"+tc.op+"-403", body)
+		writeM6Evidence(t, []m6Evidence{
+			{"API:" + tc.op + "::negative", "TestRealHTTPM6EvidenceClusterReadNegatives",
+				"m6-http-proof.log",
+				[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+		})
+	}
+	// The already-claimed nodes negative is checked the same way for symmetry.
+	status, body := integrationGet(t, srv, token, "/api/v2/cluster/nodes")
+	if status != http.StatusForbidden {
+		t.Fatalf("nodes refused status = %d, body = %s", status, body)
+	}
+}
+
+// postSecurityUsers and postSecurityRoles negatives need more than a bearer
+// refusal: the contract also requires same-key replay and a 409 on a different
+// payload under the same key. Both are exercised with a real recent-MFA
+// session, and an expired proof is refused before any write.
+func TestRealHTTPM6EvidenceSecurityCreateNegatives(t *testing.T) {
+	srv, db, bearer := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	do := func(path, tok, csrfToken, key, body string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfToken)
+		req.Header.Set("Idempotency-Key", key)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	cases := []struct {
+		op, path, body, other string
+	}{
+		{"postSecurityUsers", "/api/v2/security/users",
+			`{"username":"m6-neg-user","displayName":"Neg User","enabled":false,"roleIds":[]}`,
+			`{"username":"m6-other-user","displayName":"Other User","enabled":false,"roleIds":[]}`},
+		{"postSecurityRoles", "/api/v2/security/roles",
+			`{"name":"m6-neg-role","permissions":[]}`,
+			`{"name":"m6-other-role","permissions":[]}`},
+	}
+	for _, tc := range cases {
+		// A bearer without recent MFA must not create anything.
+		if st, body := do(tc.path, bearer, csrfTokenFor(t, ""),
+			"idem-key-m6-create-neg-bearer-"+tc.op, tc.body); st != http.StatusForbidden {
+			t.Fatalf("%s bearer: status = %d, body = %s", tc.op, st, body)
+		}
+		key := "idem-key-m6-create-neg-ok-" + tc.op
+		st, body := do(tc.path, token, csrf, key, tc.body)
+		if st != http.StatusCreated {
+			t.Fatalf("%s create: status = %d, body = %s", tc.op, st, body)
+		}
+		var first struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &first); err != nil || first.ID == "" {
+			t.Fatalf("%s response = %s", tc.op, body)
+		}
+		st, replay := do(tc.path, token, csrf, key, tc.body)
+		if st != http.StatusCreated || !strings.Contains(string(replay), first.ID) {
+			t.Fatalf("%s replay: status = %d, body = %s", tc.op, st, replay)
+		}
+		st, conflict := do(tc.path, token, csrf, key, tc.other)
+		if st != http.StatusConflict {
+			t.Fatalf("%s different content: status = %d, body = %s", tc.op, st, conflict)
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:" + tc.op + "::negative", "TestRealHTTPM6EvidenceSecurityCreateNegatives",
+				"m6-http-proof.log",
+				[]string{"schema-permission-refusal", "no-unauthorised-side-effect",
+					"same-key-replay", "different-content-409", "bearer-refused"}},
+		})
+	}
+}

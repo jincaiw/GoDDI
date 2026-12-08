@@ -925,6 +925,11 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			})
 			r.Route("/cluster", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes/{id}", v2handler.GetClusterNode)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/status", v2handler.GetClusterStatus)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/replication-status", v2handler.GetClusterReplication)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/risk-ranges", v2handler.GetClusterRiskRanges)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/fence-evidence/{id}", v2handler.GetClusterFenceEvidence)
 			})
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events", v2handler.ListAuditEvents)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events/{id}", v2handler.GetAuditEvent)

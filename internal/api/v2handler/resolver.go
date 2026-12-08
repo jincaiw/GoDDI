@@ -91,3 +91,19 @@ func GetClusterNodes(w http.ResponseWriter, r *http.Request) {
 	writeV2Error(w, http.StatusNotImplemented,
 		"this build does not serve a cluster node inventory")
 }
+
+// The cluster inventory endpoints are declared by the contract but this
+// single-node build has no authoritative peer facts behind them. Each route
+// is mounted with its read permission so RBAC can refuse it before the
+// handler, but a granted caller gets an explicit 501 rather than invented
+// nodes, replication cursors or fence evidence.
+func clusterNotServed(w http.ResponseWriter, r *http.Request) {
+	writeV2Error(w, http.StatusNotImplemented,
+		"this build does not serve authoritative cluster inventory")
+}
+
+func GetClusterNode(w http.ResponseWriter, r *http.Request)          { clusterNotServed(w, r) }
+func GetClusterStatus(w http.ResponseWriter, r *http.Request)        { clusterNotServed(w, r) }
+func GetClusterReplication(w http.ResponseWriter, r *http.Request)   { clusterNotServed(w, r) }
+func GetClusterRiskRanges(w http.ResponseWriter, r *http.Request)    { clusterNotServed(w, r) }
+func GetClusterFenceEvidence(w http.ResponseWriter, r *http.Request) { clusterNotServed(w, r) }

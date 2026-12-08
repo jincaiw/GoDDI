@@ -4379,3 +4379,17 @@ SEC02/SEC04 的 7 个安全写端点此前 404：`patch/deleteSecurityUsersId`�
 **490 → 504**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 217 样本全部通过。
+
+## 1hx. V3.8 补齐 cluster 与安全创建的负例（2026-12-09，任务 task/v38-local-complete）
+
+- 5 个 cluster GET 端点此前未挂载，导致负例只能得到 404。现挂载所有契约路径，
+  带 settings:read 权限；被拒绝时返回 403 Problem，授权时返回显式 501，
+  **不编造节点/复制/fence 数据**。真实 HTTP 测试先验证 501 路由存在，
+  再撤销读权限验证 403。
+- `postSecurityUsers` / `postSecurityRoles` 的负例除 bearer 拒绝外还要求
+  同 key 重放、异内容 409。真实 HTTP 测试用近期 MFA session 证明这四点。
+
+契约样本 **217 → 222**，认领数 **292 → 299**，累计 PASS_LOCAL
+**504 → 511**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 222 样本全部通过。
