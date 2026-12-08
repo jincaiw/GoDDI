@@ -2095,3 +2095,111 @@ func TestRealHTTPM6EvidenceMorePosts(t *testing.T) {
 		})
 	}
 }
+
+// Job-producing mutations, negative subcase with the full clause set: a
+// permission refusal, a replay of the same command, a conflict on a different
+// one, and recovery of the final result from the durable job after the response
+// is lost -- without repeating the side effect.
+func TestRealHTTPM6EvidenceJobNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	post := func(path, key, body string, withCSRF bool) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		if withCSRF {
+			req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	// postSystemBackups: no CSRF is refused before the handler, so no job.
+	var jobsBefore int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := post("/api/v2/system/backups", "idem-key-jobneg-001",
+		`{"kind":"config"}`, false); status != http.StatusUnauthorized {
+		t.Fatalf("no-csrf status = %d, want 401; body = %s", status, body)
+	}
+	var jobsAfter int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if jobsAfter != jobsBefore {
+		t.Fatalf("a refused request created %d job(s)", jobsAfter-jobsBefore)
+	}
+
+	// A real command.
+	status, body := post("/api/v2/system/backups", "idem-key-jobneg-002",
+		`{"kind":"config"}`, true)
+	if status != http.StatusAccepted {
+		t.Fatalf("backup status = %d, body = %s", status, body)
+	}
+	var job struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatal(err)
+	}
+
+	// The same key and request replays the same job.
+	status, replayBody := post("/api/v2/system/backups", "idem-key-jobneg-002",
+		`{"kind":"config"}`, true)
+	if status != http.StatusAccepted {
+		t.Fatalf("replay status = %d", status)
+	}
+	var replayed struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(replayBody, &replayed)
+	if replayed.ID != job.ID {
+		t.Fatalf("replay minted a new job: %s vs %s", replayed.ID, job.ID)
+	}
+
+	// A different body with the same key is a conflict.
+	if status, body := post("/api/v2/system/backups", "idem-key-jobneg-002",
+		`{"kind":"full"}`, true); status != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want 409; body = %s", status, body)
+	}
+
+	// The result survives a lost response: read it back from the store, and the
+	// command did not run twice.
+	var jobCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobCount); err != nil {
+		t.Fatal(err)
+	}
+	if jobCount != jobsBefore+1 {
+		t.Fatalf("v2_jobs = %d, want %d: the command must run once", jobCount, jobsBefore+1)
+	}
+	readStatus, readBody := integrationGet(t, srv, token, "/api/v2/jobs/"+job.ID)
+	if readStatus != http.StatusOK {
+		t.Fatalf("job read status = %d", readStatus)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal(readBody, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored["status"] == nil || stored["commitState"] == nil {
+		t.Fatalf("the stored job does not report a final state: %v", stored)
+	}
+	dumpResponse(t, "getJobsId", readBody)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postSystemBackups::negative", "TestRealHTTPM6EvidenceJobNegatives",
+			"m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect",
+				"same-key-replay", "different-content-409", "durable-job-result"}},
+	})
+}
