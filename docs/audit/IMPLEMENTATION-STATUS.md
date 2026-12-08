@@ -3211,3 +3211,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **两处修正才让测试诚实**：backup handler 在未安装真实 manager 时返回 503，首版会「通过」路由却从未到达 handler；证据文件改为**合并而非覆盖**，第二个测试不会擦掉第一个的认领；`refreeze` 先清空，前一候选的认领不会残留。
 - **M6：474 BLOCKED_LOCAL + 4 PASS_LOCAL**；累计 PASS_LOCAL **216 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4874 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fi. V3.8 M6 再证 2 个子用例（含负例）（2026-12-08，任务 task/v38-local-complete）
+
+- `API:postSecurityUsers::positive`：真实请求 + schema 合规的 201 对象（**按契约必须 disabled**）+ 指名用户的审计行。
+- `API:postDnsCacheFlush::negative` 的**五个条款逐一断言而非假定**：无 CSRF 被拒且不建 job；真实命令成功；同 key 重放同一 job id；同 key 异请求 409；**最终结果从持久 job 存储读回**（如同响应已丢失）。
+- **M6：472 BLOCKED_LOCAL + 6 PASS_LOCAL**；累计 PASS_LOCAL **218 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4876 通过 / 0 失败 / 1 个 race-only 跳过**。
