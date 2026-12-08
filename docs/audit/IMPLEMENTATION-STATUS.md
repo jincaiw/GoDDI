@@ -4410,3 +4410,22 @@ upgrade/restore、import 等 terminal 仍需双机/授权/真实数据面，不�
 认领数 **299 → 303**，累计 PASS_LOCAL **511 → 515**。契约样本不变（222）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 222 样本全部通过。
+
+## 1hz. V3.8 修复 token 秘密二次泄露（2026-12-09，任务 task/v38-local-complete）
+
+安全审查发现我之前实现的 token 创建存在真实缺陷：同 key 重放通过
+`replayStoredMutation` 再次返回明文 token，而且幂等行里直接写入了含明文的
+完整响应。SPEC §211 要求「秘密只输出一次……重放返回 409
+SECRET_ALREADY_ISSUED」。
+
+修复：
+- 重放同 key 返回 409 Problem，code=SECRET_ALREADY_ISSUED；
+- 幂等行只保存 TokenInfo 元数据，不保存明文；
+- 真实 HTTP 测试断言重放无明文、幂等行无明文、元数据仍在行内。
+
+同时补强 token 负例：同 key 重放与异内容 409 均由近期 MFA session 实测。
+
+契约样本 **222 → 223**，认领数 **303 → 304**（R6-053::main），
+累计 PASS_LOCAL **515 → 516**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 223 样本全部通过。

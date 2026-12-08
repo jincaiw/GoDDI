@@ -413,7 +413,14 @@ func CreateSecurityToken(w http.ResponseWriter, r *http.Request) {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
-		replayStoredMutation(w, prior)
+		// A secret is shown exactly once. The idempotency row keeps only the
+		// metadata, never the cleartext; a retry proves the key but cannot
+		// reissue the credential.
+		v2contract.WriteProblem(w, v2contract.Problem{
+			Type: "about:blank", Title: "Conflict", Status: http.StatusConflict,
+			Code: "SECRET_ALREADY_ISSUED", RequestID: key,
+			Detail: "this idempotency key already issued a token; the secret cannot be replayed",
+		})
 		return
 	}
 	var body struct {
@@ -472,9 +479,11 @@ func CreateSecurityToken(w http.ResponseWriter, r *http.Request) {
 			ExpiresAt: expiry.UTC().Format(time.RFC3339), SourceCidrs: body.SourceCIDRs,
 		},
 	}
-	payload, err := json.Marshal(created)
+	// Persist metadata only. Writing `created` here would leave the cleartext
+	// token in v2_idempotency and defeat the one-time display guarantee.
+	payload, err := json.Marshal(created.Metadata)
 	if err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "encoding the token failed")
+		writeV2Error(w, http.StatusInternalServerError, "encoding the token metadata failed")
 		return
 	}
 	if err := saveIdempotent(db, boundScope(r, scope), key, digest,

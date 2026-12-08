@@ -7242,6 +7242,20 @@ func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
 		t.Fatalf("token response = %s", body)
 	}
 	dumpResponse(t, "postSecurityTokens", body)
+	// Same key must not reissue the secret, and different content under the
+	// same key must conflict.
+	st, replay, _ := do(http.MethodPost, "/api/v2/security/tokens", token, csrf,
+		"idem-key-m6-sec-mut-token", "",
+		`{"label":"sec-mut-token","scopes":["dns:read"],"expiresAt":"2030-01-01T00:00:00Z","sourceCidrs":[]}`)
+	if st != http.StatusConflict || strings.Contains(string(replay), created.Token) {
+		t.Fatalf("token replay: status = %d, body = %s", st, replay)
+	}
+	st, conflict, _ := do(http.MethodPost, "/api/v2/security/tokens", token, csrf,
+		"idem-key-m6-sec-mut-token", "",
+		`{"label":"other","scopes":[],"expiresAt":"2030-01-01T00:00:00Z","sourceCidrs":[]}`)
+	if st != http.StatusConflict {
+		t.Fatalf("token different content: status = %d, body = %s", st, conflict)
+	}
 
 	st, body, _ = do(http.MethodPost, "/api/v2/security/users/"+targetUser+"/provision",
 		token, csrf, "idem-key-m6-sec-mut-provision", "",
@@ -7281,6 +7295,10 @@ func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
 	} {
 		clauses := []string{"real-http-request", "schema-permission-refusal",
 			"no-unauthorised-side-effect", "audit-side-effect"}
+		if op == "postSecurityTokens" {
+			clauses = append(clauses, "one-time-secret", "same-key-replay",
+				"different-content-409")
+		}
 		if strings.HasPrefix(op, "patch") {
 			clauses = append(clauses, "draft-cas")
 		}
@@ -7619,5 +7637,78 @@ func TestRealHTTPM6EvidenceTerminalJobs(t *testing.T) {
 				"m6-http-proof.log",
 				[]string{"job-read-back", "terminal-status", "authority-row"}},
 		})
+	})
+}
+
+// R6-053: a token secret is displayed once. A same-key retry must be a
+// schema-valid 409 SECRET_ALREADY_ISSUED, and neither the HTTP response nor
+// the durable idempotency row may contain the cleartext.
+func TestRealHTTPM6EvidenceSecretIssuedOnce(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	body := `{"label":"one-shot","scopes":["dns:read"],"expiresAt":"2030-01-01T00:00:00Z","sourceCidrs":[]}`
+	post := func(key, payload string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/tokens",
+			strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Idempotency-Key", key)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	key := "idem-key-m6-secret-once"
+	st, created := post(key, body)
+	if st != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", st, created)
+	}
+	var first struct {
+		Token    string `json:"token"`
+		Metadata struct {
+			ID string `json:"id"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(created, &first); err != nil || first.Token == "" ||
+		first.Metadata.ID == "" {
+		t.Fatalf("created = %s", created)
+	}
+	st, replay := post(key, body)
+	if st != http.StatusConflict {
+		t.Fatalf("replay status = %d, want 409; body = %s", st, replay)
+	}
+	var problem struct {
+		Status int    `json:"status"`
+		Code   string `json:"code"`
+	}
+	if err := json.Unmarshal(replay, &problem); err != nil || problem.Status !=
+		http.StatusConflict || problem.Code != "SECRET_ALREADY_ISSUED" {
+		t.Fatalf("replay problem = %s", replay)
+	}
+	if strings.Contains(string(replay), first.Token) {
+		t.Fatal("the replay response leaked the token")
+	}
+	dumpResponse(t, "problem-postSecurityTokens-409", replay)
+	var stored string
+	if err := db.QueryRow(`SELECT response FROM v2_idempotency
+		WHERE scope LIKE '%post-security-tokens%' AND key = ?`, key).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stored, first.Token) {
+		t.Fatal("the idempotency row leaked the token")
+	}
+	if !strings.Contains(stored, first.Metadata.ID) {
+		t.Fatalf("the idempotency row lost the token metadata: %s", stored)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-053::main", "TestRealHTTPM6EvidenceSecretIssuedOnce", "m6-http-proof.log",
+			[]string{"one-time-secret", "same-key-replay", "no-secret-in-idempotency"}},
 	})
 }
