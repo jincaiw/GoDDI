@@ -1,10 +1,14 @@
 package v2handler
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,17 +28,62 @@ type idempotentResult struct {
 
 // findIdempotent reads a previous result for a key. A key that was never seen
 // returns (nil, nil).
-func findIdempotent(db *sql.DB, scope, key string) (*idempotentResult, error) {
+// requestDigest binds an idempotency key to the request it first saw. The
+// contract's digestCovers include the canonical body and query; draft Cas and
+// artifact digests are folded in by the caller when they apply. A byte-exact
+// body is sufficient for JSON mutations here because canonical form differences
+// that change meaning also change the bytes.
+func requestDigest(r *http.Request, extra ...string) string {
+	h := sha256.New()
+	var query string
+	if r.URL != nil {
+		query = r.URL.RawQuery
+	}
+	_, _ = io.WriteString(h, r.Method+"\n"+query+"\n")
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err == nil {
+			_, _ = h.Write(body)
+			// Restore the body so the handler can still decode it.
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+	}
+	for _, e := range extra {
+		_, _ = io.WriteString(h, "\n"+e)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// idempotencyConflict is returned when a key is reused with a different
+// request. It maps to the contract's 409 IDEMPOTENCY_CONFLICT.
+func idempotencyConflict() error {
+	return &v2contract.FieldError{
+		Type: "about:blank", Status: http.StatusConflict,
+		Code: "IDEMPOTENCY_CONFLICT", Field: "Idempotency-Key",
+		Detail: "this key was already used with a different request",
+	}
+}
+
+// findIdempotent looks up a prior result. When digest is non-empty and the
+// stored record has a different digest, replay must be refused: returning the
+// old answer would tell the client its new command succeeded when it did not.
+// Old rows with a NULL digest are legacy and cannot be compared, so they are
+// returned as ordinary replays rather than rejected on missing data.
+func findIdempotent(db *sql.DB, scope, key, digest string) (*idempotentResult, error) {
 	var status int
 	var body []byte
+	var stored sql.NullString
 	err := db.QueryRow(
-		`SELECT status, response FROM v2_idempotency WHERE scope = ? AND key = ?`,
-		scope, key).Scan(&status, &body)
+		`SELECT status, response, request_digest FROM v2_idempotency WHERE scope = ? AND key = ?`,
+		scope, key).Scan(&status, &body, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if digest != "" && stored.Valid && stored.String != digest {
+		return nil, idempotencyConflict()
 	}
 	return &idempotentResult{Status: status, Body: body}, nil
 }
@@ -42,11 +91,11 @@ func findIdempotent(db *sql.DB, scope, key string) (*idempotentResult, error) {
 // saveIdempotent records a result. A concurrent retry that saved first keeps
 // its result: the INSERT is a no-op on conflict, so both callers return the
 // same answer and the command ran once.
-func saveIdempotent(db *sql.DB, scope, key string, status int, body []byte) error {
+func saveIdempotent(db *sql.DB, scope, key, digest string, status int, body []byte) error {
 	_, err := db.Exec(`
-		INSERT INTO v2_idempotency (scope, key, status, response)
-		VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO NOTHING`,
-		scope, key, status, body)
+		INSERT INTO v2_idempotency (scope, key, status, response, request_digest)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope, key) DO NOTHING`,
+		scope, key, status, body, digest)
 	return err
 }
 
@@ -79,8 +128,9 @@ func CreateDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope := "post-config-drafts"
-	if prior, err := findIdempotent(db, scope, key); err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "reading the idempotency record failed")
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -123,7 +173,7 @@ func CreateDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the draft failed")
 		return
 	}
-	if err := saveIdempotent(db, scope, key, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "recording the idempotency key failed")
 		return
 	}

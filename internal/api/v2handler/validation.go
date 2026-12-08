@@ -68,8 +68,9 @@ func ValidateDraft(w http.ResponseWriter, r *http.Request) {
 	// A retry with the same key must return the same validation, not mint a
 	// second credential for the same cut.
 	scope := "post-config-validate"
-	if prior, err := findIdempotent(svc.DB(), scope, key); err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "reading the idempotency record failed")
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(svc.DB(), scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -120,7 +121,7 @@ func ValidateDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the validation failed")
 		return
 	}
-	if err := saveIdempotent(svc.DB(), scope, key, http.StatusOK, payload); err != nil {
+	if err := saveIdempotent(svc.DB(), scope, key, digest, http.StatusOK, payload); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "recording the idempotency key failed")
 		return
 	}
