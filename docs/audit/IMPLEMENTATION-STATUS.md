@@ -3110,3 +3110,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - resolver 值得单独说明：响应有多个可选字段（allowedCidrs/dnssecValidation/cacheEntries/serveStale），**合法子集**与「类型错误/多字段」的区别是字段存在断言看不见的，schema 校验能区分。
 - **本轮无新操作**（纯质量加固）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**；契约门禁 **47/47**。
+
+## 1f5. V3.8 真实 HTTP 契约集成测试（2026-12-08，任务 task/v38-local-complete）
+
+- `v2handler` 测试直接调 handler + recorder，**证明不了路由已挂载、权限矩阵放行、响应穿过中间件链**。M6 的 `API:*::positive` 子用例要求的正是：真实请求 + 隔离真实数据 + 响应 schema + 审计副作用。
+- 新测试构建**真实 router**（按 main 的方式安装 DNS/IPAM/system 服务容器）、签发真实 token、经 loopback 发真实 HTTP。
+- **首个运行发现一个假阳性**：「无权限 403」测试**通过的原因不对**——DNS 服务未初始化，handler 返回 503，权限检查根本没跑。安装容器后断言才真实。**因另一个守卫触发而通过的测试比没有测试更糟。**
+- CSRF 令牌按生产派生复算而非关闭校验，故变更测试走真实中间件。
+- **4 个测试全通过**：schema 合规、401、403、审计行写入。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4859 通过 / 0 失败 / 1 个 race-only 跳过**。
