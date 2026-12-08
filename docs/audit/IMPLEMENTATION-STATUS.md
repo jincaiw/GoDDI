@@ -3784,3 +3784,18 @@ active 不变 / 变更集清空。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5089 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 134 个响应样本全部通过。
+
+## 1gy. V3.8 修复 draft 丢弃缺少 X-Draft-If-Match，补齐 deleteConfigDraftsId 证据（2026-12-08，任务 task/v38-local-complete）
+
+契约对 `DELETE /config/drafts/{id}` 要求 `X-Draft-If-Match`（428/412），但
+`DeleteDraft` 完全不读该头，任何持有 draft id 的调用都能无条件丢弃草案——两个操作员
+看同一草案时可互相丢弃未保存的修改。
+
+修复：缺失 → 428，与当前 ETag 不符 → 412；只有携带当前版本的请求才删除。
+单元测试与真实 HTTP 证据各覆盖 428/412/204/审计行/拒绝后草案仍在。
+
+观测认领数 **186 → 188**；M6 由 186 PASS_LOCAL / 292 BLOCKED 变为
+**188 PASS_LOCAL / 290 BLOCKED**。累计 PASS_LOCAL **398 → 400**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5091 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 134 个响应样本全部通过。

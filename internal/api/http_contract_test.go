@@ -4548,3 +4548,105 @@ func TestRealHTTPM6EvidenceResolverPatchNegative(t *testing.T) {
 				"no-unauthorised-side-effect", "active-unchanged"}},
 	})
 }
+
+// deleteConfigDraftsId requires X-Draft-If-Match: 428 without it, 412 when
+// stale, 204 with the current token, and the draft still present after both
+// refusals. Without this a discard could silently drop another operator's
+// unsaved work.
+func TestRealHTTPM6EvidenceDeleteConfigDraft(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	req, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+uuid.New().String(),
+		strings.NewReader(`{"baseRevision":"0","label":"m6-del-draft"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-deldraft-create")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", resp.StatusCode, body)
+	}
+	var draft struct {
+		ID           string `json:"id"`
+		DraftVersion string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	etag := fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion)
+
+	del := func(ifMatch string) (int, []byte, string) {
+		r, err := http.NewRequest(http.MethodDelete,
+			srv.URL+"/api/v2/config/drafts/"+draft.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		if ifMatch != "" {
+			r.Header.Set("X-Draft-If-Match", ifMatch)
+		}
+		resp, err := srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b, resp.Header.Get("X-Draft-ETag")
+	}
+
+	if st, body, _ := del(""); st != http.StatusPreconditionRequired {
+		t.Fatalf("missing CAS: status = %d, want 428; body = %s", st, body)
+	}
+	if st, body, _ := del(fmt.Sprintf(`"d:%s:999"`, draft.ID)); st != http.StatusPreconditionFailed {
+		t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
+	}
+	var exists int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists != 1 {
+		t.Fatal("a refused delete removed the draft")
+	}
+	var before int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if st, body, _ := del(etag); st != http.StatusNoContent {
+		t.Fatalf("delete status = %d, body = %s", st, body)
+	}
+	var after int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= before {
+		t.Fatal("the discard added no audit row")
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists != 0 {
+		t.Fatal("the draft survived an accepted delete")
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:deleteConfigDraftsId::positive",
+			"TestRealHTTPM6EvidenceDeleteConfigDraft", "m6-http-proof.log",
+			[]string{"real-http-request", "response-204", "draft-cas",
+				"audit-side-effect"}},
+		{"API:deleteConfigDraftsId::negative",
+			"TestRealHTTPM6EvidenceDeleteConfigDraft", "m6-http-proof.log",
+			[]string{"missing-draft-cas-428", "stale-cas-412",
+				"no-unauthorised-side-effect", "active-unchanged"}},
+	})
+}

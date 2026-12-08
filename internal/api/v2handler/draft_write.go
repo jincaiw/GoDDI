@@ -251,6 +251,26 @@ func DeleteDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "draft id must be a UUID")
 		return
 	}
+	// The contract requires X-Draft-If-Match on this operation. Discarding a
+	// draft is unconditional otherwise: two operators looking at the same draft
+	// could both delete it, and one would silently discard the other's
+	// unsaved work. The CAS makes the discard name the version it saw.
+	etag := strings.TrimSpace(r.Header.Get("X-Draft-If-Match"))
+	if etag == "" {
+		writeV2Error(w, http.StatusPreconditionRequired,
+			"discarding a draft must carry the version it was read at")
+		return
+	}
+	d, err := svc.Get(id)
+	if err != nil {
+		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	if etag != d.ETag() {
+		writeV2Error(w, http.StatusPreconditionFailed,
+			"the draft changed since it was read; re-read its ETag")
+		return
+	}
 	if err := svc.Delete(id); err != nil {
 		if errors.Is(err, configdraft.ErrAlreadyPublished) {
 			writeV2Error(w, http.StatusConflict, err.Error())
