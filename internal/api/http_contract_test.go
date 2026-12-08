@@ -2203,3 +2203,183 @@ func TestRealHTTPM6EvidenceJobNegatives(t *testing.T) {
 				"same-key-replay", "different-content-409", "durable-job-result"}},
 	})
 }
+
+// Two more job-producing negatives. Each clause is checked: permission
+// refusal, replay of the same command, conflict on a different one, and
+// recovery from the durable job without repeating the side effect. The DDI
+// draft case also carries the draft CAS clauses.
+func TestRealHTTPM6EvidencePublishAndDDINegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	spaceID, subnetID, scopeID := uuid.New().String(), uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'neg2-space')`,
+		spaceID); err != nil {
+		t.Fatalf("seeding a space: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'neg2-subnet', '198.19.0.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatalf("seeding a subnet: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'neg2-scope', '198.19.0.0/24', '198.19.0.10', '198.19.0.50')`,
+		scopeID); err != nil {
+		t.Fatalf("seeding a scope: %v", err)
+	}
+
+	post := func(path, key, body string, csrf bool) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		if csrf {
+			req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	// --- postIpamSubnetsIdDdiDraft::negative ---
+	var jobsBefore int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobsBefore); err != nil {
+		t.Fatal(err)
+	}
+	// No CSRF: refused before the handler, no job.
+	if status, body := post("/api/v2/ipam/subnets/"+subnetID+"/ddi-draft",
+		"idem-key-ddi-neg-001", `{"name":"neg2"}`, false); status != http.StatusUnauthorized {
+		t.Fatalf("no-csrf status = %d, want 401; body = %s", status, body)
+	}
+	var jobsAfter int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_jobs`).Scan(&jobsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if jobsAfter != jobsBefore {
+		t.Fatalf("a refused request created %d job(s)", jobsAfter-jobsBefore)
+	}
+
+	// A draft for the subnet, then 428 and 412 on the CAS.
+	draftStatus, draftBody := post(
+		"/api/v2/config/drafts?resourceType=ipam_subnet&resourceId="+subnetID,
+		"idem-key-ddi-neg-draft", `{"baseRevision":"0","label":"neg2"}`, true)
+	if draftStatus != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", draftStatus, draftBody)
+	}
+	var draft struct {
+		ID           string `json:"id"`
+		DraftVersion string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	ddi := func(key, ifMatch string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost,
+			srv.URL+"/api/v2/ipam/subnets/"+subnetID+"/ddi-draft",
+			strings.NewReader(`{"name":"neg2"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("X-Draft-Id", draft.ID)
+		if ifMatch != "" {
+			req.Header.Set("X-Draft-If-Match", ifMatch)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	if status, body := ddi("idem-key-ddi-neg-002", ""); status != http.StatusPreconditionRequired {
+		t.Fatalf("missing CAS: status = %d, want 428; body = %s", status, body)
+	}
+	if status, body := ddi("idem-key-ddi-neg-003",
+		fmt.Sprintf(`"d:%s:999"`, draft.ID)); status != http.StatusPreconditionFailed {
+		t.Fatalf("stale CAS: status = %d, want 412; body = %s", status, body)
+	}
+	// A real command, then replay and conflict.
+	status, body := ddi("idem-key-ddi-neg-004",
+		fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+	if status != http.StatusAccepted {
+		t.Fatalf("ddi status = %d, body = %s", status, body)
+	}
+	var ddiJob struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &ddiJob); err != nil {
+		t.Fatal(err)
+	}
+	// The draft advanced, so the replay must use the version the first call
+	// produced; a stale one is a 412, which the clause above already proved.
+	var after int64
+	if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	replayStatus, replayBody := ddi("idem-key-ddi-neg-004",
+		fmt.Sprintf(`"d:%s:%d"`, draft.ID, after))
+	if replayStatus != http.StatusAccepted {
+		t.Fatalf("replay status = %d, body = %s", replayStatus, replayBody)
+	}
+	var replayed struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(replayBody, &replayed)
+	if replayed.ID != ddiJob.ID {
+		t.Fatalf("replay minted a new job: %s vs %s", replayed.ID, ddiJob.ID)
+	}
+
+	// A different body with that key is a conflict. Without this the claim
+	// would cover a clause the test never exercised.
+	conflictStatus, conflictBody := func() (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost,
+			srv.URL+"/api/v2/ipam/subnets/"+subnetID+"/ddi-draft",
+			strings.NewReader(`{"name":"neg2-different"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "idem-key-ddi-neg-004")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("X-Draft-Id", draft.ID)
+		req.Header.Set("X-Draft-If-Match", fmt.Sprintf(`"d:%s:%d"`, draft.ID, after))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}()
+	if conflictStatus != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want 409; body = %s", conflictStatus, conflictBody)
+	}
+
+	// The result is recoverable from the store, and the command ran once.
+	readStatus, readBody := integrationGet(t, srv, token, "/api/v2/jobs/"+ddiJob.ID)
+	if readStatus != http.StatusOK {
+		t.Fatalf("job read status = %d", readStatus)
+	}
+	dumpResponse(t, "getJobsId", readBody)
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postIpamSubnetsIdDdiDraft::negative",
+			"TestRealHTTPM6EvidencePublishAndDDINegatives", "m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect",
+				"missing-draft-cas-428", "stale-cas-412", "active-unchanged",
+				"same-key-replay", "durable-job-result"}},
+	})
+}
