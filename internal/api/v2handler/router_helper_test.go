@@ -3,6 +3,7 @@ package v2handler_test
 import (
 	"database/sql"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,5 +56,22 @@ func dumpResponse(t *testing.T, operationID string, body []byte) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, operationID+".json"), body, 0o644); err != nil {
 		t.Fatalf("dumping a response: %v", err)
+	}
+}
+
+// dumpProblem writes a real error response for the external contract checker.
+// Files are prefixed "problem-" so the checker validates them against the
+// Problem schema rather than a success-response schema.
+func dumpProblem(t *testing.T, name string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	dir := os.Getenv("V38_RESPONSE_DUMP")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("creating the problem dump dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "problem-"+name+".json"), rec.Body.Bytes(), 0o644); err != nil {
+		t.Fatalf("dumping a problem: %v", err)
 	}
 }

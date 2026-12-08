@@ -25,18 +25,18 @@ from pathlib import Path
 
 
 def capture_tests(repo: Path) -> list[str]:
-    """Find test functions that call dumpResponse, so coverage cannot rot."""
+    """Find test functions that capture responses, so coverage cannot rot."""
     tests: list[str] = []
     for pkg in [repo / "internal/api/v2handler", repo / "internal/api"]:
       for path in pkg.glob("*_test.go"):
         text = path.read_text()
-        # A dumpResponse call belongs to the nearest preceding func Test...
+        # A capture call belongs to the nearest preceding func Test...
         current = None
         for line in text.splitlines():
             m = re.match(r"func (Test\w+)\(", line)
             if m:
                 current = m.group(1)
-            if "dumpResponse(t," in line and current:
+            if ("dumpResponse(t," in line or "dumpProblem(t," in line) and current:
                 tests.append(current)
     return sorted(set(tests))
 
@@ -79,8 +79,11 @@ def main(repo: Path) -> int:
         expected = set()
         for path in packages:
             for src in path.glob("*_test.go"):
-                for m in re.finditer(r'dumpResponse\(t, "([^"]+)"', src.read_text()):
-                    expected.add(m.group(1))
+                for kind, m in re.findall(
+                        r'dump(Response|Problem)\(t, "([^"]+)"', src.read_text()):
+                    # dumpProblem prefixes the file name so the checker applies
+                    # the Problem schema rather than the success schema.
+                    expected.add(("problem-" if kind == "Problem" else "") + m)
         missing = expected - captured
         if missing:
             print(f"CONTRACT_GATE_FAILED: no response captured for {sorted(missing)}",

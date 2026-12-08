@@ -55,6 +55,7 @@ func TestCreateDraftIdempotencyConflict(t *testing.T) {
 	if conflict.Code != http.StatusConflict {
 		t.Fatalf("conflict status = %d, want 409; body = %s", conflict.Code, conflict.Body.String())
 	}
+	dumpProblem(t, "postConfigDrafts-409", conflict)
 	var problem struct {
 		Code string `json:"code"`
 	}

@@ -68,8 +68,26 @@ def main(spec: Path, samples: Path) -> int:
         return 0
     checked, failed, unknown = 0, [], []
     checked_ids = {p.stem for p in samples.glob("*.json")}
+    problem_schema = schemas.get("Problem")
     for op in sorted(checked_ids):
         sample = samples / f"{op}.json"
+        # Error responses are named problem-<operation>-<status>. They must
+        # satisfy the Problem schema, not the operation's success schema. A
+        # Problem missing code or requestId is a contract violation even when
+        # the HTTP status is right.
+        if op.startswith("problem-"):
+            if not problem_schema:
+                unknown.append(f"{op}: Problem schema is not in openapi.yaml")
+                continue
+            schema = problem_schema
+            body = json.loads(sample.read_text())
+            errors = sorted(Draft202012Validator(schema).iter_errors(body),
+                            key=lambda e: list(e.path))
+            checked += 1
+            if errors:
+                failed.append(f"{op}: {len(errors)} Problem error(s): "
+                              + errors[0].message[:200])
+            continue
         raw = response_schemas.get(op)
         if not raw:
             unknown.append(f"{op}: no success response schema in openapi.yaml")

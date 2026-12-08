@@ -25,6 +25,7 @@ func TestAuthSessionRefusesATokenWithoutASession(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", rec.Code)
 	}
+	dumpProblem(t, "getAuthSession-403", rec)
 }
 
 func TestAuthSessionReturnsTheAuthenticatedState(t *testing.T) {

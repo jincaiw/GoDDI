@@ -56,4 +56,5 @@ func TestDeleteSecurityTokenNotFound(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
 	}
+	dumpProblem(t, "deleteSecurityTokensId-404", rec)
 }
