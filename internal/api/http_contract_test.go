@@ -3452,6 +3452,33 @@ func TestRealHTTPM6EvidenceResourceCASMutations(t *testing.T) {
 			id, _ := obj["id"].(string)
 			rev, _ := obj["revision"].(string)
 
+			// A retry with the same key and body replays the recorded response;
+			// the same key with different content is a 409. Neither creates a
+			// second row. The digest also covers the idempotency key's scope,
+			// so both calls carry the same key used for the create.
+			replayKey := "idem-key-m6-cas-create-" + tc.createOp
+			st2, replay := call(http.MethodPost, tc.path, replayKey, tc.body, "")
+			if st2 != http.StatusCreated {
+				t.Fatalf("replay status = %d, body = %s", st2, replay)
+			}
+			var replayObj map[string]any
+			if err := json.Unmarshal(replay, &replayObj); err != nil {
+				t.Fatal(err)
+			}
+			if replayObj["id"] != id {
+				t.Fatalf("replay minted a second resource: %v vs %s", replayObj["id"], id)
+			}
+			if st2, body := call(http.MethodPost, tc.path, replayKey,
+				`{"name":"m6-cas-different"}`, ""); st2 != http.StatusConflict {
+				t.Fatalf("same key with different content: status = %d, want 409; body = %s",
+					st2, body)
+			}
+			var count int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM `+tc.liveTable+` WHERE name = ?`,
+				tc.liveName).Scan(&count); err != nil || count != 1 {
+				t.Fatalf("create ran more than once: count = %d, error = %v", count, err)
+			}
+
 			var before int
 			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
 				t.Fatal(err)
@@ -3517,6 +3544,15 @@ func TestRealHTTPM6EvidenceResourceCASMutations(t *testing.T) {
 			}
 
 			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.createOp + "::positive",
+					"TestRealHTTPM6EvidenceResourceCASMutations/" + tc.createOp,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+				{"API:" + tc.createOp + "::negative",
+					"TestRealHTTPM6EvidenceResourceCASMutations/" + tc.createOp,
+					"m6-http-proof.log",
+					[]string{"same-key-replay", "different-content-409",
+						"no-unauthorised-side-effect"}},
 				{"API:" + tc.patchOp + "::positive",
 					"TestRealHTTPM6EvidenceResourceCASMutations/" + tc.patchOp,
 					"m6-http-proof.log",

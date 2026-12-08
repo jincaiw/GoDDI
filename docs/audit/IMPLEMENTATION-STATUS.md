@@ -3682,3 +3682,14 @@ DELETE/PATCH 负例补真实 HTTP 证据（共 12 个子用例）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5041 通过 / 0 失败 / 1 个 race-only 跳过**。
 候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。
+
+## 1gs. V3.8 补齐两个非草案资源的 POST 正反证据（2026-12-08，任务 task/v38-local-complete）
+
+在 §1gr 的 CAS 证据测试中扩展 POST 路径：同一 key 与相同请求体重放同一逻辑命令、
+不同内容返回 409、表中只有一行。认领 `postIpamAssets` 与
+`postSystemNotificationRoutes` 各 positive/negative 共 4 个子用例。
+
+观测认领数 **127 → 131**；M6 由 127 PASS_LOCAL / 351 BLOCKED 变为
+**131 PASS_LOCAL / 347 BLOCKED**。累计 PASS_LOCAL **339 → 343**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5041 通过 / 0 失败 / 1 个 race-only 跳过**。
