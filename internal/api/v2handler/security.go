@@ -356,13 +356,23 @@ func GetSecurityRole(w http.ResponseWriter, r *http.Request) {
 // it would leave the operator believing a role grants access it does not.
 // The write is audited with the real actor from the session context.
 func CreateSecurityRole(w http.ResponseWriter, r *http.Request) {
-	if _, err := v2contract.IdempotencyKey(r); err != nil {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	db, ok := controlDB()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	scope := "post-security-roles"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredMutation(w, prior)
 		return
 	}
 	var body struct {
@@ -454,6 +464,15 @@ func CreateSecurityRole(w http.ResponseWriter, r *http.Request) {
 		Name: body.Name, Permissions: granted, ResourceScopes: []string{},
 		ID: id, Revision: "0",
 	}
+	payload, err := json.Marshal(role)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the role failed")
+		return
+	}
+	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	}
 	writeV2JSON(w, http.StatusCreated, role)
 }
 
@@ -470,13 +489,23 @@ const unprovisionableHash = "!unprovisioned-v2-user"
 // resolved before the write so a user is never left with a grant to a role
 // that does not exist.
 func CreateSecurityUser(w http.ResponseWriter, r *http.Request) {
-	if _, err := v2contract.IdempotencyKey(r); err != nil {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	db, ok := controlDB()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "system services are not initialized")
+		return
+	}
+	scope := "post-security-users"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredMutation(w, prior)
 		return
 	}
 	var body struct {
@@ -569,6 +598,15 @@ func CreateSecurityUser(w http.ResponseWriter, r *http.Request) {
 	u := SecurityUser{
 		Username: body.Username, DisplayName: body.DisplayName,
 		Enabled: false, RoleIDs: roles, ID: id, Revision: "0",
+	}
+	payload, err := json.Marshal(u)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the user failed")
+		return
+	}
+	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
 	}
 	writeV2JSON(w, http.StatusCreated, u)
 }

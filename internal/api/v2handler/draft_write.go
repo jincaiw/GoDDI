@@ -314,3 +314,13 @@ func replayStoredJob(w http.ResponseWriter, prior *idempotentResult) {
 	w.WriteHeader(prior.Status)
 	_, _ = w.Write(prior.Body)
 }
+
+// replayStoredMutation writes a cached successful response that has no job
+// Location to rebuild. Used by object-creating mutations such as security user
+// and role creation, whose 201 body is the object itself.
+func replayStoredMutation(w http.ResponseWriter, prior *idempotentResult) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Idempotency-Replayed", "true")
+	w.WriteHeader(prior.Status)
+	_, _ = w.Write(prior.Body)
+}
