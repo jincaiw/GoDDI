@@ -7988,3 +7988,241 @@ func TestRealHTTPM6EvidenceMainSecurityAssertions(t *testing.T) {
 			"m6-http-proof.log", []string{"same-job-id", "single-authority-write"}},
 	})
 }
+
+// More main-gate assertions that are observable here: a caller cannot change
+// another caller's resource, a stale CAS leaves the original untouched, a
+// failed authorization is a complete Problem, and a durable-but-uncommitted
+// import job stays reconciling instead of being falsely marked failed.
+func TestRealHTTPM6EvidenceMainIntegrityAssertions(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	authToken, csrf := recentMFABearer(t, db)
+
+	// R6-045: owner isolation on artifacts is not just metadata; the content
+	// endpoint refuses a second principal with the same role.
+	payload := []byte("main-gate artifact\n")
+	sum := sha256.Sum256(payload)
+	var ownerID, roleID string
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'it-user'`).Scan(&ownerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT role_id FROM user_roles WHERE user_id = ? LIMIT 1`,
+		ownerID).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	upload := func(tok, c string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/system/artifacts",
+			bytes.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-CSRF-Token", c)
+		req.Header.Set("Idempotency-Key", "idem-key-m6-main-integrity-artifact")
+		req.Header.Set("X-Artifact-Kind", "diagnostic")
+		req.Header.Set("X-Content-SHA256", hex.EncodeToString(sum[:]))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, created := upload(authToken, csrf)
+	if st != http.StatusCreated {
+		t.Fatalf("artifact upload = %s", created)
+	}
+	var artifact struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &artifact); err != nil {
+		t.Fatal(err)
+	}
+	otherID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users (id,username,password_hash,display_name,enabled)
+		VALUES (?, 'main-other', 'h', 'Other', 1)`, otherID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id,role_id) VALUES (?, ?)`,
+		otherID, roleID); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherToken, err := jwtMgr.GenerateToken(otherID, "main-other", []string{roleID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, denied := integrationGet(t, srv, otherToken,
+		"/api/v2/system/artifacts/"+artifact.ID+"/content")
+	if st != http.StatusForbidden {
+		t.Fatalf("cross-user artifact status = %d, body = %s", st, denied)
+	}
+	if strings.Contains(string(denied), string(payload)) {
+		t.Fatal("a denied read returned artifact bytes")
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-045::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log", []string{"idor-refused", "no-content-leak"}},
+	})
+
+	// R6-043: a stale CAS on a security mutation leaves the original object
+	// untouched.
+	target := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled,revision)
+		VALUES (?, 'main-cas-user', 'h', 'Original', 0, 1)`, target); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(etag string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPatch, srv.URL+"/api/v2/security/users/"+target,
+			strings.NewReader(`{"displayName":"Changed"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+authToken)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("If-Match", etag)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, stale := patch(`"r:99"`)
+	if st != http.StatusPreconditionFailed {
+		t.Fatalf("stale CAS status = %d, body = %s", st, stale)
+	}
+	var display string
+	if err := db.QueryRow(`SELECT display_name FROM users WHERE id = ?`, target).
+		Scan(&display); err != nil || display != "Original" {
+		t.Fatalf("stale CAS changed user: %q (%v)", display, err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-043::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log", []string{"stale-cas-412", "original-unchanged"}},
+	})
+
+	// R8-041: a refused artifact read does not leak metadata or bytes and
+	// carries a complete Problem.
+	var p struct {
+		Type      string `json:"type"`
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(denied, &p); err != nil || p.Type == "" || p.Title == "" ||
+		p.Status != http.StatusForbidden || p.Code == "" || p.RequestID == "" {
+		t.Fatalf("artifact refusal problem = %s", denied)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R8-041::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log",
+			[]string{"refusal-403", "no-result-leak"}},
+	})
+
+	// R8-040: an import that is durably accepted but not applied stays
+	// reconciling/unknown. It must not be reported as failed just because the
+	// data plane has not acknowledged it.
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id,name) VALUES (?, 'main-recon-space')`,
+		spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id,space_id,name,cidr,kind)
+		VALUES (?, ?, 'main-recon', '203.0.113.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=ipam_subnet&resourceId="+subnetID,
+		strings.NewReader(`{"baseRevision":"0","label":"main-recon"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq.Header.Set("Authorization", "Bearer "+token)
+	draftReq.Header.Set("Content-Type", "application/json")
+	draftReq.Header.Set("Idempotency-Key", "idem-key-m6-main-recon-draft")
+	draftReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	dresp, err := srv.Client().Do(draftReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft = %s", dbody)
+	}
+	var draft struct {
+		ID      string `json:"id"`
+		Version string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(dbody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	previewReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/ipam/import-preview",
+		strings.NewReader(`{"csvText":"203.0.113.10,host\n","spaceId":"`+spaceID+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewReq.Header.Set("Authorization", "Bearer "+token)
+	previewReq.Header.Set("Content-Type", "application/json")
+	previewReq.Header.Set("Idempotency-Key", "idem-key-m6-main-recon-preview")
+	previewReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	previewReq.Header.Set("X-Draft-Id", draft.ID)
+	previewReq.Header.Set("X-Draft-If-Match", `"d:`+draft.ID+`:`+draft.Version+`"`)
+	pr, err := srv.Client().Do(previewReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prBody, _ := io.ReadAll(io.LimitReader(pr.Body, 1<<20))
+	pr.Body.Close()
+	if pr.StatusCode != http.StatusOK {
+		t.Fatalf("preview = %s", prBody)
+	}
+	importReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/ipam/import",
+		strings.NewReader(`{"csvText":"203.0.113.10,host\n","spaceId":"`+spaceID+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	importReq.Header.Set("Authorization", "Bearer "+token)
+	importReq.Header.Set("Content-Type", "application/json")
+	importReq.Header.Set("Idempotency-Key", "idem-key-m6-main-recon-import")
+	importReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	importReq.Header.Set("X-Draft-Id", draft.ID)
+	importReq.Header.Set("X-Draft-If-Match", `"d:`+draft.ID+`:`+draft.Version+`"`)
+	ir, err := srv.Client().Do(importReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	irBody, _ := io.ReadAll(io.LimitReader(ir.Body, 1<<20))
+	ir.Body.Close()
+	if ir.StatusCode != http.StatusAccepted {
+		t.Fatalf("import = %s", irBody)
+	}
+	var job struct {
+		ID          string `json:"id"`
+		Status      string `json:"status"`
+		CommitState string `json:"commitState"`
+		Result      any    `json:"result"`
+		Problem     any    `json:"problem"`
+	}
+	if err := json.Unmarshal(irBody, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != "reconciling" || job.CommitState != "unknown" ||
+		job.Result != nil || job.Problem != nil {
+		t.Fatalf("uncommitted import job = %s", irBody)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R8-040::main", "TestRealHTTPM6EvidenceMainIntegrityAssertions",
+			"m6-http-proof.log",
+			[]string{"reconciling-status", "authority-not-faked", "no-failed-retry"}},
+	})
+}

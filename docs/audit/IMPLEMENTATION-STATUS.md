@@ -4449,3 +4449,16 @@ kind，导致把 enroll 挑战误用于 `/verify` 会烧掉合法挑战、形成
 **516 → 523**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 224 样本全部通过。
+
+## 1ib. V3.8 主门禁完整性断言真实 HTTP 证据（2026-12-09，任务 task/v38-local-complete）
+
+新增真实 HTTP 测试覆盖 4 个 main-gate 子用例：
+- R6-045：同角色第二用户读取他人 artifact 内容被 403 拒绝，不返回字节；
+- R6-043：过期 CAS 的 security user patch 返回 412，原 displayName 不变；
+- R8-041：被拒绝的 artifact 读取是完整 Problem，不泄漏结果或字节；
+- R8-040：已接受但未提交的 import job 保持 reconciling/unknown，
+  result/problem 为 null，不误标 failed 或可重试。
+
+认领数 **311 → 315**，累计 PASS_LOCAL **523 → 527**。契约样本不变（224）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 224 样本全部通过。
