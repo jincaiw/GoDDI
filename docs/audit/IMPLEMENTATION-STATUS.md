@@ -3031,3 +3031,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 共享测试对每个资源先用**陈旧令牌**再用**真实 ETag** 各跑一遍，确保包装不会绕过 CAS、也不会把补丁应用到属于其他资源的草案上。
 - **一次失败的测试很有价值**：`PatchDraft` 在 URL id 与草案 resourceId 不一致时拒绝。这正是应有的守卫——**资源 A 的草案不能经由资源 B 的 URL 编辑**——故测试须用同一 id 创建草案。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4848 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1eu. V3.8 草案内创建 DNS 记录（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dns/records`（累计 77 个操作），走 `CreateInDraft`；在线 `dns_records` 表在 validate/publish 前**不受影响**。
+- `zoneId` 必须是已存在的 zone。rrtype 用契约集合（比产品 codec 更广）——**产品存不了的类型写入时拒绝**，而非接受后在读路径隐藏。`OTHER` 必须带 `rrtypeCode`，**否则发布出的记录没有可用的线类型**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4850 通过 / 0 失败 / 1 个 race-only 跳过**。
