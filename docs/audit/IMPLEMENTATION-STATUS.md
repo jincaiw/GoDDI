@@ -3218,3 +3218,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - `API:postDnsCacheFlush::negative` 的**五个条款逐一断言而非假定**：无 CSRF 被拒且不建 job；真实命令成功；同 key 重放同一 job id；同 key 异请求 409；**最终结果从持久 job 存储读回**（如同响应已丢失）。
 - **M6：472 BLOCKED_LOCAL + 6 PASS_LOCAL**；累计 PASS_LOCAL **218 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4876 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fj. V3.8 M6 再证 postConfigValidate（2026-12-08，任务 task/v38-local-complete）
+
+- config 系列 handler **不自写审计行**，由中间件写。正因如此该子用例只能在 HTTP 层证明——handler 级测试看不出行是否存在、是否指名 config 资源。
+- 测试**经 API 创建草案**而非直接 INSERT。首版猜测表列名且猜错；走 API 让测试依赖真实客户端看到的形状，并顺带取得 validate 所需的 `contentHash`。
+- **只认领 `postConfigValidate`**。`postConfigPublish` 不认领：测试并未执行 publish，认领即无证据的声明。
+- 同时纠正上一轮的顺序错误：先提交再重冻，使证据绑定到当前候选。
+- **M6：471 BLOCKED_LOCAL + 7 PASS_LOCAL**；累计 PASS_LOCAL **219 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4877 通过 / 0 失败 / 1 个 race-only 跳过**。
