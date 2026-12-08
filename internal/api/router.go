@@ -726,6 +726,13 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),
 					v2contract.DraftMutation).Post("/reservations", v2handler.CreateDHCPReservation)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/diagnose", v2handler.DiagnoseDHCP)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/classes", v2handler.ListDHCPClasses)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/classes/{id}", v2handler.GetDHCPClass)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/classes", v2handler.CreateDHCPClass)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),
+					v2contract.DraftMutation).Patch("/classes/{id}", v2handler.PatchDHCPClass)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),
+					v2contract.DraftMutation).Delete("/classes/{id}", v2handler.DeleteDHCPClass)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases", v2handler.ListDHCPLeases)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases/{id}", v2handler.GetDHCPLease)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options", v2handler.ListDHCPOptions)
