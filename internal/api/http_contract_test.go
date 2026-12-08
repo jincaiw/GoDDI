@@ -5084,3 +5084,87 @@ func countRows(t *testing.T, db *sql.DB, table string) (int, error) {
 	err := db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n)
 	return n, err
 }
+
+// The overview must report only facts this node can observe, with null where
+// no observation exists. dnsQps has no meter in this build, so it is null
+// rather than a fabricated zero; diskFreeBytes is a real statfs reading.
+func TestRealHTTPM6EvidenceOverview(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	status, body := integrationGet(t, srv, token, "/api/v2/overview")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, body)
+	}
+	var ov struct {
+		DNSReady      bool            `json:"dnsReady"`
+		DHCPCanBind   bool            `json:"dhcpCanBind"`
+		DNSQPS        *float64        `json:"dnsQps"`
+		ActiveLeases  *string         `json:"activeLeases"`
+		DiskFreeBytes *string         `json:"diskFreeBytes"`
+		HA            json.RawMessage `json:"ha"`
+	}
+	if err := json.Unmarshal(body, &ov); err != nil {
+		t.Fatal(err)
+	}
+	if ov.DNSQPS != nil {
+		t.Fatalf("dnsQps = %v, want null: this build has no query meter", *ov.DNSQPS)
+	}
+	if ov.DiskFreeBytes == nil || *ov.DiskFreeBytes == "" {
+		t.Fatal("diskFreeBytes was not observed")
+	}
+	if n, err := strconv.ParseInt(*ov.DiskFreeBytes, 10, 64); err != nil || n < 0 {
+		t.Fatalf("diskFreeBytes = %q, not a canonical non-negative decimal", *ov.DiskFreeBytes)
+	}
+	var ha struct {
+		Role                string  `json:"role"`
+		State               string  `json:"state"`
+		Epoch               string  `json:"epoch"`
+		Local               any     `json:"local"`
+		Peer                any     `json:"peer"`
+		PotentiallyAckedSeq *string `json:"potentiallyAckedSeq"`
+		ProjectionSeq       *string `json:"projectionSeq"`
+		ConfigRevision      *string `json:"configRevision"`
+		CanBind             bool    `json:"canBind"`
+		ObservedAt          string  `json:"observedAt"`
+		OwnerProof          string  `json:"ownerProof"`
+		FenceState          string  `json:"fenceState"`
+		ConfigState         string  `json:"configState"`
+	}
+	if err := json.Unmarshal(ov.HA, &ha); err != nil {
+		t.Fatal(err)
+	}
+	if ha.Role != "solo" || ha.State != "healthy" || ha.Local == nil {
+		t.Fatalf("ha = %s", ov.HA)
+	}
+	if ha.Peer != nil {
+		t.Fatalf("a node with no peer reported one: %s", ov.HA)
+	}
+	if ha.Epoch != "0" {
+		t.Fatalf("epoch = %q, want the observed zero", ha.Epoch)
+	}
+	// The dashboard must not claim an unverified owner.
+	if ha.OwnerProof == "verified" {
+		t.Fatalf("ownerProof claimed verified without a proof source: %s", ov.HA)
+	}
+	dumpResponse(t, "getOverview", body)
+
+	// An empty build reports zero active leases, not null: the store exists
+	// and holds no active lease, which is a different statement from "no store".
+	var active int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'`).
+		Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	if active == 0 {
+		if ov.ActiveLeases == nil || *ov.ActiveLeases != "0" {
+			t.Fatalf("activeLeases = %v, want \"0\" for an empty store", ov.ActiveLeases)
+		}
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getOverview::positive", "TestRealHTTPM6EvidenceOverview",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:getOverview::negative", "TestRealHTTPM6EvidenceOverview",
+			"m6-http-proof.log", []string{"no-unauthorised-side-effect"}},
+	})
+}

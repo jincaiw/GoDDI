@@ -832,6 +832,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftCAS).Delete("/subnets/{id}", v2handler.DeleteIPAMSubnet)
 			})
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/license/status", v2handler.GetLicenseStatus)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/overview", v2handler.GetOverview)
 			r.Route("/security", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Post("/users", v2handler.CreateSecurityUser)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/users", v2handler.ListSecurityUsers)

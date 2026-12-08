@@ -3941,3 +3941,26 @@ notification-routes detail/PATCH 响应上设置。
 **环境说明**：`/Volumes/My-Data` 仍处 100%（约 290 MiB 可用），Go 缓存改用
 `/private/tmp/goddi-v38-cache`；证据与候选仍在原卷。新迁移 064 与迁移计数守卫
 （63 → 64）随之更新。
+
+## 1h8. V3.8 实现 GET /overview 运行总览（2026-12-08，任务 task/v38-local-complete）
+
+`GET /api/v2/overview`（PL04）此前 404。现实现，且只报告本机可观察事实：
+
+- `dnsQps`：本构建**无查询速率计量器**，返回 `null`（契约允许），不编造 0；
+- `diskFreeBytes`：真实 `statfs` 读取，失败时 `null`；
+- `activeLeases`：真实统计 `dhcp_leases.status='active'`；无存储时 `null`（与「有存储但为 0」区分）；
+- `dnsReady`：DNS 服务已装配；
+- `ha`：由 `SetOverviewHAProvider` 注入；未启用 HA 时如实报告 `solo/healthy`、`epoch=0`、
+  `peer=null`、`ownerProof=unknown`、`configState=unknown`，不伪造对端或已验证的所有者证明；
+  `state` 为 `fenced`/`write_blocked` 时强制 `canBind=false`。
+
+**过程中修正一处挂载错误**：初版把路由挂在 `/system/overview`，契约路径是顶层 `/overview`；
+真实 HTTP 测试以 404 暴露该错误后已改正。
+
+真实 HTTP 证据覆盖 getOverview 正反子用例。契约样本 **139 → 141**。
+
+观测认领数 **196 → 198**；M6 由 196 PASS_LOCAL / 282 BLOCKED 变为
+**198 PASS_LOCAL / 280 BLOCKED**。累计 PASS_LOCAL **408 → 410**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5099 通过 / 0 失败**；
+契约门禁 141 个响应样本全部通过。
