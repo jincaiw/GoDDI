@@ -684,6 +684,20 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		}
 	}
 	v2handler.SetConfigverService(v2RevisionService)
+	// The draft impact view must not invent data-plane counts. Install the
+	// real lease store when this process owns one; otherwise the endpoint
+	// answers 503 instead of claiming there are no leases.
+	if handler.DNSServices != nil && handler.DNSServices.DB != nil {
+		v2handler.SetImpactProvider(func() (v2handler.ImpactCounts, error) {
+			var counts v2handler.ImpactCounts
+			err := handler.DNSServices.DB.QueryRow(`SELECT
+				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'),
+				(SELECT COUNT(*) FROM resource_hold),
+				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict')`).
+				Scan(&counts.ActiveLeases, &counts.Held, &counts.Quarantined)
+			return counts, err
+		})
+	}
 	v2handler.SetSessionDeps(jwtMgr.CSRFKey(), sessMgr)
 	v2handler.SetAuthDeps(v2handler.AuthDeps{
 		DB: db.DB, CSRFKey: jwtMgr.CSRFKey(), Sessions: sessMgr,
@@ -922,8 +936,10 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/publish", v2handler.PublishDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/drafts", v2handler.CreateDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts", v2handler.ListDrafts)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}/impact", v2handler.GetConfigDraftImpact)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}", v2handler.GetDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Delete("/drafts/{id}", v2handler.DeleteDraft)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions/{id}/impact", v2handler.GetConfigRevisionImpact)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions", v2handler.ListRevisions)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions/{id}", v2handler.GetRevision)
 			})

@@ -4264,3 +4264,21 @@ artifactId 做 import-preview，得到 422 且 detail 指明 owner 绑定。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5118 通过 / 0 失败**；
 契约门禁 181 样本全部通过。
+
+## 1hr. V3.8 实现两个配置影响分析端点（2026-12-09，任务 task/v38-local-complete）
+
+`getConfigDraftImpact` 与 `getConfigRevisionsIdImpact` 此前 404。现实现：
+- 由 `SetImpactProvider` 注入真实数据面计数（active leases / holds / quarantined），
+  未安装 provider 时**返回 503**，而不是用 0 冒充「无影响」；
+- 草案影响返回 DraftImpact，绑定草案 id/version/content hash 与 X-Draft-ETag；
+- 历史影响返回 Impact，明确附加「historical impact is informational and
+  does not authorise a new draft」，避免把历史读数当作新草案授权。
+
+真实 HTTP 测试：无 provider → 503；安装由真实数据库支撑的 provider → 200，
+断言 draftId/digest/count 规范十进制、blocked 与 reasons 一致。
+
+**认领处理**：两个 positive 子用例的断言都要求「审计副作用」，而 GET 不写审计行；
+negative 断言要求权限拒绝，本轮未测。因此**不认领**任何子用例，认领数保持 215。
+测试导出响应后契约样本 **181 → 184**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 184 样本全部通过。

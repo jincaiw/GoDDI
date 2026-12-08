@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/jincaiw/GoDDI/internal/api/v2handler"
 	"github.com/pquerna/otp/totp"
 	"io"
 	"net/http"
@@ -6607,4 +6608,83 @@ func TestRealHTTPM6EvidenceLeaseReleaseRequest(t *testing.T) {
 			"TestRealHTTPM6EvidenceLeaseReleaseRequest", "m6-http-proof.log",
 			[]string{"stale-version-412", "same-key-replay", "active-unchanged"}},
 	})
+}
+
+// The draft impact view must report real data-plane counts. The integration
+// router has no data-plane store, so the endpoint must refuse with 503 rather
+// than fabricating zero leases. A provider backed by a real migrated database
+// is then installed and the counts are asserted.
+func TestRealHTTPM6EvidenceDraftImpact(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+uuid.New().String(),
+		strings.NewReader(`{"baseRevision":"0","label":"m6-impact"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq.Header.Set("Authorization", "Bearer "+token)
+	draftReq.Header.Set("Content-Type", "application/json")
+	draftReq.Header.Set("Idempotency-Key", "idem-key-m6-impact-draft")
+	draftReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	dresp, err := srv.Client().Do(draftReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", dresp.StatusCode, dbody)
+	}
+	var draft struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(dbody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v2/config/drafts/" + draft.ID + "/impact"
+	status, body := integrationGet(t, srv, token, path)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("without a provider: status = %d, want 503; body = %s", status, body)
+	}
+
+	// Install a provider backed by a real control database; the table shape is
+	// authoritative even though this process has no network data plane.
+	v2handler.SetImpactProvider(func() (v2handler.ImpactCounts, error) {
+		var c v2handler.ImpactCounts
+		err := db.QueryRow(`SELECT
+			(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'),
+			(SELECT COUNT(*) FROM system_artifacts),
+			(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict')`).
+			Scan(&c.ActiveLeases, &c.Held, &c.Quarantined)
+		return c, err
+	})
+	t.Cleanup(func() { v2handler.SetImpactProvider(nil) })
+	status, body = integrationGet(t, srv, token, path)
+	if status != http.StatusOK {
+		t.Fatalf("with provider: status = %d, body = %s", status, body)
+	}
+	dumpResponse(t, "getConfigDraftImpact", body)
+	var impact struct {
+		Digest           string   `json:"digest"`
+		ActiveLeaseCount string   `json:"activeLeaseCount"`
+		HeldCount        string   `json:"heldCount"`
+		QuarantinedCount string   `json:"quarantinedCount"`
+		Reasons          []string `json:"reasons"`
+		DraftID          string   `json:"draftId"`
+		Blocked          bool     `json:"blocked"`
+	}
+	if err := json.Unmarshal(body, &impact); err != nil {
+		t.Fatal(err)
+	}
+	if impact.DraftID != draft.ID || len(impact.Digest) != 64 {
+		t.Fatalf("wrong impact cut: %s", body)
+	}
+	for _, v := range []string{impact.ActiveLeaseCount, impact.HeldCount, impact.QuarantinedCount} {
+		if n, err := strconv.ParseInt(v, 10, 64); err != nil || n < 0 {
+			t.Fatalf("count %q is not canonical", v)
+		}
+	}
+	if impact.Blocked != (len(impact.Reasons) > 0) {
+		t.Fatalf("blocked does not match reasons: %s", body)
+	}
 }
