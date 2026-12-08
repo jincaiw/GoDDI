@@ -4575,3 +4575,18 @@ rdata 完整 roundtrip，且非法请求不改草案。
 认领数 **342 → 344**，累计 PASS_LOCAL **554 → 556**。契约样本不变（225）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。
+
+## 1ij. V3.8 DHCP PD 组合与历史 kind（2026-12-09，任务 task/v38-local-complete）
+
+R12-011 修复一处真实缺陷：`kind=address` 的 pool 携带
+`delegatedPrefixLength` 时被静默忽略，而契约 allOf 明确禁止该组合。
+现拒绝 address + delegatedPrefixLength，并保留 PD 缺 length、length 越界、
+非法 kind 与 start>end 的拒绝。
+
+历史缺 kind 按 address 读取通过导出的 `LegacyPoolKind` 与显式单元测试
+`TestV2PoolKindLegacyDefault` 证明；当前 DB CHECK 禁止写入空 kind，
+所以不在 HTTP 测试里声称能插入历史行。
+
+认领数 **344 → 345**，累计 PASS_LOCAL **556 → 557**。契约样本不变（225）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。

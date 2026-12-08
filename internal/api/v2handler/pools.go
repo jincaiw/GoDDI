@@ -40,6 +40,13 @@ type DHCPPoolList struct {
 // constrains it to the two allowed values, but an unexpected value is mapped
 // to "address" rather than emitted verbatim as a contract-illegal enum.
 func v2PoolKind(k string) string {
+	return LegacyPoolKind(k)
+}
+
+// LegacyPoolKind maps a stored pool kind onto the contract enum. It is
+// exported so the historical default can be tested independently of the HTTP
+// read path, whose current schema rejects an empty kind at insertion time.
+func LegacyPoolKind(k string) string {
 	if strings.TrimSpace(k) == "prefix_delegation" {
 		return "prefix_delegation"
 	}
@@ -231,6 +238,11 @@ func CreateDHCPPool(w http.ResponseWriter, r *http.Request) {
 	if body.Kind != "" {
 		switch body.Kind {
 		case "address":
+			if body.DelegatedPrefixLength != 0 {
+				writeV2Error(w, http.StatusBadRequest,
+					"delegatedPrefixLength is only valid with kind=prefix_delegation")
+				return
+			}
 			obj["kind"] = body.Kind
 		case "prefix_delegation":
 			if body.DelegatedPrefixLength < 1 || body.DelegatedPrefixLength > 128 {

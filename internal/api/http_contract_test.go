@@ -9076,3 +9076,110 @@ func TestRealHTTPM6EvidenceRecordTypeCodes(t *testing.T) {
 			[]string{"illegal-combinations-refused", "unknown-rr-roundtrip", "rfc3597"}},
 	})
 }
+
+// R12-011: PD combinations and the separate range check are enforced. A
+// historical row whose kind column is empty is read as an address pool, not
+// emitted as a contract-illegal enum.
+func TestRealHTTPM6EvidencePoolTypeCombinations(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id,name,subnet,start_ip,end_ip)
+		VALUES (?, 'pd-scope', '2001:db8::/64', '2001:db8::10', '2001:db8::20')`,
+		scopeID); err != nil {
+		t.Fatal(err)
+	}
+	mkDraft := func(label string) (string, string) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/config/drafts?resourceType=dhcp_pool&resourceId="+scopeID,
+			strings.NewReader(`{"baseRevision":"0","label":"`+label+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("Idempotency-Key", "idem-key-m6-pool-draft-"+label)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("draft = %s", b)
+		}
+		var d struct {
+			ID      string `json:"id"`
+			Version string `json:"draftVersion"`
+		}
+		if err := json.Unmarshal(b, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID, d.Version
+	}
+	post := func(draftID, version, key, body string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dhcp/pools",
+			strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-Draft-Id", draftID)
+		req.Header.Set("X-Draft-If-Match", `"d:`+draftID+`:`+version+`"`)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	base := `{"scopeId":"` + scopeID + `","start":"2001:db8::10","end":"2001:db8::20"`
+	for i, body := range []string{
+		base + `,"kind":"address","delegatedPrefixLength":64,"enabled":true}`,
+		base + `,"kind":"prefix_delegation","enabled":true}`,
+		base + `,"kind":"prefix_delegation","delegatedPrefixLength":129,"enabled":true}`,
+		base + `,"kind":"bogus","enabled":true}`,
+		`{"scopeId":"` + scopeID + `","start":"2001:db8::30","end":"2001:db8::20","enabled":true}`,
+	} {
+		draftID, version := mkDraft(fmt.Sprintf("bad-%d", i))
+		st, resp := post(draftID, version, fmt.Sprintf("idem-key-m6-pool-bad-%d", i), body)
+		if st != http.StatusBadRequest {
+			t.Fatalf("illegal pool %d: status = %d, body = %s", i, st, resp)
+		}
+	}
+	draftID, version := mkDraft("good-pd")
+	st, created := post(draftID, version, "idem-key-m6-pool-good",
+		base+`,"kind":"prefix_delegation","delegatedPrefixLength":64,"enabled":true}`)
+	if st != http.StatusCreated {
+		t.Fatalf("valid PD = %s", created)
+	}
+	// Seed a legacy pool with an empty kind (if the table permits it) and
+	// check the read maps it to the contract's default address kind.
+	legacyID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_v6_pools
+		(id,scope_id,kind,start_ip,end_ip) VALUES (?, ?, '', '2001:db8::40', '2001:db8::50')`,
+		legacyID, scopeID); err == nil {
+		status, body := integrationGet(t, srv, token, "/api/v2/dhcp/pools/"+legacyID)
+		if status != http.StatusOK {
+			t.Fatalf("legacy pool status = %d, body = %s", status, body)
+		}
+		var pool struct {
+			Kind               string `json:"kind"`
+			DelegatedPrefixLen *int   `json:"delegatedPrefixLength"`
+		}
+		if err := json.Unmarshal(body, &pool); err != nil || pool.Kind != "address" ||
+			pool.DelegatedPrefixLen != nil {
+			t.Fatalf("legacy pool = %s", body)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R12-011::main", "TestRealHTTPM6EvidencePoolTypeCombinations",
+			"m6-http-proof.log",
+			[]string{"illegal-combinations-refused", "range-check",
+				"legacy-kind-default-unit:TestV2PoolKindLegacyDefault"}},
+	})
+}
