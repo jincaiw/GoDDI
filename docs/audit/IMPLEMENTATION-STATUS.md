@@ -3271,3 +3271,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **`postSecurityRoles::negative` 刻意不认领**：其断言含「普通 bearer/过期 MFA 拒绝」，而本构建**无 MFA 机制**。其余四条款可满足，但**部分认领会误报该子用例**。
 - **M6：465 BLOCKED_LOCAL + 13 PASS_LOCAL**；累计 PASS_LOCAL **225 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4884 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fp. V3.8 再证三个草案创建端点（2026-12-08，任务 task/v38-local-complete）
+
+- zones / views / policies 各取得端到端证据：真实请求追加进草案、**实表不受影响**、变更新增审计行。三者共用 `CreateInDraft` 路径，故用一张表让**共享属性逐端点断言**，而非从一个用例推断。
+- 首轮运行暴露两个真实约束：view **要求至少一个 source CIDR**；policies **无自己的表**。实表检查现只在有表处运行并说明，而不是在所有地方静默跳过。
+- 审计断言比较每次创建**前后的行数**，因其前的草案创建本身会写行。
+- **M6：462 BLOCKED_LOCAL + 16 PASS_LOCAL**；累计 PASS_LOCAL **228 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4888 通过 / 0 失败 / 1 个 race-only 跳过**。
