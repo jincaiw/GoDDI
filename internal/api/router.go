@@ -759,6 +759,13 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Post("/addresses", v2handler.CreateIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
 					v2contract.DraftMutation).Post("/subnets", v2handler.CreateIPAMSubnet)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/assets", v2handler.ListIPAMAssets)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/assets/{id}", v2handler.GetIPAMAsset)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/assets", v2handler.CreateIPAMAsset)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Patch("/assets/{id}", v2handler.PatchIPAMAsset)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
+					v2contract.DraftMutation).Delete("/assets/{id}", v2handler.DeleteIPAMAsset)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/vlans", v2handler.ListIPAMVlans)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/vlans/{id}", v2handler.GetIPAMVlan)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/vlans", v2handler.CreateIPAMVlan)
