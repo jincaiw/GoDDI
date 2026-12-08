@@ -5438,7 +5438,7 @@ func TestRealHTTPDraftDetailReturnsCas(t *testing.T) {
 // password produces an enroll_required or mfa_pending challenge; only a valid
 // TOTP code produces a session. This test exercises the real router and a
 // real TOTP secret.
-func TestRealHTTPAuthFlowRequiresMFA(t *testing.T) {
+func TestRealHTTPM6EvidenceAuthFlowRequiresMFA(t *testing.T) {
 	srv, db, _ := integrationServer(t)
 	hash, err := auth.HashPassword("MfaTest123!")
 	if err != nil {
@@ -5560,13 +5560,13 @@ func TestRealHTTPAuthFlowRequiresMFA(t *testing.T) {
 	}
 
 	writeM6Evidence(t, []m6Evidence{
-		{"API:postAuthLogin::positive", "TestRealHTTPAuthFlowRequiresMFA",
+		{"API:postAuthLogin::positive", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
-		{"API:postAuthMfaEnroll::positive", "TestRealHTTPAuthFlowRequiresMFA",
+		{"API:postAuthMfaEnroll::positive", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
-		{"API:postAuthMfaConfirm::positive", "TestRealHTTPAuthFlowRequiresMFA",
+		{"API:postAuthMfaConfirm::positive", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
 	})

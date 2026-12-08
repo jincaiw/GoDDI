@@ -4102,9 +4102,13 @@ mfa/enroll → mfa/confirm 的真实流程：
 → enroll 得 otpauth URI → 生成真实 TOTP → confirm 得 authenticated + session token
 → 断言 3 条 login_history 且无秘密泄露。
 
-认领数 **195 → 198**；M6 PASS_LOCAL 195 → 198，BLOCKED 283 → 280；
-累计 PASS_LOCAL **407 → 410**。注意 `getAuthPreflight::positive` 未认领——其断言要求
-审计副作用，而预认证 GET 按设计不可写审计行，与先前 50 个 GET 同类。
+**认领更正**：初稿记为 195 → 198，但重冻后核对为 **195 → 197**，原因有二：
+1. 新增 3 个 positive（login/enroll/confirm）；
+2. `getAuthPreflight::negative` 原先因路由 404 未被认领，现端点已实现且按设计
+   无凭证返回 200，仍不认领；同时测试重命名后由 refreeze 正确纳入证据。
+`getAuthPreflight::positive` 也未认领——其断言要求审计副作用，而预认证 GET
+按设计不可写审计行，与先前 50 个 GET 同类。M6 PASS_LOCAL **195 → 197**，
+BLOCKED 283 → 281；累计 PASS_LOCAL **407 → 409**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5103 通过 / 0 失败**；
 契约门禁 168 个响应样本全部通过。
