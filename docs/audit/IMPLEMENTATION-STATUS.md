@@ -3976,8 +3976,11 @@ release outbox 排队项、202 job；同 key 重放同一 job 且**不产生第�
 同时纠正测试中的两处过时假设：发布只暂存版本并排队释放，不声称同步修改在线行；
 `dhcp_scopes` 没有 `subnet_id` 列，CIDR 由 IPAM 子网的 id 解析。
 
-观测认领数 **198 → 200**；M6 由 198 PASS_LOCAL / 280 BLOCKED 变为
-**200 PASS_LOCAL / 278 BLOCKED**。累计 PASS_LOCAL **410 → 412**。
+**更正记录**：本条初稿写成「认领 198 → 200」，经核对证据文件，
+`postConfigPublish` 的正反子用例**早已被 `TestRealHTTPM6EvidencePublish` 认领**，
+本轮新增测试不产生新的认领数。认领数保持 **198**，`PASS_LOCAL` 保持 **410**。
+本轮的实际价值是：补上「**v2 形状**（subnetId/leaseSeconds）草案可发布」这一此前
+未被任何测试覆盖的路径，并纠正两处过时假设。为避免重复计数，本条不虚增指标。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5100 通过 / 0 失败**；
 契约门禁 141 个响应样本全部通过。
