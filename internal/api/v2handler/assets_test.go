@@ -67,3 +67,49 @@ func TestCreateIPAMAssetWithoutOptionalFields(t *testing.T) {
 		t.Fatalf("absent optional fields were filled in: %+v", a)
 	}
 }
+
+// patchIpamAssetsId and deleteIpamAssetsId are non-draft mutations carrying a
+// resource If-Match. A missing header is 428 and a stale one 412; a matching
+// one applies. Without this the endpoints silently overwrote each other.
+func TestIPAMAssetMutationsRequireResourceCAS(t *testing.T) {
+	db := newControlServices(t)
+	prev := handler.IPAMServices
+	handler.IPAMServices = &handler.IPAMServiceContainer{DB: db}
+	t.Cleanup(func() { handler.IPAMServices = prev })
+
+	body, _ := json.Marshal(map[string]any{"name": "cas-asset"})
+	cr := httptest.NewRequest(http.MethodPost, "/api/v2/ipam/assets", bytes.NewReader(body))
+	cr.Header.Set("Idempotency-Key", "idem-key-asset-cas-001")
+	crec := httptest.NewRecorder()
+	v2handler.CreateIPAMAsset(crec, cr)
+	if crec.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", crec.Code, crec.Body.String())
+	}
+	var a v2handler.IpamAsset
+	if err := json.Unmarshal(crec.Body.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+
+	h := chiRouter(map[string]http.HandlerFunc{
+		"/api/v2/ipam/assets/{id}": v2handler.PatchIPAMAsset,
+	})
+	do := func(ifMatch string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPatch, "/api/v2/ipam/assets/"+a.ID,
+			bytes.NewBufferString(`{"description":"x"}`))
+		if ifMatch != "" {
+			r.Header.Set("If-Match", ifMatch)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	if rec := do(""); rec.Code != http.StatusPreconditionRequired {
+		t.Fatalf("missing If-Match: status = %d, want 428; body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(`"r:999"`); rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("stale If-Match: status = %d, want 412; body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(`"r:` + a.Revision + `"`); rec.Code != http.StatusOK {
+		t.Fatalf("matching If-Match: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}

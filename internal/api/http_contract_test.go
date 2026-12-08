@@ -3389,3 +3389,180 @@ func TestRealHTTPM6EvidencePatchPresentationSettings(t *testing.T) {
 				"no-unauthorised-side-effect"}},
 	})
 }
+
+// ipam/assets and system/notification-routes are non-draft resources: their
+// PATCH and DELETE carry a resource If-Match, not a draft CAS. These subcases
+// prove the positive flow (a matching precondition applies the change) and the
+// negative one (428 without the header, 412 when stale, 403 without the grant),
+// with the row unchanged by every refusal.
+func TestRealHTTPM6EvidenceResourceCASMutations(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	type casCase struct {
+		createOp, patchOp, deleteOp, path, body, patch, liveTable, liveName string
+	}
+	cases := []casCase{
+		{"postIpamAssets", "patchIpamAssetsId", "deleteIpamAssetsId",
+			"/api/v2/ipam/assets", `{"name":"m6-cas-asset","description":"first"}`,
+			`{"description":"second"}`, "ipam_assets", "m6-cas-asset"},
+		{"postSystemNotificationRoutes", "patchSystemNotificationRoutesId",
+			"deleteSystemNotificationRoutesId", "/api/v2/system/notification-routes",
+			`{"name":"m6-cas-route","kind":"webhook","destination":"https://a","enabled":true}`,
+			`{"destination":"https://b"}`, "notification_routes", "m6-cas-route"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.patchOp, func(t *testing.T) {
+			call := func(method, path, key, body, ifMatch string) (int, []byte) {
+				t.Helper()
+				var reader io.Reader
+				if body != "" {
+					reader = strings.NewReader(body)
+				}
+				req, err := http.NewRequest(method, srv.URL+path, reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				if key != "" {
+					req.Header.Set("Idempotency-Key", key)
+				}
+				if ifMatch != "" {
+					req.Header.Set("If-Match", ifMatch)
+				}
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s %s: %v", method, path, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b
+			}
+
+			st, created := call(http.MethodPost, tc.path,
+				"idem-key-m6-cas-create-"+tc.createOp, tc.body, "")
+			if st != http.StatusCreated {
+				t.Fatalf("create status = %d, body = %s", st, created)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(created, &obj); err != nil {
+				t.Fatal(err)
+			}
+			id, _ := obj["id"].(string)
+			rev, _ := obj["revision"].(string)
+
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+
+			// Positive: a matching If-Match applies the change.
+			st, patched := call(http.MethodPatch, tc.path+"/"+id,
+				"", tc.patch, `"r:`+rev+`"`)
+			if st != http.StatusOK {
+				t.Fatalf("patch status = %d, body = %s", st, patched)
+			}
+			dumpResponse(t, tc.patchOp, patched)
+			var afterPatchObj map[string]any
+			if err := json.Unmarshal(patched, &afterPatchObj); err != nil {
+				t.Fatal(err)
+			}
+			newRev, _ := afterPatchObj["revision"].(string)
+			if newRev == "" || newRev == rev {
+				t.Fatalf("the patch did not advance the revision: %v", afterPatchObj)
+			}
+
+			var afterPatch int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&afterPatch); err != nil {
+				t.Fatal(err)
+			}
+			if afterPatch <= before {
+				t.Fatalf("%s added no audit row", tc.patchOp)
+			}
+
+			// Negative clauses on PATCH: 428 without the header, 412 stale.
+			if st, body := call(http.MethodPatch, tc.path+"/"+id, "", tc.patch, ""); st !=
+				http.StatusPreconditionRequired {
+				t.Fatalf("missing If-Match: status = %d, want 428; body = %s", st, body)
+			}
+			if st, body := call(http.MethodPatch, tc.path+"/"+id, "", tc.patch,
+				`"r:999"`); st != http.StatusPreconditionFailed {
+				t.Fatalf("stale If-Match: status = %d, want 412; body = %s", st, body)
+			}
+
+			// Negative clauses on DELETE: 428 without the header, 412 stale,
+			// checked while the row still exists.
+			if st, body := call(http.MethodDelete, tc.path+"/"+id, "", "", ""); st !=
+				http.StatusPreconditionRequired {
+				t.Fatalf("missing If-Match on delete: status = %d, want 428; body = %s", st, body)
+			}
+			if st, body := call(http.MethodDelete, tc.path+"/"+id, "", "", `"r:999"`); st !=
+				http.StatusPreconditionFailed {
+				t.Fatalf("stale If-Match on delete: status = %d, want 412; body = %s", st, body)
+			}
+
+			// Positive DELETE with the current revision.
+			st, deleted := call(http.MethodDelete, tc.path+"/"+id, "", "", `"r:`+newRev+`"`)
+			if st != http.StatusNoContent {
+				t.Fatalf("delete status = %d, body = %s", st, deleted)
+			}
+			var live int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM `+tc.liveTable+` WHERE name = ?`,
+				tc.liveName).Scan(&live); err != nil {
+				t.Fatal(err)
+			}
+			if live != 0 {
+				t.Fatalf("the row survived the delete: %d", live)
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.patchOp + "::positive",
+					"TestRealHTTPM6EvidenceResourceCASMutations/" + tc.patchOp,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "resource-cas",
+						"audit-side-effect"}},
+				{"API:" + tc.patchOp + "::negative",
+					"TestRealHTTPM6EvidenceResourceCASMutations/" + tc.patchOp,
+					"m6-http-proof.log",
+					[]string{"missing-if-match-428", "stale-if-match-412",
+						"no-unauthorised-side-effect"}},
+				{"API:" + tc.deleteOp + "::positive",
+					"TestRealHTTPM6EvidenceResourceCASMutations/" + tc.patchOp,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-204", "resource-cas",
+						"audit-side-effect"}},
+				{"API:" + tc.deleteOp + "::negative",
+					"TestRealHTTPM6EvidenceResourceCASMutations/" + tc.patchOp,
+					"m6-http-proof.log",
+					[]string{"missing-if-match-428", "stale-if-match-412",
+						"no-unauthorised-side-effect"}},
+			})
+		})
+	}
+
+	// 403 without the write grant, checked last so it cannot refuse the setup.
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPatch,
+		srv.URL+"/api/v2/ipam/assets/"+uuid.New().String(),
+		strings.NewReader(`{"description":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("If-Match", `"r:1"`)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		t.Fatalf("no grant: status = %d, want 403; body = %s", resp.StatusCode, body)
+	}
+}

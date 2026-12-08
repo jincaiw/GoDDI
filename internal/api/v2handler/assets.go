@@ -239,6 +239,19 @@ func PatchIPAMAsset(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "reading the asset failed")
 		return
 	}
+	// The contract declares this a non-draft mutation with a resource If-Match.
+	// Checking the named revision is what stops two writers from silently
+	// overwriting each other.
+	wantRev, ferr := v2contract.ParseResourceIfMatch(r)
+	if ferr != nil {
+		v2contract.WriteProblem(w, mustV2Problem(ferr))
+		return
+	}
+	curRev, _ := strconv.ParseInt(cur.Revision, 10, 64)
+	if wantRev != curRev {
+		v2contract.WriteProblem(w, mustV2Problem(v2contract.CASMismatch()))
+		return
+	}
 	if strings.TrimSpace(body.Name) != "" {
 		cur.Name = strings.TrimSpace(body.Name)
 	}
@@ -282,6 +295,25 @@ func DeleteIPAMAsset(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chiParam(r, "id"))
 	if _, err := uuid.Parse(id); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "asset id must be a UUID")
+		return
+	}
+	wantRev, ferr := v2contract.ParseResourceIfMatch(r)
+	if ferr != nil {
+		v2contract.WriteProblem(w, mustV2Problem(ferr))
+		return
+	}
+	var curRev int64
+	err := db.QueryRow(`SELECT revision FROM ipam_assets WHERE id = ?`, id).Scan(&curRev)
+	if err == sql.ErrNoRows {
+		writeV2Error(w, http.StatusNotFound, "no IPAM asset with that id")
+		return
+	}
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the asset failed")
+		return
+	}
+	if wantRev != curRev {
+		v2contract.WriteProblem(w, mustV2Problem(v2contract.CASMismatch()))
 		return
 	}
 	res, err := db.Exec(`DELETE FROM ipam_assets WHERE id = ?`, id)

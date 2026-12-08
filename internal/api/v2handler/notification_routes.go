@@ -235,6 +235,18 @@ func PatchNotificationRoute(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "reading the route failed")
 		return
 	}
+	// A non-draft mutation carries the resource If-Match; comparing it is what
+	// prevents a silent overwrite of another writer's change.
+	wantRev, ferr := v2contract.ParseResourceIfMatch(r)
+	if ferr != nil {
+		v2contract.WriteProblem(w, mustV2Problem(ferr))
+		return
+	}
+	curRev, _ := strconv.ParseInt(cur.Revision, 10, 64)
+	if wantRev != curRev {
+		v2contract.WriteProblem(w, mustV2Problem(v2contract.CASMismatch()))
+		return
+	}
 	if body.Name != nil {
 		if strings.TrimSpace(*body.Name) == "" || len(*body.Name) > 4096 {
 			v2contract.WriteProblem(w, routeFieldError("name", "name must be 1-4096 characters").Problem())
@@ -285,6 +297,25 @@ func DeleteNotificationRoute(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chiParam(r, "id"))
 	if _, err := uuid.Parse(id); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "route id must be a UUID")
+		return
+	}
+	wantRev, ferr := v2contract.ParseResourceIfMatch(r)
+	if ferr != nil {
+		v2contract.WriteProblem(w, mustV2Problem(ferr))
+		return
+	}
+	var curRev int64
+	err := db.QueryRow(`SELECT revision FROM notification_routes WHERE id = ?`, id).Scan(&curRev)
+	if err == sql.ErrNoRows {
+		writeV2Error(w, http.StatusNotFound, "no notification route with that id")
+		return
+	}
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the route failed")
+		return
+	}
+	if wantRev != curRev {
+		v2contract.WriteProblem(w, mustV2Problem(v2contract.CASMismatch()))
 		return
 	}
 	res, err := db.Exec(`DELETE FROM notification_routes WHERE id = ?`, id)

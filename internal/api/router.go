@@ -776,10 +776,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/assets", v2handler.ListIPAMAssets)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/assets/{id}", v2handler.GetIPAMAsset)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/assets", v2handler.CreateIPAMAsset)
-				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
-					v2contract.DraftMutation).Patch("/assets/{id}", v2handler.PatchIPAMAsset)
-				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
-					v2contract.DraftMutation).Delete("/assets/{id}", v2handler.DeleteIPAMAsset)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Patch("/assets/{id}", v2handler.PatchIPAMAsset)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Delete("/assets/{id}", v2handler.DeleteIPAMAsset)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/vlans", v2handler.ListIPAMVlans)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/vlans/{id}", v2handler.GetIPAMVlan)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"),
@@ -837,10 +835,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes", v2handler.ListNotificationRoutes)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/notification-routes/{id}", v2handler.GetNotificationRoute)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/notification-routes", v2handler.CreateNotificationRoute)
-				r.With(rbac.RequirePermission(rbacMgr, "settings", "write"),
-					v2contract.DraftMutation).Patch("/notification-routes/{id}", v2handler.PatchNotificationRoute)
-				r.With(rbac.RequirePermission(rbacMgr, "settings", "write"),
-					v2contract.DraftMutation).Delete("/notification-routes/{id}", v2handler.DeleteNotificationRoute)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Patch("/notification-routes/{id}", v2handler.PatchNotificationRoute)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Delete("/notification-routes/{id}", v2handler.DeleteNotificationRoute)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups", v2handler.ListBackups)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/backups", v2handler.CreateBackup)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/backups/{id}", v2handler.GetBackup)

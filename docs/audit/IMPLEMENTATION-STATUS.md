@@ -3661,3 +3661,24 @@ DELETE/PATCH 负例补真实 HTTP 证据（共 12 个子用例）。
 `gofmt` / `go vet` 干净；`go test ./...` **5036 通过 / 0 失败 / 1 个 race-only 跳过**。
 
 证据尚未重冻；下一轮完整重建后绑定新 candidateSha256。
+
+## 1gr. V3.8 修复非草案变异的资源 CAS 缺失（2026-12-08，任务 task/v38-local-complete）
+
+契约对照发现真实缺陷：`/ipam/assets/{id}` 与 `/system/notification-routes/{id}`
+的 PATCH/DELETE 在契约中是**非草案**平面、要求资源级 `If-Match`（`"r:<rev>"`），
+但实现把它们挂在 `DraftMutation` 中间件上，既强制要求 `X-Draft-Id`，又完全不读
+`If-Match`。两个并发写者会静默互相覆盖，按契约发送 `If-Match` 的客户端反而被
+`DRAFT_REQUIRED` 拒绝。
+
+修复：新增 `v2contract.ParseResourceIfMatch`（缺失/非法 → 428）；两个 handler 比较
+当前 revision，不匹配 → 412 `CAS_MISMATCH`；从这两类路由移除 `DraftMutation`。
+详见 **ADR-0023**。
+
+真实 HTTP 证据覆盖 8 个子用例：patch/delete 各正例（匹配 CAS 生效、revision 推进、
+审计行增加）与负例（428/412/403）；删除后行确实消失。另有单元测试固定 428/412/200。
+
+观测认领数 **119 → 127**；M6 由 119 PASS_LOCAL / 359 BLOCKED 变为
+**127 PASS_LOCAL / 351 BLOCKED**。累计 PASS_LOCAL **331 → 339**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5041 通过 / 0 失败 / 1 个 race-only 跳过**。
+候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。

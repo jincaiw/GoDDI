@@ -164,6 +164,58 @@ func IdempotencyKey(r *http.Request) (string, error) {
 	return key, nil
 }
 
+// resourceETagRe matches the resource strong-ETag form the contract requires
+// for non-draft mutations. Weak or wildcard validators are not accepted: a "*"
+// would let a write skip the concurrency check entirely.
+var resourceETagRe = regexp.MustCompile(`^"r:[1-9][0-9]{0,18}"$`)
+
+// ParseResourceIfMatch validates the If-Match header of a non-draft mutation.
+//
+// The value names the exact revision the caller read. A missing header on a
+// mutation that changes an existing resource is refused with 428: the contract
+// treats a concurrency precondition as required, not optional. A malformed or
+// stale value is a separate failure the handler reports once it compares the
+// named revision with the current one.
+func ParseResourceIfMatch(r *http.Request) (int64, error) {
+	raw := strings.TrimSpace(r.Header.Get("If-Match"))
+	if raw == "" {
+		return 0, &FieldError{
+			Type: TypeCASRequired, Code: "PRECONDITION_REQUIRED",
+			Status: http.StatusPreconditionRequired, Field: "If-Match",
+			Detail: "a resource mutation must carry the revision it read",
+		}
+	}
+	if !resourceETagRe.MatchString(raw) {
+		return 0, &FieldError{
+			Type: TypeCASRequired, Code: "PRECONDITION_REQUIRED",
+			Status: http.StatusPreconditionRequired, Field: "If-Match",
+			Detail: `expected the strong ETag form "r:<revision>"`,
+		}
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(raw, `"`), `"`)
+	var v int64
+	for _, ch := range strings.TrimPrefix(inner, "r:") {
+		if ch < '0' || ch > '9' {
+			return 0, &FieldError{
+				Type: TypeCASRequired, Code: "PRECONDITION_REQUIRED",
+				Status: http.StatusPreconditionRequired, Field: "If-Match",
+				Detail: "the revision is not a decimal integer",
+			}
+		}
+		v = v*10 + int64(ch-'0')
+	}
+	return v, nil
+}
+
+// CASMismatch reports a stale resource precondition as a 412.
+func CASMismatch() *FieldError {
+	return &FieldError{
+		Type: TypeCASFailed, Code: "CAS_MISMATCH",
+		Status: http.StatusPreconditionFailed, Field: "If-Match",
+		Detail: "the resource changed since it was read; re-read its ETag",
+	}
+}
+
 // DraftMutation is the middleware form of the two checks. It runs before the
 // handler so no handler can forget them.
 func DraftMutation(next http.Handler) http.Handler {
