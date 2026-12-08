@@ -1055,3 +1055,79 @@ func TestRealHTTPM6EvidenceDDIDraft(t *testing.T) {
 				"audit-side-effect"}},
 	})
 }
+
+// postConfigRollback::positive: a real request turns a historical revision
+// back into a draft without activating anything, and the middleware records the
+// audit row.
+//
+// postConfigPublish is deliberately not claimed. A v2 scope draft is written in
+// the v2 shape (subnetId/leaseSeconds) while the configver DHCP adapter reads
+// start_ip/end_ip/subnet, so a draft created through the API cannot be
+// published: the adapter rejects it for missing start_ip. That is a real
+// end-to-end break and a design question -- which shape owns the draft -- not
+// something a test should paper over.
+func TestRealHTTPM6EvidenceRollback(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	resourceID, revisionID := uuid.New().String(), uuid.New().String()
+	content := `{"subnet":"192.0.2.0/24","start_ip":"192.0.2.10","end_ip":"192.0.2.20"}`
+	if _, err := db.Exec(`INSERT INTO config_revisions
+		(id, resource_type, resource_id, revision, status, content, content_hash,
+		 base_revision, actor)
+		VALUES (?, 'dhcp_scope', ?, 1, 'applied', ?, ?, 0, 'it-user')`,
+		revisionID, resourceID, content,
+		"a"+fmt.Sprintf("%063d", 0)); err != nil {
+		t.Fatalf("seeding a revision: %v", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/config/rollback",
+		strings.NewReader(`{"revisionId":"`+revisionID+
+			`","expectedRevision":"1","reason":"m6-rollback"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-rollback-001")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("sending the rollback: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	var draft map[string]any
+	if err := json.Unmarshal(body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if draft["id"] == nil {
+		t.Fatalf("rollback returned no draft: %v", draft)
+	}
+	// A rollback must not activate anything: the revision count stays put.
+	var revisions int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_revisions`).Scan(&revisions); err != nil {
+		t.Fatal(err)
+	}
+	if revisions != 1 {
+		t.Fatalf("rollback wrote %d revisions, want the original only", revisions)
+	}
+	dumpResponse(t, "postConfigRollback", body)
+
+	var auditCount int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM audit_logs WHERE resource_type = 'config'`).Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount == 0 {
+		t.Fatal("the rollback wrote no audit row naming the config resource")
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postConfigRollback::positive", "TestRealHTTPM6EvidenceRollback",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "no-activation",
+				"audit-side-effect"}},
+	})
+}
