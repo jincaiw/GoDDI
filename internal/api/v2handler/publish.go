@@ -87,6 +87,20 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	db := ds.DB()
 
+	// configver.Publish is itself keyed by this idempotency key, so a retry
+	// cannot mint a second revision. The v2 layer must also replay the same job
+	// though: otherwise a retry returns a different job id and the client
+	// cannot tell it is the same command.
+	scope := "post-config-publish"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredJob(w, prior)
+		return
+	}
+
 	var body publishRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
@@ -181,6 +195,15 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := saveJob(db, j, revisionID); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "recording the publish job failed")
+		return
+	}
+	payload, e := json.Marshal(j)
+	if e != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the job failed")
+		return
+	}
+	if e := saveIdempotent(db, scope, key, digest, http.StatusAccepted, payload); e != nil {
+		v2contract.WriteProblem(w, mustV2Problem(e))
 		return
 	}
 	w.Header().Set("Location", "/api/v2/jobs/"+j.ID)

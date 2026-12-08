@@ -74,6 +74,31 @@ func TestPublishReturns202PendingJob(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, job.CreatedAt); err != nil {
 		t.Fatalf("createdAt = %q: %v", job.CreatedAt, err)
 	}
+
+	// A retry with the same key must replay the same job. configver prevents a
+	// second revision, but without the v2 layer a second job id would be minted
+	// and the client could not tell the two requests were one command.
+	retry := httptest.NewRequest(http.MethodPost, "/api/v2/config/publish", bytes.NewReader(body))
+	retry.Header.Set("Idempotency-Key", "idem-key-publish-001")
+	rec2 := httptest.NewRecorder()
+	v2handler.PublishDraft(rec2, retry)
+	if rec2.Code != http.StatusAccepted {
+		t.Fatalf("retry status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+	if rec2.Header().Get("Idempotency-Replayed") != "true" {
+		t.Fatal("a retry was not marked as replayed")
+	}
+	var again v2handler.Job
+	if err := json.Unmarshal(rec2.Body.Bytes(), &again); err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != job.ID {
+		t.Fatalf("retry minted a second job: %s vs %s", again.ID, job.ID)
+	}
+	if rec2.Header().Get("Location") != rec.Header().Get("Location") {
+		t.Fatalf("retry Location = %q, want %q",
+			rec2.Header().Get("Location"), rec.Header().Get("Location"))
+	}
 }
 
 // Expired validation is refused: a stale verdict must not authorize a publish.

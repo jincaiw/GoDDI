@@ -20,13 +20,23 @@ import (
 // activate the scope: the lease authority checks active/hold/quarantine state
 // at publish, so an operator cannot bypass a lease constraint by drafting here.
 func CreateIPAMSubnetDDIDraft(w http.ResponseWriter, r *http.Request) {
-	if _, err := v2contract.IdempotencyKey(r); err != nil {
+	key, err := v2contract.IdempotencyKey(r)
+	if err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	if handler.IPAMServices == nil || handler.IPAMServices.SubnetMgr == nil ||
 		handler.IPAMServices.DB == nil || draftService() == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "IPAM or draft services are not initialized")
+		return
+	}
+	scope := "post-ipam-subnets-id-ddi-draft"
+	digest := requestDigest(r)
+	if prior, err := findIdempotent(handler.IPAMServices.DB, scope, key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredJob(w, prior)
 		return
 	}
 	subnetID := strings.TrimSpace(chiParam(r, "id"))
@@ -111,6 +121,16 @@ func CreateIPAMSubnetDDIDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := saveJob(handler.IPAMServices.DB, &job, ""); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "recording the DDI draft job failed")
+		return
+	}
+	payload, err := json.Marshal(job)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "encoding the job failed")
+		return
+	}
+	if err := saveIdempotent(handler.IPAMServices.DB, scope, key, digest,
+		http.StatusAccepted, payload); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
 	w.Header().Set("X-Draft-ETag", updated.ETag())
