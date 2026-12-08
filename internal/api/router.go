@@ -669,6 +669,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 					v2contract.DraftMutation).Post("/zones", v2handler.CreateDNSZone)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/zones", v2handler.ListZones)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/zones/{id}", v2handler.GetZone)
+				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
+					v2contract.DraftMutation).Post("/records", v2handler.CreateDNSRecord)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"), v2contract.DraftMutation).Patch("/records/{id}", v2handler.PatchDNSRecord)
 				r.With(rbac.RequirePermission(rbacMgr, "dns", "write"),
 					v2contract.DraftMutation).Patch("/zones/{id}", v2handler.PatchDNSZone)
