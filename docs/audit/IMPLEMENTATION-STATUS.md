@@ -3395,3 +3395,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **时区目录保持阻塞，且阻塞判断经实测确认**：Go 1.27.1 内嵌 `zoneinfo.zip`（598 条目），但**没有任何本地来源给出其 IANA 版本号**——`src/time/tzdata` 无版本常量，`zzipdata.go` 是二进制数据，TZif 文件无版本 footer，web 搜索在本环境不可用。**编造 `tzdbVersion` 会让目录看起来权威而实际不是**，符合 SPEC 的红线，故不实现。
 - **证据链完整性实测**：索引 3063 结果，候选哈希与 manifest 一致，**零 hash 不符**；官方 checker 因 `MAC-007::main`（硬件依赖）正确拒绝。
 - 本轮无代码变更，无需重冻。候选保持 `de601306…`。
+
+## 1gb. V3.8 实现 dhcp_classes CRUD，解锁 2 个 M6 子用例（2026-12-08，任务 task/v38-local-complete）
+
+- 契约定义 `/api/v2/dhcp/classes` 五个操作，本构建此前一律 404。现按 **ADR-0017** 实现完整 CRUD：分页 list、get、带唯一名的 create、**保留省略字段并递增 revision 的部分 PATCH**、未知 id 返 404 的 DELETE。写操作走与其他 v2 相同的幂等与审计路径。
+- **ADR-0017 划清了边界**：契约只规定 `matchExpression` 是 ≤4096 的字符串，**未定义表达式语法，也未规定 class 如何参与选项选择**。故该字段按**不透明字符串**原样存储与回显，本构建**不声称 class 影响 DHCP 行为**——自创语法并接入选项解析器等于猜测协议。
+- 空 `matchExpression` 在写入时拒绝：**一个不匹配任何东西的 class 没有意义**，存下它会让定义成为谎言。
+- 观测法测试的 claimed 从 **8 → 10**（两个 classes 负例由 404 转 403）。
+- **M6：395 BLOCKED_LOCAL + 83 PASS_LOCAL**；累计 PASS_LOCAL **295 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4986 通过 / 0 失败 / 1 个 race-only 跳过**。
