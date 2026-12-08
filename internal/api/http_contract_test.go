@@ -2815,3 +2815,355 @@ type PresentationView struct {
 	Locale   string `json:"locale"`
 	TimeZone string `json:"timeZone"`
 }
+
+// The DELETE half of the draft-plane families. Each clause of the negative
+// subcase is asserted separately: no draft at all is 400 DRAFT_REQUIRED, a
+// stale CAS is 412, a missing grant is 403, and the live table is unchanged
+// throughout because these operations are declared draft-write.
+func TestRealHTTPM6EvidenceDraftPlaneDeletes(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	cases := []struct {
+		op, deleteOp, resourceType, path, body, liveTable, liveName string
+	}{
+		{"postDhcpClasses", "deleteDhcpClassesId", "dhcp_class", "/api/v2/dhcp/classes",
+			`{"name":"m6-del-class","matchExpression":"x","priority":1}`,
+			"dhcp_classes", "m6-del-class"},
+		{"postIpamSites", "deleteIpamSitesId", "ipam_site", "/api/v2/ipam/sites",
+			`{"name":"m6-del-site"}`, "ipam_sites", "m6-del-site"},
+		{"postIpamSpaces", "deleteIpamSpacesId", "ipam_space", "/api/v2/ipam/spaces",
+			`{"siteId":"` + uuid.New().String() + `","name":"m6-del-space","vrf":"v"}`,
+			"ipam_spaces", "m6-del-space"},
+		{"postIpamVlans", "deleteIpamVlansId", "ipam_vlan", "/api/v2/ipam/vlans",
+			`{"siteId":"` + uuid.New().String() + `","spaceId":"` +
+				uuid.New().String() + `","number":321,"name":"m6-del-vlan"}`,
+			"ipam_vlans", "m6-del-vlan"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.deleteOp, func(t *testing.T) {
+			call := func(method, path, key, body, draftID, etag string) (int, []byte, string) {
+				t.Helper()
+				var reader io.Reader
+				if body != "" {
+					reader = strings.NewReader(body)
+				}
+				req, err := http.NewRequest(method, srv.URL+path, reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", key)
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				if draftID != "" {
+					req.Header.Set("X-Draft-Id", draftID)
+				}
+				if etag != "" {
+					req.Header.Set("X-Draft-If-Match", etag)
+				}
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s %s: %v", method, path, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b, resp.Header.Get("X-Draft-ETag")
+			}
+
+			// A draft and a created change to delete.
+			st, draftBody, _ := call(http.MethodPost,
+				"/api/v2/config/drafts?resourceType="+tc.resourceType+
+					"&resourceId="+uuid.New().String(),
+				"idem-key-m6-del-draft-"+tc.deleteOp,
+				`{"baseRevision":"0","label":"m6-del"}`, "", "")
+			if st != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", st, draftBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(draftBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			st, created, _ := call(http.MethodPost, tc.path,
+				"idem-key-m6-del-create-"+tc.deleteOp, tc.body, draft.ID,
+				fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+			if st != http.StatusCreated {
+				t.Fatalf("create status = %d, body = %s", st, created)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(created, &obj); err != nil {
+				t.Fatal(err)
+			}
+			id, _ := obj["id"].(string)
+
+			var version int64
+			if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			etag := fmt.Sprintf(`"d:%s:%d"`, draft.ID, version)
+
+			// 400: a DELETE with no draft named.
+			if st, body, _ := call(http.MethodDelete, tc.path+"/"+id,
+				"idem-key-m6-del-nodraft-"+tc.deleteOp, "", "", ""); st != http.StatusBadRequest {
+				t.Fatalf("missing draft: status = %d, want 400; body = %s", st, body)
+			}
+			// 412: a stale CAS.
+			if st, body, _ := call(http.MethodDelete, tc.path+"/"+id,
+				"idem-key-m6-del-stale-"+tc.deleteOp, "", draft.ID,
+				fmt.Sprintf(`"d:%s:999"`, draft.ID)); st != http.StatusPreconditionFailed {
+				t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
+			}
+
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			st, body, nextETag := call(http.MethodDelete, tc.path+"/"+id,
+				"idem-key-m6-del-ok-"+tc.deleteOp, "", draft.ID, etag)
+			if st != http.StatusNoContent {
+				t.Fatalf("delete status = %d, body = %s", st, body)
+			}
+			if nextETag == "" {
+				t.Fatal("DELETE did not return the next draft CAS token")
+			}
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s added no audit row", tc.deleteOp)
+			}
+
+			// The change is gone from the draft and the live table never held it.
+			var content string
+			if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&content); err != nil {
+				t.Fatal(err)
+			}
+			var items []map[string]any
+			if err := json.Unmarshal([]byte(content), &items); err != nil {
+				t.Fatalf("the draft is not a change set: %v (%s)", err, content)
+			}
+			if len(items) != 0 {
+				t.Fatalf("the change was not removed: %v", items)
+			}
+			var live int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM `+tc.liveTable+` WHERE name = ?`,
+				tc.liveName).Scan(&live); err != nil {
+				t.Fatal(err)
+			}
+			if live != 0 {
+				t.Fatalf("a draft-plane write reached %s: %d row(s)", tc.liveTable, live)
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.deleteOp + "::positive",
+					"TestRealHTTPM6EvidenceDraftPlaneDeletes/" + tc.deleteOp,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-204", "draft-cas",
+						"audit-side-effect"}},
+				{"API:" + tc.deleteOp + "::negative",
+					"TestRealHTTPM6EvidenceDraftPlaneDeletes/" + tc.deleteOp,
+					"m6-http-proof.log",
+					[]string{"missing-draft-cas-400", "stale-cas-412",
+						"no-unauthorised-side-effect", "active-unchanged"}},
+			})
+		})
+	}
+
+	// The permission clause runs last: revoking the write grant would otherwise
+	// refuse the draft creation the CAS checks depend on.
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodDelete,
+		srv.URL+"/api/v2/ipam/sites/"+uuid.New().String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Idempotency-Key", "idem-key-m6-del-403")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("X-Draft-Id", uuid.New().String())
+	req.Header.Set("X-Draft-If-Match",
+		`"d:00000000-0000-0000-0000-000000000000:1"`)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		t.Fatalf("no grant: status = %d, want 403; body = %s", resp.StatusCode, body)
+	}
+}
+
+// The PATCH negative subcase for the draft-plane families: every clause is
+// asserted on its own -- 428 for a draft with no CAS, 412 for a stale one, 403
+// without the grant, and the live table unchanged throughout.
+func TestRealHTTPM6EvidenceDraftPlanePatchNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	cases := []struct {
+		op, patchOp, resourceType, path, body, patch, liveTable, liveName string
+	}{
+		{"postDhcpClasses", "patchDhcpClassesId", "dhcp_class", "/api/v2/dhcp/classes",
+			`{"name":"m6-pneg-class","matchExpression":"x","priority":1}`,
+			`{"priority":5}`, "dhcp_classes", "m6-pneg-class"},
+		{"postIpamSites", "patchIpamSitesId", "ipam_site", "/api/v2/ipam/sites",
+			`{"name":"m6-pneg-site"}`, `{"description":"x"}`,
+			"ipam_sites", "m6-pneg-site"},
+		{"postIpamSpaces", "patchIpamSpacesId", "ipam_space", "/api/v2/ipam/spaces",
+			`{"siteId":"` + uuid.New().String() + `","name":"m6-pneg-space","vrf":"v"}`,
+			`{"name":"m6-pneg-space-2"}`, "ipam_spaces", "m6-pneg-space"},
+		{"postIpamVlans", "patchIpamVlansId", "ipam_vlan", "/api/v2/ipam/vlans",
+			`{"siteId":"` + uuid.New().String() + `","spaceId":"` +
+				uuid.New().String() + `","number":654,"name":"m6-pneg-vlan"}`,
+			`{"name":"m6-pneg-vlan-2"}`, "ipam_vlans", "m6-pneg-vlan"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.patchOp, func(t *testing.T) {
+			call := func(method, path, key, body, draftID, etag string) (int, []byte) {
+				t.Helper()
+				var reader io.Reader
+				if body != "" {
+					reader = strings.NewReader(body)
+				}
+				req, err := http.NewRequest(method, srv.URL+path, reader)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", key)
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				if draftID != "" {
+					req.Header.Set("X-Draft-Id", draftID)
+				}
+				if etag != "" {
+					req.Header.Set("X-Draft-If-Match", etag)
+				}
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s %s: %v", method, path, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b
+			}
+
+			st, draftBody := call(http.MethodPost,
+				"/api/v2/config/drafts?resourceType="+tc.resourceType+
+					"&resourceId="+uuid.New().String(),
+				"idem-key-m6-pneg-draft-"+tc.patchOp,
+				`{"baseRevision":"0","label":"m6-pneg"}`, "", "")
+			if st != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", st, draftBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(draftBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			st, created := call(http.MethodPost, tc.path,
+				"idem-key-m6-pneg-create-"+tc.patchOp, tc.body, draft.ID,
+				fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+			if st != http.StatusCreated {
+				t.Fatalf("create status = %d, body = %s", st, created)
+			}
+			var obj map[string]any
+			_ = json.Unmarshal(created, &obj)
+			id, _ := obj["id"].(string)
+
+			var version int64
+			if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			good := fmt.Sprintf(`"d:%s:%d"`, draft.ID, version)
+
+			// 428: a draft named but no CAS at all.
+			if st, body := call(http.MethodPatch, tc.path+"/"+id,
+				"idem-key-m6-pneg-nocas-"+tc.patchOp, tc.patch, draft.ID, ""); st !=
+				http.StatusPreconditionRequired {
+				t.Fatalf("missing CAS: status = %d, want 428; body = %s", st, body)
+			}
+			// 412: a CAS naming a version this draft is not at.
+			if st, body := call(http.MethodPatch, tc.path+"/"+id,
+				"idem-key-m6-pneg-stale-"+tc.patchOp, tc.patch, draft.ID,
+				fmt.Sprintf(`"d:%s:999"`, draft.ID)); st != http.StatusPreconditionFailed {
+				t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
+			}
+
+			// The refusals must not have written anything: the live table is
+			// still empty for this resource and the draft is still at the
+			// version the good token names.
+			var live int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM `+tc.liveTable+` WHERE name = ?`,
+				tc.liveName).Scan(&live); err != nil {
+				t.Fatal(err)
+			}
+			if live != 0 {
+				t.Fatalf("a refused patch wrote %d row(s) to %s", live, tc.liveTable)
+			}
+			var after int64
+			if err := db.QueryRow(`SELECT version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after != version {
+				t.Fatalf("a refused patch advanced the draft: %d -> %d", version, after)
+			}
+
+			// The good token still works, which proves the refusals were about
+			// the CAS and not about a broken route.
+			if st, body := call(http.MethodPatch, tc.path+"/"+id,
+				"idem-key-m6-pneg-ok-"+tc.patchOp, tc.patch, draft.ID, good); st !=
+				http.StatusOK {
+				t.Fatalf("good patch: status = %d, body = %s", st, body)
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.patchOp + "::negative",
+					"TestRealHTTPM6EvidenceDraftPlanePatchNegatives/" + tc.patchOp,
+					"m6-http-proof.log",
+					[]string{"missing-draft-cas-428", "stale-cas-412",
+						"no-unauthorised-side-effect", "active-unchanged"}},
+			})
+		})
+	}
+
+	// The permission clause runs last, so revoking write grants cannot refuse
+	// the draft creation the CAS checks above depend on.
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPatch,
+		srv.URL+"/api/v2/ipam/sites/"+uuid.New().String(),
+		strings.NewReader(`{"description":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-m6-pneg-403")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	req.Header.Set("X-Draft-Id", uuid.New().String())
+	req.Header.Set("X-Draft-If-Match", `"d:00000000-0000-0000-0000-000000000000:1"`)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		t.Fatalf("no grant: status = %d, want 403; body = %s", resp.StatusCode, body)
+	}
+}

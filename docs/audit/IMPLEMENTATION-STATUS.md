@@ -3596,3 +3596,22 @@ Draft 对象（已用测试复现响应体含 `draftVersion`/`contentHash` 等 D
 **105 PASS_LOCAL / 373 BLOCKED**。累计 PASS_LOCAL **315 → 317**。
 
 **复测**：候选与证据尚未重冻；需在下一轮完整重建后绑定新的 candidateSha256。
+
+## 1go. V3.8 补齐草案平面 DELETE 与 PATCH 负例证据，并修复同类 id 比较缺陷（2026-12-08，任务 task/v38-local-complete）
+
+为 `dhcp/classes`、`ipam/sites`、`ipam/spaces`、`ipam/vlans` 的 DELETE 正例与
+DELETE/PATCH 负例补真实 HTTP 证据（共 12 个子用例）。
+
+**过程中复现并修复了一个同类真实缺陷**：`DeleteInDraft` 仍要求 URL id 等于草案的
+`resourceId`，与 §1gj 修过的 PATCH 问题同源——创建路径追加的是新 UUID，因此
+「草案内创建 → DELETE」一律返回 400 `the draft belongs to a different resource`。
+已改为只比较 `resourceType`，变更按元素自身 `id` 定位；找不到即拒绝。
+
+每条负例逐子句断言：无草案 400 / 缺 CAS 428 / 过期 412 / 无授权 403；在线表
+`name` 计数始终为 0（active 不变），且草案版本在拒绝后未推进；最后用有效 CAS
+再做一次 PATCH，证明拒绝确实源于 CAS 而不是路由损坏。
+
+观测认领数 **105 → 117**；M6 由 105 PASS_LOCAL / 373 BLOCKED 变为
+**117 PASS_LOCAL / 361 BLOCKED**。累计 PASS_LOCAL **317 → 329**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿。

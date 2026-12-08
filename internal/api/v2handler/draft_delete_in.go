@@ -49,8 +49,14 @@ func DeleteInDraft(w http.ResponseWriter, r *http.Request, resourceType, resourc
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
-	if d.ResourceType != resourceType || d.ResourceID != resourceID {
-		writeV2Error(w, http.StatusBadRequest, "the draft belongs to a different resource")
+	// The draft must govern this resource type. The id is not compared to the
+	// draft's resourceId for the same reason as in PatchDraft: a create appends
+	// the object it built, whose id is the id the caller then addresses. What
+	// prevents editing another resource's draft is that the change is located
+	// by its own id below -- a draft with no change for this resource is
+	// refused rather than answered with a success that removed nothing.
+	if d.ResourceType != resourceType {
+		writeV2Error(w, http.StatusBadRequest, "the draft belongs to a different resource type")
 		return
 	}
 	remaining, err := removeChangeFor(d.Content, resourceID)
