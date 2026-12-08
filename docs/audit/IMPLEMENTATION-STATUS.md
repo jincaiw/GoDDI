@@ -3043,3 +3043,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `PATCH /api/v2/dhcp/pools/{id}`、`PATCH /api/v2/dns/resolver`（累计 79 个操作），均经 `PatchDraft` + 草案 CAS 中间件。
 - resolver 设置是全局的，草案绑定到 `"global"`。**尚无 configver resolver 适配器**，故此类草案可编辑但不可发布——在发布处拒绝是正确的，而非写入未经正常校验路径的设置。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4852 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ew. V3.8 DHCP 本地诊断接入 v2（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `POST /api/v2/dhcp/diagnose`（累计 80 个操作）。
+- 报告本机**真实持有**的 scope 事实：subnet、启用状态、配置选项数、活跃租约数。relay 地址**仅作上下文回显**——产品无可信 relay/option-82/VRF 源，诊断**明确声明未验证 relay**，摘要写 "relay not verified"。
+- 不存在的 scope **拒绝**：对不存在 scope 的诊断会报告无人可据以行动的数字。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4854 通过 / 0 失败 / 1 个 race-only 跳过**。
