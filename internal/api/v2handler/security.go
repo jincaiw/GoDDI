@@ -368,7 +368,7 @@ func CreateSecurityRole(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := "post-security-roles"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
@@ -469,7 +469,7 @@ func CreateSecurityRole(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the role failed")
 		return
 	}
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest, http.StatusCreated, payload); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
@@ -501,7 +501,7 @@ func CreateSecurityUser(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := "post-security-users"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
@@ -604,7 +604,7 @@ func CreateSecurityUser(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the user failed")
 		return
 	}
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest, http.StatusCreated, payload); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}

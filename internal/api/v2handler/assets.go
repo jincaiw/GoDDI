@@ -175,7 +175,7 @@ func CreateIPAMAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := "post-ipam-assets"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
@@ -205,7 +205,7 @@ func CreateIPAMAsset(w http.ResponseWriter, r *http.Request) {
 	a := IpamAsset{Name: strings.TrimSpace(body.Name), MAC: body.MAC,
 		Description: body.Description, SiteID: body.SiteID, ID: id, Revision: "1"}
 	payload, _ := json.Marshal(a)
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest, http.StatusCreated, payload); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}

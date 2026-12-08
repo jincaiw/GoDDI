@@ -33,7 +33,7 @@ func FlushDNSCache(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := "post-dns-cache-flush"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(handler.DNSServices.DB, scope, key, digest); err != nil {
+	if prior, err := findIdempotent(handler.DNSServices.DB, boundScope(r, scope), key, digest); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
@@ -64,7 +64,7 @@ func FlushDNSCache(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the job failed")
 		return
 	}
-	if err := saveIdempotent(handler.DNSServices.DB, scope, key, digest,
+	if err := saveIdempotent(handler.DNSServices.DB, boundScope(r, scope), key, digest,
 		http.StatusAccepted, payload); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return

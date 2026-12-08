@@ -149,7 +149,7 @@ func CreateNotificationRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := "post-system-notification-routes"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
@@ -195,7 +195,7 @@ func CreateNotificationRoute(w http.ResponseWriter, r *http.Request) {
 		Destination: strings.TrimSpace(*body.Destination), Enabled: *body.Enabled,
 		ID: id, Revision: "1"}
 	payload, _ := json.Marshal(nr)
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest, http.StatusCreated, payload); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}

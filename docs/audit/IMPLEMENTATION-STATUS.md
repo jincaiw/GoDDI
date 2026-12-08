@@ -3799,3 +3799,19 @@ active 不变 / 变更集清空。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5091 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 134 个响应样本全部通过。
+
+## 1gz. V3.8 修复幂等键未绑定认证主体（2026-12-08，任务 task/v38-local-complete）
+
+安全审查发现：SPEC §211 要求幂等键绑定 authenticated subject + method + canonical path，
+但实现对所有操作使用纯操作名作 scope（`post-ipam-assets` 等），主体完全不参与。
+后果：两个操作员使用同一个 key 时，第二个会**重放第一个的命令结果**——
+既能读到别人的对象，也会丢失自己的写入。
+
+修复：`boundScope(r, scope)` 把 `rbac.GetUserID`/`GetUsername` 加到 scope 前缀；
+28 个调用点统一替换。无主体的请求落在 `anonymous:` 独立命名空间，不与认证用户共享。
+
+真实 HTTP 证据：两个不同用户、同一个 key、不同请求体，断言两个 201、两个不同结果，
+各自包含自己的数据。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5092 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 134 个响应样本全部通过。候选与证据尚未重冻。

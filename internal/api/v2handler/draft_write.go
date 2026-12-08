@@ -18,6 +18,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api/v2contract"
 	"github.com/jincaiw/GoDDI/internal/configdraft"
+	"github.com/jincaiw/GoDDI/internal/rbac"
 )
 
 // idempotentResult is a recorded response to a retried mutation.
@@ -25,6 +26,25 @@ type idempotentResult struct {
 	Status  int
 	Body    []byte
 	Headers map[string]string
+}
+
+// boundScope namespaces an idempotency scope with the authenticated subject.
+//
+// SPEC §211 binds a key to the authenticated subject, the method and the
+// canonical path. The method and path are already carried by the per-operation
+// scope string; binding the subject here is what stops two operators from
+// replaying each other's command results with the same key. A request with no
+// subject (an unauthenticated preauth route) is kept in its own namespace
+// rather than sharing one with every authenticated user.
+func boundScope(r *http.Request, scope string) string {
+	subject := rbac.GetUserID(r.Context())
+	if subject == "" {
+		subject = rbac.GetUsername(r.Context())
+	}
+	if subject == "" {
+		return "anonymous:" + scope
+	}
+	return subject + ":" + scope
 }
 
 // findIdempotent reads a previous result for a key. A key that was never seen
@@ -158,7 +178,7 @@ func CreateDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	scope := "post-config-drafts"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
@@ -204,7 +224,7 @@ func CreateDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the draft failed")
 		return
 	}
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest, http.StatusCreated, payload); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "recording the idempotency key failed")
 		return
 	}
@@ -320,7 +340,7 @@ func RollbackConfig(w http.ResponseWriter, r *http.Request) {
 	// re-running it would leave two identical drafts waiting for review.
 	scope := "post-config-rollback"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, scope, key, digest); err != nil {
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	} else if prior != nil {
@@ -366,7 +386,7 @@ func RollbackConfig(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the draft failed")
 		return
 	}
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest, http.StatusCreated, payload); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}

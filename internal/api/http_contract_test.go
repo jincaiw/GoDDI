@@ -4650,3 +4650,67 @@ func TestRealHTTPM6EvidenceDeleteConfigDraft(t *testing.T) {
 				"no-unauthorised-side-effect", "active-unchanged"}},
 	})
 }
+
+// Two authenticated subjects must not share an idempotency namespace. With the
+// same key, each should get their own result; a global scope would replay the
+// first user's response to the second user. This is the subject binding §211
+// requires, asserted through the assembled router rather than a helper.
+func TestRealHTTPIdempotencyKeyIsSubjectBound(t *testing.T) {
+	srv, db, tokenA := integrationServer(t)
+
+	// A second user with the same grants but a distinct identity.
+	userB := uuid.New().String()
+	roleID := ""
+	if err := db.QueryRow(`SELECT role_id FROM user_roles WHERE user_id = (
+		SELECT id FROM users WHERE username = 'it-user') LIMIT 1`).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (id, username, password_hash, enabled)
+		VALUES (?, 'it-user-b', 'h', 1)`, userB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)`,
+		userB, roleID); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenB, err := jwtMgr.GenerateToken(userB, "it-user-b", []string{roleID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(token, name string) (int, []byte) {
+		body := `{"name":"` + name + `"}`
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/ipam/assets",
+			strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "idem-key-shared-across-users-01")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	stA, bodyA := post(tokenA, "subject-a-asset")
+	stB, bodyB := post(tokenB, "subject-b-asset")
+	if stA != http.StatusCreated || stB != http.StatusCreated {
+		t.Fatalf("statuses = %d / %d; bodies = %s / %s", stA, stB, bodyA, bodyB)
+	}
+	if string(bodyA) == string(bodyB) {
+		t.Fatalf("user B replayed user A's command: %s", bodyB)
+	}
+	if !strings.Contains(string(bodyA), "subject-a-asset") ||
+		!strings.Contains(string(bodyB), "subject-b-asset") {
+		t.Fatalf("a command result was mixed up: %s / %s", bodyA, bodyB)
+	}
+}

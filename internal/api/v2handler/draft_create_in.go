@@ -75,7 +75,7 @@ func CreateInDraft(w http.ResponseWriter, r *http.Request, resourceType string, 
 		// The built object is the only canonical form still available.
 		digest = requestDigestWithBody(r, objBody, ref.ID, ref.ETag)
 	}
-	prior, err := findIdempotent(db, scope, key, digest)
+	prior, err := findIdempotent(db, boundScope(r, scope), key, digest)
 	if err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
@@ -103,7 +103,7 @@ func CreateInDraft(w http.ResponseWriter, r *http.Request, resourceType string, 
 	}
 	// Store the result before answering. A crash after the draft update but
 	// before the response must still find the command on retry.
-	if err := saveIdempotent(db, scope, key, digest, http.StatusCreated, payload); err != nil {
+	if err := saveIdempotent(db, boundScope(r, scope), key, digest, http.StatusCreated, payload); err != nil {
 		v2contract.WriteProblem(w, mustV2Problem(err))
 		return
 	}
