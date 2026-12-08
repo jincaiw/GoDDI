@@ -3072,3 +3072,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **12 个落盘真实响应全部满足 schema**（含本修复）。校验器从 openapi.yaml 解析 allOf，诸如此类的语义条件再也无法藏在「字段名正确」的表象下。
 - `dhcp_classes` 评估为 BLOCKED：`matchExpression` 语法与 client_class 求值接入点均未定义，建表会造出「有 class 但不影响行为」的假象。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1f0. V3.8 列表响应契约校验覆盖（2026-12-08，任务 task/v38-local-complete）
+
+- 16 个列表 handler 在 `V38_RESPONSE_DUMP` 设置时落盘真实响应。**28 个落盘响应（列表、详情、写操作）全部满足从 openapi.yaml 提取的 schema**。
+- 列表信封是 `additionalProperties:false` 最容易出错的地方：多一个字段、item 形状不对、缺 `nextCursor` 都能通过「字段存在」断言，却过不了 schema。覆盖全部 16 个列表把这一盲区变为已覆盖。
+- **本轮无新操作**（纯质量加固）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4855 通过 / 0 失败 / 1 个 race-only 跳过**。
