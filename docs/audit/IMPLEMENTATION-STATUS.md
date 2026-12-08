@@ -3311,3 +3311,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **DELETE 子用例不认领**：本构建只有 2 条 DELETE 路由，而契约列出的远多于此，多数会返回 404。
 - **M6：411 BLOCKED_LOCAL + 67 PASS_LOCAL**；累计 PASS_LOCAL **279 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4943 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fu. V3.8 再认领 8 个负例；实测未提供比例（2026-12-08，任务 task/v38-local-complete）
+
+- 对剩余 31 个负例子用例用无授权令牌探测：**8 个返回 403 予以认领**；**23 个返回 404 不认领**——404 表示本构建未提供该路由，认领即无证据的声明。
+- **比例本身就是发现**：剩余读负例多数指向本构建**从未实现**的端点——dhcp classes、IPAM sites/spaces/vlans/assets、notification routes、cluster 读、artifacts。**这现在是实测结果而非估计**。
+- 方法即条款：GET 以 GET 发送，因为**方法本身也是路由拒绝的一部分**。
+- **M6：403 BLOCKED_LOCAL + 75 PASS_LOCAL**；累计 PASS_LOCAL **287 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4975 通过 / 0 失败 / 1 个 race-only 跳过**。
