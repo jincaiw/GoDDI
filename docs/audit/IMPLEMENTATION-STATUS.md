@@ -3204,3 +3204,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - `refreeze.py` 每轮重冻时重新生成证据，保证认领绑定到被冻结的候选。
 - **M6：476 BLOCKED_LOCAL + 2 PASS_LOCAL**；官方 checker 仍因其他 BLOCKED 拒绝（正确）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4871 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fh. V3.8 M6 再证 2 个子用例（2026-12-08，任务 task/v38-local-complete）
+
+- `API:postSystemBackups::positive`、`API:postConfigDrafts::positive` 取得端到端证据：真实请求 + schema 合规响应 + **指名资源的审计行**；草案用例另断言契约要求的 201 CAS 头。
+- **两处修正才让测试诚实**：backup handler 在未安装真实 manager 时返回 503，首版会「通过」路由却从未到达 handler；证据文件改为**合并而非覆盖**，第二个测试不会擦掉第一个的认领；`refreeze` 先清空，前一候选的认领不会残留。
+- **M6：474 BLOCKED_LOCAL + 4 PASS_LOCAL**；累计 PASS_LOCAL **216 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4874 通过 / 0 失败 / 1 个 race-only 跳过**。
