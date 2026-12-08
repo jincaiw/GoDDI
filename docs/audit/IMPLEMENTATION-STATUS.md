@@ -4341,3 +4341,19 @@ v2 identity、有效 hash chain 的端点，直到真实前置条件被补齐）
 **434 → 486**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 212 样本全部通过。
+
+## 1hv. V3.8 最后四个可读正例的证据（2026-12-09，任务 task/v38-local-complete）
+
+此前未认领的 GET positive 仅剩 10 个：6 个 cluster（需要真实双机/节点清单，
+本构建不编造），以及 4 个本轮补齐的本地可读端点：
+`getConfigDraftImpact` / `getConfigRevisionsIdImpact` / `getAuthPreflight` /
+`getAuthSession`。
+
+为 auth mux 也装上读审计中间件：preflight 无主体，审计行只记匿名读；
+`/auth/session` 使用真实 session token（不是 bearer-only）并断言 200 +
+审计行。impact 端点用真实 provider 和真实草案/历史修订。
+
+契约样本 **212 → 213**，认领数 **274 → 278**，累计 PASS_LOCAL **486 → 490**。
+剩余 GET positive **6 个**，全部是 cluster 双机端点。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 213 样本全部通过。

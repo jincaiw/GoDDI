@@ -725,9 +725,10 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				next.ServeHTTP(w, req)
 			})
 		})
-		// Auth POSTs are mutations and must leave an audit row. Reads (preflight)
-		// are skipped by the middleware itself.
+		// Auth POSTs are mutations and must leave an audit row. Preflight is a
+		// read, so it is covered by the read-audit middleware instead.
 		r.Use(audit.AuditMiddleware(auditMgr))
+		r.Use(audit.ReadAuditMiddleware(auditMgr))
 		r.Get("/preflight", v2handler.Preflight)
 		r.Post("/login", v2handler.Login)
 		r.Post("/mfa/enroll", v2handler.MfaEnroll)
@@ -738,6 +739,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
 			r.Use(middleware.CSRFProtection(cfg))
+			r.Use(audit.ReadAuditMiddleware(auditMgr))
 			r.Get("/session", v2handler.GetAuthSession)
 			r.Post("/reauth", v2handler.Reauth)
 			r.Post("/logout", v2handler.Logout)

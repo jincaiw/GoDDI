@@ -6976,3 +6976,115 @@ func TestRealHTTPM6EvidenceReadAuditSweep(t *testing.T) {
 		})
 	}
 }
+
+// The two impact reads and the two auth reads now have a real read-audit side
+// effect. Each row below asserts a 200 with schema-valid content and a new
+// audit row before claiming its positive subcase.
+func TestRealHTTPM6EvidenceReadAuditFinalReads(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	// Impact needs a provider; the integration server has no data plane.
+	v2handler.SetImpactProvider(func() (v2handler.ImpactCounts, error) {
+		var c v2handler.ImpactCounts
+		err := db.QueryRow(`SELECT
+			(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'),
+			(SELECT COUNT(*) FROM system_artifacts),
+			(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict')`).
+			Scan(&c.ActiveLeases, &c.Held, &c.Quarantined)
+		return c, err
+	})
+	t.Cleanup(func() { v2handler.SetImpactProvider(nil) })
+
+	draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_zone&resourceId="+uuid.New().String(),
+		strings.NewReader(`{"baseRevision":"0","label":"m6-final-reads"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq.Header.Set("Authorization", "Bearer "+token)
+	draftReq.Header.Set("Content-Type", "application/json")
+	draftReq.Header.Set("Idempotency-Key", "idem-key-m6-final-reads-draft")
+	draftReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	dresp, err := srv.Client().Do(draftReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", dresp.StatusCode, dbody)
+	}
+	var draft struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(dbody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	revisionID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO config_revisions
+		(id,resource_type,resource_id,revision,status,content,content_hash,actor,note)
+		VALUES (?, 'dns_zone', ?, 1, 'staged', '[]', ?, 'it-user', 'm6')`,
+		revisionID, uuid.New().String(), strings.Repeat("e", 64)); err != nil {
+		t.Fatal(err)
+	}
+
+	// A real browser session for /auth/session: bearer alone has no session
+	// and must not be used to claim a session read.
+	userID := ""
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'it-user'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	sessMgr := auth.NewSessionManager(db)
+	raw, session, err := sessMgr.CreateSession(userID, "127.0.0.1", "m6-final-reads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sessMgr.DeleteSession(session.ID) })
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roleID := ""
+	if err := db.QueryRow(`SELECT role_id FROM user_roles WHERE user_id = ? LIMIT 1`,
+		userID).Scan(&roleID); err != nil {
+		t.Fatal(err)
+	}
+	sessionToken, err := jwtMgr.GenerateToken(userID, "it-user", []string{roleID}, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = raw
+
+	cases := []struct{ op, path, token string }{
+		{"getConfigDraftImpact", "/api/v2/config/drafts/" + draft.ID + "/impact", token},
+		{"getConfigRevisionsIdImpact", "/api/v2/config/revisions/" + revisionID + "/impact", token},
+		{"getAuthPreflight", "/api/v2/auth/preflight", ""},
+		{"getAuthSession", "/api/v2/auth/session", sessionToken},
+	}
+	for _, tc := range cases {
+		t.Run(tc.op, func(t *testing.T) {
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			status, body := integrationGet(t, srv, tc.token, tc.path)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", status, body)
+			}
+			dumpResponse(t, tc.op, body)
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s wrote no read audit row", tc.op)
+			}
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::positive",
+					"TestRealHTTPM6EvidenceReadAuditFinalReads/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema",
+						"read-audit-side-effect"}},
+			})
+		})
+	}
+}
