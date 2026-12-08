@@ -16,7 +16,15 @@ func writeV2JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	// Marshal rather than json.Encoder: the latter appends a newline that the
+	// idempotency row does not store, so a replayed command used to return
+	// byte-different JSON from the original. A single JSON document is the
+	// contract response; whitespace is not part of its meaning.
+	payload, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	_, _ = w.Write(payload)
 }
 
 // setResourceETag writes the strong resource ETag the v2 contract declares on

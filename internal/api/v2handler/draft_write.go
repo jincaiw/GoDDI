@@ -410,6 +410,7 @@ func replayStoredJob(w http.ResponseWriter, prior *idempotentResult) {
 		w.Header().Set("Location", "/api/v2/jobs/"+body.ID)
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Idempotency-Replayed", "true")
 	w.WriteHeader(prior.Status)
 	_, _ = w.Write(prior.Body)
@@ -420,6 +421,7 @@ func replayStoredJob(w http.ResponseWriter, prior *idempotentResult) {
 // and role creation, whose 201 body is the object itself.
 func replayStoredMutation(w http.ResponseWriter, prior *idempotentResult) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Idempotency-Replayed", "true")
 	w.WriteHeader(prior.Status)
 	_, _ = w.Write(prior.Body)

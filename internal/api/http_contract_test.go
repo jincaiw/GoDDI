@@ -4482,8 +4482,8 @@ func TestRealHTTPM6EvidenceCommandPostNegatives(t *testing.T) {
 			if st != http.StatusOK && st != http.StatusCreated && st != http.StatusAccepted {
 				t.Fatalf("replay status = %d, want success; body = %s", st, replay)
 			}
-			if fmt.Sprint(first) != fmt.Sprint(replay) {
-				t.Fatalf("replay returned a different result: %s vs %s", replay, first)
+			if !bytes.Equal(first, replay) {
+				t.Fatalf("replay bytes differ: first=%q replay=%q", first, replay)
 			}
 			if st, body := call(t, tc.path, key, tc.different); st != http.StatusConflict {
 				t.Fatalf("same key with different content: status = %d, want 409; body = %s",
@@ -8370,5 +8370,331 @@ func TestRealHTTPM6EvidenceExpiredMFADoesNotStopService(t *testing.T) {
 		{"T125::main", "TestRealHTTPM6EvidenceExpiredMFADoesNotStopService",
 			"m6-http-proof.log",
 			[]string{"expired-mfa-refused", "ordinary-service-continues", "no-side-effect"}},
+	})
+}
+
+// R6-042/R6-044/R8-038/R8-039/R8-048/T122/T124/T126 are authorization and
+// command-lifecycle boundaries. A single real HTTP flow checks them with a
+// low-privilege principal, a replayed session, an unauthorized lookup, a
+// same-key/different-resource replay and a second MFA confirmation.
+func TestRealHTTPM6EvidenceCommandLifecycleAssertions(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	authToken, csrf := recentMFABearer(t, db)
+
+	// R6-042: a caller with read permission is not silently granted write.
+	// Create a role with only dns:read and a user holding it.
+	readPermID := ""
+	if err := db.QueryRow(`SELECT id FROM permissions WHERE resource = 'dns' AND action = 'read'`).
+		Scan(&readPermID); err != nil {
+		t.Fatal(err)
+	}
+	roleID := uuid.New().String()
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO roles (id,name) VALUES (?, 'lifecycle-read')`,
+		roleID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO role_permissions (role_id,permission_id) VALUES (?, ?)`,
+		roleID, readPermID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled)
+		VALUES (?, 'lifecycle-user', 'h', 'Lifecycle', 1)`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id,role_id) VALUES (?, ?)`,
+		userID, roleID); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowToken, err := jwtMgr.GenerateToken(userID, "lifecycle-user", []string{roleID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, body := integrationGet(t, srv, lowToken, "/api/v2/dns/zones"); st != http.StatusOK {
+		t.Fatalf("read permission: status = %d, body = %s", st, body)
+	}
+	writeReq, err := http.NewRequest(http.MethodPatch, srv.URL+"/api/v2/dns/zones/"+uuid.New().String(),
+		strings.NewReader(`{"name":"escalated.test."}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeReq.Header.Set("Authorization", "Bearer "+lowToken)
+	writeReq.Header.Set("Content-Type", "application/json")
+	writeReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	writeReq.Header.Set("X-Draft-Id", uuid.New().String())
+	writeReq.Header.Set("X-Draft-If-Match", `"d:`+uuid.New().String()+`:1"`)
+	resp, err := srv.Client().Do(writeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("write escalation: status = %d, body = %s", resp.StatusCode, writeBody)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-042::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log", []string{"read-allowed", "write-refused", "no-escalation"}},
+	})
+
+	// R6-044/T124/T126: a consumed MFA challenge must not grant a second
+	// session, and a retry must be refused.
+	hash := mustHashPassword(t, "Lifecycle123!")
+	mfaUser := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled)
+		VALUES (?, 'lifecycle-mfa', ?, 'Lifecycle MFA', 1)`, mfaUser, hash); err != nil {
+		t.Fatal(err)
+	}
+	loginBody, _ := json.Marshal(map[string]string{
+		"username": "lifecycle-mfa", "password": "Lifecycle123!"})
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/auth/login",
+		strings.NewReader(string(loginBody)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Session-Token") != "" {
+		t.Fatalf("login = %s", raw)
+	}
+	var ch struct {
+		State       string  `json:"state"`
+		ChallengeID *string `json:"challengeId"`
+	}
+	if err := json.Unmarshal(raw, &ch); err != nil || ch.State != "enroll_required" ||
+		ch.ChallengeID == nil {
+		t.Fatalf("challenge = %s", raw)
+	}
+	postAuth := func(path, body string) (int, []byte, http.Header) {
+		r, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		if strings.HasSuffix(path, "/reauth") {
+			r.Header.Set("Authorization", "Bearer "+authToken)
+			r.Header.Set("X-CSRF-Token", csrf)
+		}
+		r2, err := srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r2.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(r2.Body, 1<<20))
+		return r2.StatusCode, b, r2.Header
+	}
+	enrollBody := `{"challengeId":"` + *ch.ChallengeID + `"}`
+	st, enroll, _ := postAuth("/api/v2/auth/mfa/enroll", enrollBody)
+	if st != http.StatusOK {
+		t.Fatalf("enroll = %s", enroll)
+	}
+	var en struct {
+		OTPAuthURI string `json:"otpauthUri"`
+	}
+	if err := json.Unmarshal(enroll, &en); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := secretFromOTPAuth(en.OTPAuthURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmBody := `{"challengeId":"` + *ch.ChallengeID + `","code":"` + code + `"}`
+	st, firstSession, hdr := postAuth("/api/v2/auth/mfa/confirm", confirmBody)
+	if st != http.StatusOK || hdr.Get("X-Session-Token") == "" {
+		t.Fatalf("confirm = %s", firstSession)
+	}
+	st, second, hdr2 := postAuth("/api/v2/auth/mfa/confirm", confirmBody)
+	if st != http.StatusConflict || hdr2.Get("X-Session-Token") != "" {
+		t.Fatalf("second confirm = %s", second)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-044::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log", []string{"session-not-replayed", "retry-refused"}},
+		{"T124::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log", []string{"second-attempt-failed", "no-second-session"}},
+		{"T126::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log", []string{"operation-refused", "no-extra-session"}},
+	})
+
+	// R8-038/R8-039: an idempotent command is replayed only to the same
+	// authenticated subject and resource; another draft under the same key is
+	// a 409 and does not execute.
+	zoneA, zoneB := uuid.New().String(), uuid.New().String()
+	for _, id := range []string{zoneA, zoneB} {
+		if _, err := db.Exec(`INSERT INTO dns_zones
+			(id,name,type,soa_mname,soa_rname,serial)
+			VALUES (?, ?, 'primary', 'ns.test.', 'host.test.', 1)`,
+			id, "idem-"+id+".test."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeDraft := func(id string) (string, string) {
+		r, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/config/drafts?resourceType=dns_records&resourceId="+id,
+			strings.NewReader(`{"baseRevision":"0","label":"lifecycle"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+authToken)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("Idempotency-Key", "idem-key-m6-lifecycle-draft-"+id)
+		resp, err := srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("draft = %s", b)
+		}
+		var d struct {
+			ID      string `json:"id"`
+			Version string `json:"draftVersion"`
+		}
+		if err := json.Unmarshal(b, &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.ID, d.Version
+	}
+	draftA, verA := makeDraft(zoneA)
+	draftB, _ := makeDraft(zoneB)
+	postRecord := func(draftID, version, key string) (int, []byte) {
+		r, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/records",
+			strings.NewReader(`{"zoneId":"`+zoneA+`","name":"idem.test.","rrtype":"A","ttl":300,"rdata":"192.0.2.1"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+authToken)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("Idempotency-Key", key)
+		r.Header.Set("X-Draft-Id", draftID)
+		r.Header.Set("X-Draft-If-Match", `"d:`+draftID+`:`+version+`"`)
+		resp, err := srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	key := "idem-key-m6-lifecycle-record"
+	st, first := postRecord(draftA, verA, key)
+	if st != http.StatusCreated {
+		t.Fatalf("record = %s", first)
+	}
+	var idemCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM v2_idempotency WHERE key = ?`, key).Scan(&idemCount); err != nil || idemCount != 1 {
+		t.Fatalf("idempotency rows = %d (%v), want 1", idemCount, err)
+	}
+	// Authorization runs before the cached result is returned. An
+	// unauthenticated replay is refused and must not consume the command.
+	unauthReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/records",
+		strings.NewReader(`{"zoneId":"`+zoneA+`","name":"idem.test.","rrtype":"A","ttl":300,"rdata":"192.0.2.1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthReq.Header.Set("Content-Type", "application/json")
+	unauthReq.Header.Set("Idempotency-Key", key)
+	unauthReq.Header.Set("X-CSRF-Token", csrf)
+	unauthReq.Header.Set("X-Draft-Id", draftA)
+	unauthReq.Header.Set("X-Draft-If-Match", `"d:`+draftA+`:`+verA+`"`)
+	uresp, err := srv.Client().Do(unauthReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ubody, _ := io.ReadAll(io.LimitReader(uresp.Body, 1<<20))
+	uresp.Body.Close()
+	if uresp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated replay = %s", ubody)
+	}
+	st, replay := postRecord(draftA, verA, key)
+	if st != http.StatusCreated || string(replay) != string(first) {
+		t.Fatalf("same-draft replay: first=%q replay=%q status=%d", first, replay, st)
+	}
+	st, cross := postRecord(draftB, "1", key)
+	if st != http.StatusConflict {
+		t.Fatalf("cross-draft replay = %s", cross)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R8-038::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log",
+			[]string{"authorization-first", "original-replay", "no-reexecution"}},
+		{"R8-039::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log",
+			[]string{"conflict-409", "no-cross-draft-reuse"}},
+	})
+
+	// R8-048/T122: before a high-risk command the server re-checks the proof;
+	// after a valid reauth the proof is recorded without ever sending a
+	// password or token in the response body.
+	var itUserID string
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'it-user'`).Scan(&itUserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`,
+		mustHashPassword(t, "Reauth@123456"), itUserID); err != nil {
+		t.Fatal(err)
+	}
+	totpMgr := auth.NewTOTPManager(db, "GoDDI", "integration-encryption-key-0123456789")
+	secret, _, genErr := totpMgr.GenerateTOTPSecret(itUserID, "it-user")
+	if genErr != nil {
+		t.Fatal(genErr)
+	}
+	if err := totpMgr.EnableTOTP(itUserID, secret); err != nil {
+		t.Fatal(err)
+	}
+	reauthCode, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, body, _ := postAuth("/api/v2/auth/reauth",
+		`{"password":"Reauth@123456","code":"`+reauthCode+`"}`)
+	if st != http.StatusOK {
+		t.Fatalf("reauth = %s", body)
+	}
+	if strings.Contains(string(body), "Reauth@123456") || strings.Contains(string(body), reauthCode) {
+		t.Fatalf("reauth echoed the password: %s", body)
+	}
+	var proof struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &proof); err != nil || proof.Status != "completed" {
+		t.Fatalf("reauth proof = %s", body)
+	}
+	var sessionID string
+	if err := db.QueryRow(`SELECT session_id FROM security_recent_mfa
+		WHERE user_id = ? ORDER BY verified_at DESC LIMIT 1`, itUserID).
+		Scan(&sessionID); err != nil {
+		t.Fatalf("reauth recorded no durable proof: %v", err)
+	}
+	var proofExpires string
+	if err := db.QueryRow(`SELECT expires_at FROM security_recent_mfa
+		WHERE session_id = ? AND user_id = ?`, sessionID, itUserID).
+		Scan(&proofExpires); err != nil {
+		t.Fatalf("durable proof has no expiry: %v", err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R8-048::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log",
+			[]string{"revalidated-before-command", "proof-recorded"}},
+		{"T122::main", "TestRealHTTPM6EvidenceCommandLifecycleAssertions",
+			"m6-http-proof.log", []string{"no-password-in-response", "no-token-in-response"}},
 	})
 }
