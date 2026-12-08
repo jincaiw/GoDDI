@@ -4081,3 +4081,30 @@ vue-tsc 无错误；Vite 构建成功）。`git status` 无变化，说明 lint 
 
 **复测**：Go 侧 `go test ./...` 5102 通过 / 0 失败；契约门禁 164 样本全绿。
 认领数保持 195，PASS_LOCAL 407。
+
+## 1hg. V3.8 实现 v2 认证/MFA 流程（2026-12-09，任务 task/v38-local-complete）
+
+SEC01/SEC03/SEC04 的 7 个认证端点此前未挂载。现实现 preflight → login →
+mfa/enroll → mfa/confirm 的真实流程：
+
+- **password 不足以发会话**：login 只返回 `enroll_required` 或 `mfa_pending` 挑战；
+  只有有效 TOTP（或恢复码）通过 confirm/verify 才创建 session。
+- **一次性预认证上下文**：挑战 5 分钟有效、一次性使用；enrollment secret 只输出一次，
+  但挑战保留到 confirm（两阶段同一上下文）。
+- **无秘密泄露**：审计写入 `login_history`，不写 password / TOTP code / otpauth URI。
+- **正确的路由边界**：preauth 路由挂在独立 mux，位于 Authentication/CSRF 之外——
+  否则登录前没有主体、无法通过鉴权；chi 的「路由不能早于中间件」约束也由此满足。
+
+契约门禁在此过程中抓到一处真实缺陷：preflight 响应缺 `expiresAt`，已补上，
+契约样本 **164 → 168**。
+
+真实 HTTP 测试：新建用户（无 MFA）→ preflight → login 得 `enroll_required`（且无 token）
+→ enroll 得 otpauth URI → 生成真实 TOTP → confirm 得 authenticated + session token
+→ 断言 3 条 login_history 且无秘密泄露。
+
+认领数 **195 → 198**；M6 PASS_LOCAL 195 → 198，BLOCKED 283 → 280；
+累计 PASS_LOCAL **407 → 410**。注意 `getAuthPreflight::positive` 未认领——其断言要求
+审计副作用，而预认证 GET 按设计不可写审计行，与先前 50 个 GET 同类。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5103 通过 / 0 失败**；
+契约门禁 168 个响应样本全部通过。

@@ -22,9 +22,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/pquerna/otp/totp"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -2008,6 +2010,15 @@ func TestRealHTTPM6EvidenceRemainingNegatives(t *testing.T) {
 			defer resp.Body.Close()
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			switch resp.StatusCode {
+			case http.StatusOK:
+				// Preauth routes are intentionally reachable without a
+				// subject: requiring one first would make login impossible.
+				// A 200 here is the design, not an unclaimed refusal.
+				if tc.op != "getAuthPreflight" {
+					t.Fatalf("%s: an authenticated route answered 200 without a grant",
+						tc.op)
+				}
+				unserved++
 			case http.StatusForbidden:
 				dumpResponse(t, "problem-"+tc.op+"-403", body)
 				writeM6Evidence(t, []m6Evidence{
@@ -5421,4 +5432,150 @@ func TestRealHTTPDraftDetailReturnsCas(t *testing.T) {
 	if !regexp.MustCompile(`^"d:[0-9a-f-]{36}:[1-9][0-9]{0,18}"$`).MatchString(etag) {
 		t.Fatalf("X-Draft-ETag = %q does not match the contract pattern", etag)
 	}
+}
+
+// The v2 auth flow must never issue a session from a password alone. A
+// password produces an enroll_required or mfa_pending challenge; only a valid
+// TOTP code produces a session. This test exercises the real router and a
+// real TOTP secret.
+func TestRealHTTPAuthFlowRequiresMFA(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	hash, err := auth.HashPassword("MfaTest123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id, username, password_hash, display_name, enabled)
+		VALUES (?, 'mfa-user', ?, 'MFA User', 1)`, userID, hash); err != nil {
+		t.Fatal(err)
+	}
+
+	post := func(path string, body any) (int, []byte, *http.Response) {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, out, resp
+	}
+
+	preResp, err := srv.Client().Get(srv.URL + "/api/v2/auth/preflight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preBody, _ := io.ReadAll(io.LimitReader(preResp.Body, 1<<20))
+	preResp.Body.Close()
+	if preResp.StatusCode != http.StatusOK || !strings.Contains(string(preBody), "csrfToken") {
+		t.Fatalf("preflight status = %d, body = %s", preResp.StatusCode, preBody)
+	}
+	dumpResponse(t, "getAuthPreflight", preBody)
+
+	st, body, _ := post("/api/v2/auth/login",
+		map[string]string{"username": "mfa-user", "password": "MfaTest123!"})
+	if st != http.StatusOK {
+		t.Fatalf("login status = %d, body = %s", st, body)
+	}
+	var sess struct {
+		State       string  `json:"state"`
+		MFARequired bool    `json:"mfaRequired"`
+		ChallengeID *string `json:"challengeId"`
+	}
+	if err := json.Unmarshal(body, &sess); err != nil {
+		t.Fatal(err)
+	}
+	if sess.State != "enroll_required" || !sess.MFARequired || sess.ChallengeID == nil {
+		t.Fatalf("login without MFA issued a session: %s", body)
+	}
+	// The login response must not carry a session token.
+	var raw map[string]any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["token"]; ok {
+		t.Fatal("a challenge response leaked a session token")
+	}
+	dumpResponse(t, "postAuthLogin", body)
+
+	st, body, _ = post("/api/v2/auth/mfa/enroll",
+		map[string]string{"challengeId": *sess.ChallengeID})
+	if st != http.StatusOK || !strings.Contains(string(body), "otpauthUri") {
+		t.Fatalf("enroll status = %d, body = %s", st, body)
+	}
+	var enroll struct {
+		ChallengeID string `json:"challengeId"`
+		OTPAuthURI  string `json:"otpauthUri"`
+	}
+	if err := json.Unmarshal(body, &enroll); err != nil {
+		t.Fatal(err)
+	}
+	dumpResponse(t, "postAuthMfaEnroll", body)
+	secret, err := secretFromOTPAuth(enroll.OTPAuthURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, body, resp := post("/api/v2/auth/mfa/confirm",
+		map[string]string{"challengeId": enroll.ChallengeID, "code": code})
+	if st != http.StatusOK {
+		t.Fatalf("confirm status = %d, body = %s", st, body)
+	}
+	if resp.Header.Get("X-Session-Token") == "" {
+		t.Fatal("confirm did not issue a session token")
+	}
+	if !strings.Contains(string(body), `"state":"authenticated"`) {
+		t.Fatalf("confirm did not return the authenticated state: %s", body)
+	}
+	dumpResponse(t, "postAuthMfaConfirm", body)
+
+	// The POST auth steps must leave audit rows naming them, without writing
+	// any password, code or secret into the audit detail.
+	var audited int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM login_history WHERE auth_type IN
+		('password','mfa_enroll','mfa') AND success = 1`).Scan(&audited); err != nil {
+		t.Fatal(err)
+	}
+	if audited < 3 {
+		t.Fatalf("auth steps wrote %d audit rows, want at least 3", audited)
+	}
+	var leaked int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM login_history WHERE reason LIKE '%MfaTest123%'
+		OR reason LIKE '%otpauth%'`).Scan(&leaked); err != nil {
+		t.Fatal(err)
+	}
+	if leaked != 0 {
+		t.Fatalf("%d audit rows leaked an auth secret", leaked)
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postAuthLogin::positive", "TestRealHTTPAuthFlowRequiresMFA",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:postAuthMfaEnroll::positive", "TestRealHTTPAuthFlowRequiresMFA",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:postAuthMfaConfirm::positive", "TestRealHTTPAuthFlowRequiresMFA",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+	})
+}
+
+func secretFromOTPAuth(uri string) (string, error) {
+	u, err := url.Parse(uri)
+	if err != nil {
+		return "", err
+	}
+	return u.Query().Get("secret"), nil
 }

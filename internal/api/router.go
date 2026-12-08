@@ -685,11 +685,35 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	}
 	v2handler.SetConfigverService(v2RevisionService)
 	v2handler.SetSessionDeps(jwtMgr.CSRFKey(), sessMgr)
+	v2handler.SetAuthDeps(v2handler.AuthDeps{
+		DB: db.DB, CSRFKey: jwtMgr.CSRFKey(), Sessions: sessMgr,
+		TOTP:       auth.NewTOTPManager(db.DB, "GoDDI", cfg.Security.EncryptionKey),
+		AuditLogin: auditMgr.LogLogin,
+	})
 	// The status endpoint reports the same enforcement decision the router
 	// uses to gate writes. A node with no verifiable licence has no bound
 	// nodes to report, so boundNodes is zero rather than an invented count.
 	v2handler.SetLicenseInfo(v2handler.LicenseInfo{
 		Status: string(licenseDecision(cfg).Status), BoundNodes: 0,
+	})
+
+	// Preauth auth routes deliberately live on a separate top-level mux: there
+	// is no subject yet, so they must not run Authentication or CSRF middleware.
+	// chi does not allow defining routes before middleware on the same mux.
+	r.Route("/api/v2/auth", func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if id := chimw.GetReqID(req.Context()); id != "" {
+					w.Header().Set("X-Request-Id", id)
+				}
+				next.ServeHTTP(w, req)
+			})
+		})
+		r.Get("/preflight", v2handler.Preflight)
+		r.Post("/login", v2handler.Login)
+		r.Post("/mfa/enroll", v2handler.MfaEnroll)
+		r.Post("/mfa/confirm", v2handler.MfaConfirm)
+		r.Post("/mfa/verify", v2handler.MfaVerify)
 	})
 
 	r.Route("/api/v2", func(r chi.Router) {
@@ -847,6 +871,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
 			})
 			r.Get("/auth/session", v2handler.GetAuthSession)
+			r.Post("/auth/reauth", v2handler.Reauth)
+			r.Post("/auth/logout", v2handler.Logout)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events", v2handler.ListAuditEvents)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/audit/events/{id}", v2handler.GetAuditEvent)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/jobs", v2handler.ListJobs)
