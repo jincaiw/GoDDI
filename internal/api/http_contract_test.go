@@ -8226,3 +8226,59 @@ func TestRealHTTPM6EvidenceMainIntegrityAssertions(t *testing.T) {
 			[]string{"reconciling-status", "authority-not-faked", "no-failed-retry"}},
 	})
 }
+
+// R8-046: a newly created v2 account must be disabled until a real
+// provisioning flow supplies a credential. An enabled=true request is a 422
+// Problem and creates no account.
+func TestRealHTTPM6EvidenceEnabledUserRefused(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	before, err := countRows(t, db, "users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/users",
+		strings.NewReader(`{"username":"enabled-refused","displayName":"Refused","enabled":true,"roleIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Idempotency-Key", "idem-key-m6-enabled-refused")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	var problem struct {
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil || problem.Title == "" ||
+		problem.Status != http.StatusUnprocessableEntity || problem.Code == "" ||
+		problem.RequestID == "" {
+		t.Fatalf("problem = %s", body)
+	}
+	after, err := countRows(t, db, "users")
+	if err != nil || after != before {
+		t.Fatalf("refused user created a row: %v", err)
+	}
+	var enabled int
+	err = db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = 'enabled-refused' AND enabled = 1`).
+		Scan(&enabled)
+	if err != nil || enabled != 0 {
+		t.Fatalf("an enabled account exists: %v", err)
+	}
+	dumpResponse(t, "problem-postSecurityUsers-422", body)
+	writeM6Evidence(t, []m6Evidence{
+		{"R8-046::main", "TestRealHTTPM6EvidenceEnabledUserRefused", "m6-http-proof.log",
+			[]string{"validation-422", "account-not-enabled", "no-side-effect"}},
+	})
+}

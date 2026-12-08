@@ -60,8 +60,8 @@ func TestCreateSecurityUserRefusesEnabled(t *testing.T) {
 	r.Header.Set("Idempotency-Key", "idem-key-create-user-bad")
 	rec := httptest.NewRecorder()
 	v2handler.CreateSecurityUser(rec, r)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rec.Code)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", rec.Code)
 	}
 }
 

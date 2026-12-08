@@ -521,7 +521,7 @@ func CreateSecurityUser(w http.ResponseWriter, r *http.Request) {
 	// enabled has const:false in the contract. An enabled user here would have
 	// no credential and would break that guarantee.
 	if body.Enabled {
-		writeV2Error(w, http.StatusBadRequest,
+		writeV2Error(w, http.StatusUnprocessableEntity,
 			"a newly created v2 user must be disabled until it is provisioned")
 		return
 	}
