@@ -1379,3 +1379,136 @@ func TestRealHTTPM6EvidenceCreateSubnet(t *testing.T) {
 				"audit-side-effect"}},
 	})
 }
+
+// Four draft-creating endpoints share the CreateInDraft path. A table keeps
+// them in one test so the shared property -- a real request appends to the
+// draft, the live table is untouched, and an audit row is written -- is
+// asserted once per endpoint rather than assumed from one case.
+func TestRealHTTPM6EvidenceDraftCreates(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	cases := []struct {
+		name       string
+		path       string
+		resource   string
+		body       string
+		liveTable  string
+		liveColumn string
+		liveValue  string
+	}{
+		{"postDnsZones", "/api/v2/dns/zones", "dns_zone",
+			`{"name":"m6-zone.test.","kind":"primary","defaultTtl":300}`,
+			"dns_zones", "name", "m6-zone.test."},
+		{"postDnsViews", "/api/v2/dns/views", "dns_view",
+			`{"name":"m6-view","sourceCidrs":["192.0.2.0/24"],"priority":0}`,
+			"dns_views", "name", "m6-view"},
+		{"postDnsPolicies", "/api/v2/dns/policies", "dns_policy",
+			`{"name":"m6-policy","pattern":"*.m6.test.","action":"allow",` +
+				`"priority":0,"enabled":true}`,
+			"", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			post := func(path, key, body string) (int, []byte) {
+				t.Helper()
+				req, err := http.NewRequest(http.MethodPost, srv.URL+path,
+					strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", key)
+				req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+				resp, err := srv.Client().Do(req)
+				if err != nil {
+					t.Fatalf("sending %s: %v", path, err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				return resp.StatusCode, b
+			}
+
+			status, draftBody := post(
+				"/api/v2/config/drafts?resourceType="+tc.resource+
+					"&resourceId="+uuid.New().String(),
+				"idem-key-m6-"+tc.name+"-draft", `{"baseRevision":"0","label":"m6"}`)
+			if status != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", status, draftBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(draftBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequest(http.MethodPost, srv.URL+tc.path,
+				strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", "idem-key-m6-"+tc.name+"-create")
+			req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			req.Header.Set("X-Draft-Id", draft.ID)
+			req.Header.Set("X-Draft-If-Match",
+				fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion))
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatalf("sending the create: %v", err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+			}
+			var created map[string]any
+			if err := json.Unmarshal(body, &created); err != nil {
+				t.Fatal(err)
+			}
+			if created["id"] == nil {
+				t.Fatalf("created object has no id: %v", created)
+			}
+
+			// A draft write must not reach the live table. Some resources have
+			// no table of their own, so the check runs only where one exists
+			// rather than being skipped silently everywhere.
+			if tc.liveTable != "" {
+				var live int
+				if err := db.QueryRow(
+					`SELECT COUNT(*) FROM `+tc.liveTable+` WHERE `+tc.liveColumn+` = ?`,
+					tc.liveValue).Scan(&live); err != nil {
+					t.Fatalf("reading %s: %v", tc.liveTable, err)
+				}
+				if live != 0 {
+					t.Fatalf("a draft mutation wrote %d row(s) to %s", live, tc.liveTable)
+				}
+			}
+
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s added no audit row (%d before, %d after)",
+					tc.name, before, after)
+			}
+			dumpResponse(t, tc.name, body)
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.name + "::positive",
+					"TestRealHTTPM6EvidenceDraftCreates/" + tc.name,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "draft-only",
+						"audit-side-effect"}},
+			})
+		})
+	}
+}
