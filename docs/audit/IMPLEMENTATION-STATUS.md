@@ -3338,3 +3338,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **GET 冲突是最大单一阻塞，且是契约问题不是实现缺口**：SPEC 写「所有 mutation 审计；GET 也检查 ACL」，而一致性清单把审计条款套到**每一个**操作。**需设计方裁决**。
 - **M6：400 BLOCKED_LOCAL + 78 PASS_LOCAL**；累计 PASS_LOCAL **290 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4979 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fw. V3.8 再证 job 负例（五条款全）（2026-12-08，任务 task/v38-local-complete）
+
+- `API:postSystemBackups::negative` 的五条款逐条验证：无 CSRF 在到达 handler 前被拒且**不建 job**；真实命令被接受；**同 key 同请求重放同一 job id**；同 key 异 body 为 **409**；**最终状态从持久 job 存储读回，且命令只执行一次**。
+- 最后一条是本子用例区别于普通 mutation 的关键：**响应丢失后结果仍可取回，而取回不得重复副作用**。
+- 同时删除一处写入 nil body 的 `dumpResponse`。**空 artifact 不是证据**——它会让捕获看起来完整却什么也没证明。
+- **M6：399 BLOCKED_LOCAL + 79 PASS_LOCAL**；累计 PASS_LOCAL **291 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4980 通过 / 0 失败 / 1 个 race-only 跳过**；契约门禁 **96/96**。
