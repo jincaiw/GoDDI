@@ -4590,3 +4590,23 @@ R12-011 修复一处真实缺陷：`kind=address` 的 pool 携带
 认领数 **344 → 345**，累计 PASS_LOCAL **556 → 557**。契约样本不变（225）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 225 样本全部通过。
+
+## 1ij2. V3.8 本地化错误与浏览器漂移修复（2026-12-09，任务 task/v38-local-complete）
+
+R12-013：前端原先硬编码英文 `Request failed` 且忽略 RFC9457 的 `code`/
+`requestId`。现新增双语通用错误键，`ApiError` 保存 machine code/requestId，
+错误路径把 Problem 转成通用译文 + 机器字段；恶意参数经 Vue 文本插值转义。
+真实 HTTP 测试断言 code/requestId 相同请求稳定、`<script>` 不原样出现、
+Problem 不含 token/CSRF/内部异常文本。
+
+因前端改动执行完整浏览器回归，暴露并修复 3 处既有漂移：
+- docs/STATUS.md 页面数 32→33、套件数 24→25、Chromium 套件 19→20；
+- `settings/dataPlane/levels.failing` 类型声明改为多行叶子；
+- `/settings/dataplane` 无浏览器套件：新增 batch17，断言 API 与页面一致、
+  每平面卡片、pending 总量、lagging 标记、无 raw i18n key、无 pageerror。
+
+复测：`test/browser/run.sh` 25 套件 `TOTAL_FAILS=0`；Go/前端门禁全绿；
+契约样本 225→226。认领数 345→346，累计 PASS_LOCAL 557→558。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build` 全绿；
+浏览器 25 套件全绿；契约门禁 226 样本全部通过。

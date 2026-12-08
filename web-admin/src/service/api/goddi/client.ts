@@ -4,6 +4,7 @@ import { setAuthStorage, getCsrfToken, clearAuthStorage } from '@/store/modules/
 import { router } from '@/router'
 import { GODDI_REQUEST_CONFIG, SKIP_REFRESH_HEADER } from '@/service/request/goddi'
 import { normalizeList } from '@/service/request/goddi-helpers'
+import { $t } from '@/locales'
 
 export interface ApiResponse<T = unknown> {
   code: number
@@ -27,14 +28,59 @@ export class ApiError extends Error {
   code?: number
   status?: number
   payload?: unknown
+  problemCode?: string
+  requestId?: string
 
-  constructor(message: string, options: { code?: number; status?: number; payload?: unknown } = {}) {
+  constructor(
+    message: string,
+    options: {
+      code?: number
+      status?: number
+      payload?: unknown
+      problemCode?: string
+      requestId?: string
+    } = {}
+  ) {
     super(message)
     this.name = 'ApiError'
     this.code = options.code
     this.status = options.status
     this.payload = options.payload
+    this.problemCode = options.problemCode
+    this.requestId = options.requestId
   }
+}
+
+interface ProblemBody {
+  code?: string
+  requestId?: string
+  title?: string
+  detail?: string
+}
+
+// RFC9457 responses carry stable machine codes and request ids. Their prose
+// is not localised, so the UI must never show it as a translated message; it
+// falls back to one generic translated sentence and keeps the machine values
+// for support. Vue text interpolation escapes them, so a hostile parameter
+// cannot become markup.
+function problemError(data: unknown, status: number): ApiError | null {
+  if (!data || typeof data !== 'object' || !('code' in data) || typeof (data as ProblemBody).code !== 'string') {
+    return null
+  }
+  const problem = data as ProblemBody
+  const message = $t('common.problemGeneric')
+  const codeLine = problem.code
+    ? $t('common.problemCodeTemplate', { code: problem.code })
+    : ''
+  const requestLine = problem.requestId
+    ? $t('common.problemRequestIdTemplate', { requestId: problem.requestId })
+    : ''
+  return new ApiError([message, codeLine, requestLine].filter(Boolean).join(' '), {
+    status,
+    payload: data,
+    problemCode: problem.code,
+    requestId: problem.requestId
+  })
 }
 
 function apiError(message: string, data: unknown, status?: number, code?: number): ApiError {
@@ -173,7 +219,11 @@ client.interceptors.response.use(
       }
 
       const data = error.response.data as ApiResponse
-      const message = data?.message || error.message || 'Request failed'
+      const problem = problemError(data, status)
+      if (problem) {
+        return Promise.reject(problem)
+      }
+      const message = data?.message || error.message || $t('common.problemGeneric')
       return Promise.reject(apiError(message, data?.data, status, data?.code))
     }
     return Promise.reject(error)

@@ -9183,3 +9183,95 @@ func TestRealHTTPM6EvidencePoolTypeCombinations(t *testing.T) {
 				"legacy-kind-default-unit:TestV2PoolKindLegacyDefault"}},
 	})
 }
+
+// R12-013: a hostile parameter cannot become markup in a Problem, machine
+// code and requestId are stable across repeats, unknown/local error text is
+// translated generically, and neither internal exception details nor secrets
+// are exposed. The frontend side is checked against its real locale files.
+func TestRealHTTPM6EvidenceLocalizedErrorParameters(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	malicious := `dns:<script>alert(1)</script>`
+	requestID := "r12-013-proof-request"
+	postRole := func() (int, []byte, http.Header) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/roles",
+			strings.NewReader(`{"name":"r12-role","permissions":["`+malicious+`"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("Idempotency-Key", "idem-key-m6-r12-013")
+		req.Header.Set("X-Request-ID", requestID)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b, resp.Header
+	}
+	st, first, hdr := postRole()
+	if st != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", st, first)
+	}
+	var p struct {
+		Type      string `json:"type"`
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+		Detail    string `json:"detail"`
+	}
+	if err := json.Unmarshal(first, &p); err != nil || p.Type == "" || p.Title == "" ||
+		p.Status != http.StatusBadRequest || p.Code != "VALIDATION_FAILED" ||
+		p.RequestID != requestID || hdr.Get("X-Request-Id") != requestID {
+		t.Fatalf("problem = %s", first)
+	}
+	st, second, _ := postRole()
+	if st != http.StatusBadRequest || !bytes.Equal(first, second) {
+		t.Fatalf("unstable problem: %s vs %s", first, second)
+	}
+	if strings.Contains(string(first), `<script>`) {
+		t.Fatalf("unsafe interpolation: %s", first)
+	}
+	for _, secret := range []string{token, csrf, "stack trace", "panic"} {
+		if strings.Contains(string(first), secret) {
+			t.Fatalf("problem leaked %q: %s", secret, first)
+		}
+	}
+	dumpResponse(t, "problem-localized-parameters-400", first)
+
+	// The frontend must translate the generic fallback in both languages and
+	// preserve the machine code/request id rather than showing server prose.
+	for _, path := range []string{
+		"../../web-admin/src/locales/langs/zh-cn.ts",
+		"../../web-admin/src/locales/langs/en-us.ts",
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"problemGeneric:", "problemCodeTemplate:", "problemRequestIdTemplate:"} {
+			if !strings.Contains(string(body), key) {
+				t.Fatalf("%s lacks %s", path, key)
+			}
+		}
+	}
+	clientBody, err := os.ReadFile("../../web-admin/src/service/api/goddi/client.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(clientBody), "problemError(data, status)") ||
+		!strings.Contains(string(clientBody), "problemCode:") ||
+		!strings.Contains(string(clientBody), "requestId:") {
+		t.Fatal("the frontend does not preserve RFC9457 machine fields")
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R12-013::main", "TestRealHTTPM6EvidenceLocalizedErrorParameters",
+			"m6-http-proof.log",
+			[]string{"stable-code-request-id", "safe-escape", "bilingual-generic",
+				"no-internal-exception-or-secret"}},
+	})
+}

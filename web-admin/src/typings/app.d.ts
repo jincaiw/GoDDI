@@ -407,6 +407,9 @@ declare namespace App {
       createSuccess: string;
       noPermission: string;
       networkError: string;
+      problemGeneric: string;
+      problemCodeTemplate: string;
+      problemRequestIdTemplate: string;
       retry: string;
       copied: string;
       clipboardUnavailable: string;
@@ -1600,7 +1603,11 @@ declare namespace App {
         noDetails: string;
         totalPending: string;
         overall: string;
-        levels: { ok: string; degraded: string; failing: string };
+        levels: {
+          ok: string;
+          degraded: string;
+          failing: string;
+        };
         pending: {
           lease_changes: string;
           ipam_facts: string;
