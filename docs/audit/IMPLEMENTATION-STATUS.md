@@ -3432,3 +3432,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 观测法 claimed 从 **14 → 16**。
 - **M6：389 BLOCKED_LOCAL + 89 PASS_LOCAL**；累计 PASS_LOCAL **301 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4993 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1gf. V3.8 实现 ipam/assets，解锁 2 个 M6 子用例（2026-12-08，任务 task/v38-local-complete）
+
+- 契约定义的五个操作此前一律 404。`IpamAssets` 仅 required `name`，其余可选；迁移 062 将缺省可选字段存 NULL。
+- 测试断言**缺省的可选字段回读仍缺省**，而非空串——调用方必须能区分「未记录 MAC」与「空 MAC」。
+- `mac` 可选但非空时按冒号分隔的 EUI 地址校验；不合法值在写入时拒绝，而不是作为误导性标识存下。**这是通用格式检查，非臆造协议语义。**
+- 观测法 claimed 从 **16 → 18**。
+- **M6：387 BLOCKED_LOCAL + 91 PASS_LOCAL**；累计 PASS_LOCAL **303 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4995 通过 / 0 失败 / 1 个 race-only 跳过**。
