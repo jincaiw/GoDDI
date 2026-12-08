@@ -3024,3 +3024,10 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 报告**本机权威区对该 view 下客户端会给出什么**。**不查询网络、不声称知道远端解析器的返回**——摘要明确写 "local authoritative"。
 - 不存在的 view **拒绝**：对不存在 view 做可见性诊断会报告一个谁也用不上的结果。绑定到其他 view 的 zone 记录**被排除**，故计数与该 view 下客户端实际所见一致。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4842 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1et. V3.8 五个资源的草案 PATCH（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `PATCH /api/v2/{dns/records,dns/views,dns/forwarders,dns/policies,dhcp/options}/{id}`（累计 76 个操作），全部经 `PatchDraft` + 草案 CAS 中间件。
+- 共享测试对每个资源先用**陈旧令牌**再用**真实 ETag** 各跑一遍，确保包装不会绕过 CAS、也不会把补丁应用到属于其他资源的草案上。
+- **一次失败的测试很有价值**：`PatchDraft` 在 URL id 与草案 resourceId 不一致时拒绝。这正是应有的守卫——**资源 A 的草案不能经由资源 B 的 URL 编辑**——故测试须用同一 id 创建草案。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4848 通过 / 0 失败 / 1 个 race-only 跳过**。
