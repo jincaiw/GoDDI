@@ -20,7 +20,8 @@ func writeV2JSON(w http.ResponseWriter, status int, v any) {
 }
 
 // writeV2Error writes an RFC 9457 problem, which is the only error shape the
-// v2 contract declares.
+// v2 contract declares. WriteProblem fills requestId from the X-Request-Id
+// response header that the router's middleware sets from the request context.
 func writeV2Error(w http.ResponseWriter, status int, detail string) {
 	v2contract.WriteProblem(w, v2contract.Problem{
 		Type:   "about:blank",

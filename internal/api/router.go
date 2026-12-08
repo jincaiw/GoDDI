@@ -693,6 +693,17 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	})
 
 	r.Route("/api/v2", func(r chi.Router) {
+		// chi's RequestID middleware puts the id in the request context. Copy
+		// it to the response so every v2 Problem can carry it in its body and
+		// clients can match a refusal to the server's access log.
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if id := chimw.GetReqID(req.Context()); id != "" {
+					w.Header().Set("X-Request-Id", id)
+				}
+				next.ServeHTTP(w, req)
+			})
+		})
 		r.Use(handler.EnterpriseStaticProblems)
 		r.Use(middleware.AdminAllowList(cfg.Security.AdminAllowCIDRs))
 		r.Group(func(r chi.Router) {

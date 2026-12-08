@@ -229,13 +229,13 @@ func JWTAuth(jwtMgr *auth.JWTManager, sessionMgr *auth.SessionManager) func(http
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token := extractToken(r)
 			if token == "" {
-				writeAuthError(w, "缺少认证令牌")
+				writeAuthError(r, w, "缺少认证令牌")
 				return
 			}
 
 			claims, err := jwtMgr.ParseToken(token)
 			if err != nil {
-				writeAuthError(w, "无效的认证令牌")
+				writeAuthError(r, w, "无效的认证令牌")
 				return
 			}
 
@@ -243,12 +243,12 @@ func JWTAuth(jwtMgr *auth.JWTManager, sessionMgr *auth.SessionManager) func(http
 			if sessionMgr != nil && claims.SessionID != "" {
 				session, err := sessionMgr.GetSessionByID(claims.SessionID)
 				if err != nil {
-					writeAuthError(w, "会话不存在或已失效")
+					writeAuthError(r, w, "会话不存在或已失效")
 					return
 				}
 				if time.Now().After(session.ExpiresAt) {
 					_ = sessionMgr.DeleteSession(claims.SessionID)
-					writeAuthError(w, "会话已过期")
+					writeAuthError(r, w, "会话已过期")
 					return
 				}
 				// A disabled account stops working now, not when its session
@@ -256,7 +256,7 @@ func JWTAuth(jwtMgr *auth.JWTManager, sessionMgr *auth.SessionManager) func(http
 				// window open means "disable this user" does not actually
 				// disable the user.
 				if !session.UserEnabled {
-					writeAuthError(w, "账户已被禁用")
+					writeAuthError(r, w, "账户已被禁用")
 					return
 				}
 				// A session that owes a password change is confined to the
@@ -300,22 +300,22 @@ func Authentication(jwtMgr *auth.JWTManager, sessionMgr *auth.SessionManager, to
 
 			apiToken, err := tokenMgr.ValidateAPIToken(token, requestIP(r))
 			if err != nil {
-				writeAuthError(w, "无效的API令牌")
+				writeAuthError(r, w, "无效的API令牌")
 				return
 			}
 			if apiToken.IsReadonly && isMutationMethod(r.Method) {
-				writeForbiddenError(w, "只读API令牌不能执行修改操作")
+				writeForbiddenError(r, w, "只读API令牌不能执行修改操作")
 				return
 			}
 			if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") && r.URL.Path != "/api/v1/auth/me" {
-				writeForbiddenError(w, "账户安全操作需要登录会话")
+				writeForbiddenError(r, w, "账户安全操作需要登录会话")
 				return
 			}
 
 			var username string
 			var enabled bool
 			if err := db.QueryRow(`SELECT username, enabled FROM users WHERE id = ?`, apiToken.UserID).Scan(&username, &enabled); err != nil || !enabled {
-				writeAuthError(w, "API令牌所属用户不存在或已禁用")
+				writeAuthError(r, w, "API令牌所属用户不存在或已禁用")
 				return
 			}
 
@@ -396,7 +396,7 @@ func CSRFProtection(cfg *config.Config) func(http.Handler) http.Handler {
 					"path", r.URL.Path,
 					"remote_addr", r.RemoteAddr,
 				)
-				writeAuthError(w, "缺少CSRF令牌")
+				writeAuthError(r, w, "缺少CSRF令牌")
 				return
 			}
 
@@ -410,7 +410,7 @@ func CSRFProtection(cfg *config.Config) func(http.Handler) http.Handler {
 					"path", r.URL.Path,
 					"remote_addr", r.RemoteAddr,
 				)
-				writeAuthError(w, "无效的CSRF令牌")
+				writeAuthError(r, w, "无效的CSRF令牌")
 				return
 			}
 
@@ -506,22 +506,35 @@ func extractBearerToken(r *http.Request) string {
 	return token
 }
 
-// writeAuthError writes an authentication error response.
-func writeAuthError(w http.ResponseWriter, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusUnauthorized)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"code":    401,
-		"message": message,
-	})
+// writeAuthError writes an authentication error response, path-aware so v2
+// gets its RFC 9457 Problem shape and v1 keeps its legacy shape.
+func writeAuthError(r *http.Request, w http.ResponseWriter, message string) {
+	writeRequestShapeError(r, w, http.StatusUnauthorized, "UNAUTHENTICATED", message)
 }
 
-func writeForbiddenError(w http.ResponseWriter, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"code":    403,
-		"message": message,
+func writeForbiddenError(r *http.Request, w http.ResponseWriter, message string) {
+	writeRequestShapeError(r, w, http.StatusForbidden, "FORBIDDEN", message)
+}
+
+func writeRequestShapeError(r *http.Request, w http.ResponseWriter, status int, code, message string) {
+	if r == nil || !strings.HasPrefix(r.URL.Path, "/api/v2/") {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code": status, "message": message,
+		})
+		return
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"type":      "about:blank",
+		"title":     http.StatusText(status),
+		"status":    status,
+		"detail":    message,
+		"code":      code,
+		"requestId": w.Header().Get("X-Request-Id"),
 	})
 }
 

@@ -54,7 +54,7 @@ func AdminAllowList(cidrs []string) func(http.Handler) http.Handler {
 			// produces.
 			slog.Warn("management request refused by the allowlist",
 				"remote_addr", r.RemoteAddr, "path", r.URL.Path)
-			writeForbiddenError(w, "this client is not allowed to reach the management API")
+			writeForbiddenError(r, w, "this client is not allowed to reach the management API")
 		})
 	}
 }

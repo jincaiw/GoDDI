@@ -59,12 +59,16 @@ func WriteProblem(w http.ResponseWriter, p Problem) {
 	if p.Title == "" {
 		p.Title = http.StatusText(p.Status)
 	}
-	// code and requestId are required by the schema, so a problem without them
-	// is not a valid problem. A caller that did not supply a code gets the
-	// status text as one; a caller without a request id gets the empty string,
-	// which satisfies the type even though it carries no correlation.
+	// code and requestId are required by the schema. A caller that did not
+	// supply a code gets the status text. The request id comes from the
+	// response header the router sets from the request context: an empty
+	// requestId satisfies the type but cannot be correlated with the access
+	// log, which defeats the purpose of the field.
 	if p.Code == "" {
 		p.Code = strings.ToUpper(strings.ReplaceAll(http.StatusText(p.Status), " ", "_"))
+	}
+	if p.RequestID == "" {
+		p.RequestID = w.Header().Get("X-Request-Id")
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

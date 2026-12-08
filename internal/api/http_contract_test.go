@@ -4714,3 +4714,45 @@ func TestRealHTTPIdempotencyKeyIsSubjectBound(t *testing.T) {
 		t.Fatalf("a command result was mixed up: %s / %s", bodyA, bodyB)
 	}
 }
+
+// Every v2 error must carry a requestId that matches the access-log
+// correlation id; an empty string passes the schema but cannot be used to find
+// the corresponding request. This is asserted on the assembled router so the
+// middleware that copies the id is actually exercised.
+func TestRealHTTPV2ProblemCarriesRequestID(t *testing.T) {
+	srv, _, _ := integrationServer(t)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v2/dns/zones", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Request-Id", "m6-correlation-0001")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	var problem struct {
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Title == "" || problem.Status == 0 || problem.Code == "" {
+		t.Fatalf("the problem is missing required fields: %s", body)
+	}
+	if problem.RequestID != "m6-correlation-0001" {
+		t.Fatalf("requestId = %q, want the client-supplied correlation id; body = %s",
+			problem.RequestID, body)
+	}
+	if got := resp.Header.Get("X-Request-Id"); got != problem.RequestID {
+		t.Fatalf("header request id = %q, body request id = %q", got, problem.RequestID)
+	}
+	dumpResponse(t, "problem-getDnsZones-401", body)
+}

@@ -3815,3 +3815,20 @@ active 不变 / 变更集清空。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5092 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 134 个响应样本全部通过。候选与证据尚未重冻。
+
+## 1h1. V3.8 修复 v2 错误响应缺 requestId 与认证失败用 v1 形状（2026-12-08，任务 task/v38-local-complete）
+
+契约要求所有 v2 错误是 RFC 9457 Problem，含字符串 `code` 与可关联的 `requestId`。
+复现（真实 HTTP）：未认证的 v2 请求返回 v1 形状 `{code:401,message:...}`；
+`writeV2Error` 产生的 Problem 则 `requestId:""`——虽满足类型，却无法与访问日志关联。
+
+修复：
+- v2 路由中间件把 chi RequestID 写入响应头，`WriteProblem` 在未提供时从该头填充
+  `requestId`（一处集中修复，覆盖 485 个调用点）。
+- `writeAuthError`/`writeForbiddenError` 改为路径感知，v2 返回 Problem、v1 保持旧形状。
+
+真实 HTTP 回归：客户端提供 `X-Request-Id`，断言 401 是 Problem、四个必填字段齐全、
+body 的 `requestId` 与响应头一致。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5093 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。
