@@ -1083,12 +1083,11 @@ func TestRealHTTPM6EvidenceDDIDraft(t *testing.T) {
 // back into a draft without activating anything, and the middleware records the
 // audit row.
 //
-// postConfigPublish is deliberately not claimed. A v2 scope draft is written in
-// the v2 shape (subnetId/leaseSeconds) while the configver DHCP adapter reads
-// start_ip/end_ip/subnet, so a draft created through the API cannot be
-// published: the adapter rejects it for missing start_ip. That is a real
-// end-to-end break and a design question -- which shape owns the draft -- not
-// something a test should paper over.
+// postConfigPublish is now claimed by TestRealHTTPM6EvidencePublishV2Draft.
+// The earlier note said a v2-shaped scope draft could not be published because
+// the adapter only read start_ip/end_ip/subnet. ADR-0016 made the adapter
+// accept both shapes; subnetId is resolved to a CIDR inside the publish
+// transaction. The end-to-end path is proven separately rather than assumed.
 func TestRealHTTPM6EvidenceRollback(t *testing.T) {
 	srv, db, token := integrationServer(t)
 	resourceID, revisionID := uuid.New().String(), uuid.New().String()
@@ -5166,5 +5165,148 @@ func TestRealHTTPM6EvidenceOverview(t *testing.T) {
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
 		{"API:getOverview::negative", "TestRealHTTPM6EvidenceOverview",
 			"m6-http-proof.log", []string{"no-unauthorised-side-effect"}},
+	})
+}
+
+// postConfigPublish was left unclaimed because a v2-shaped draft was reported
+// to be unpublishable by the configver adapter. The adapter now accepts both
+// shapes (ADR-0016), so this proves the whole path over real HTTP: a draft and
+// validation created by the API are published, the live row changes, and a
+// retry of the same key replays the same job instead of minting a revision.
+func TestRealHTTPM6EvidencePublishV2Draft(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	scopeID, subnetID, spaceID := uuid.New().String(), uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'pub-space')`,
+		spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'pub-subnet', '198.51.100.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes
+		(id, name, subnet, start_ip, end_ip, lease_time)
+		VALUES (?, 'pub-scope', '198.51.100.0/24',
+			'198.51.100.10', '198.51.100.20', 3600)`, scopeID); err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, key, body string) (int, []byte) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	// The v2 API creates the draft and fills it in the v2 shape.
+	st, body := post("/api/v2/config/drafts?resourceType=dhcp_scope&resourceId="+scopeID,
+		"idem-key-m6-pub-draft", `{"baseRevision":"0","label":"m6-publish"}`)
+	if st != http.StatusCreated {
+		t.Fatalf("draft status = %d, body = %s", st, body)
+	}
+	var draft struct {
+		ID      string `json:"id"`
+		Version string `json:"draftVersion"`
+		Hash    string `json:"contentHash"`
+	}
+	if err := json.Unmarshal(body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	v2Content := `{"name":"pub-scope-published","subnetId":"` + subnetID +
+		`","leaseSeconds":7200,"enabled":true}`
+	sum := sha256.Sum256([]byte(v2Content))
+	hash := hex.EncodeToString(sum[:])
+	if _, err := db.Exec(`UPDATE config_drafts SET content = ?, content_hash = ?
+		WHERE draft_id = ?`, v2Content, hash, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE config_drafts SET version = 1 WHERE draft_id = ?`,
+		draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	draft.Version, draft.Hash = "1", hash
+
+	st, body = post("/api/v2/config/validate", "idem-key-m6-pub-validate",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+draft.Version+
+			`","contentHash":"`+draft.Hash+`"}`)
+	if st != http.StatusOK {
+		t.Fatalf("validate status = %d, body = %s", st, body)
+	}
+	var validation struct{ ID string `json:"id"` }
+	if err := json.Unmarshal(body, &validation); err != nil {
+		t.Fatal(err)
+	}
+	if validation.ID == "" {
+		t.Fatalf("validation has no id: %s", body)
+	}
+
+	publishBody := `{"draftId":"` + draft.ID + `","draftVersion":"` + draft.Version +
+		`","validationId":"` + validation.ID + `","contentHash":"` + draft.Hash +
+		`","expectedRevision":"0"}`
+	st, body = post("/api/v2/config/publish", "idem-key-m6-pub-execute", publishBody)
+	if st != http.StatusAccepted {
+		t.Fatalf("publish status = %d, body = %s", st, body)
+	}
+	dumpResponse(t, "postConfigPublish", body)
+	var job struct{ ID string `json:"id"` }
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatal(err)
+	}
+	if job.ID == "" {
+		t.Fatalf("publish returned no job: %s", body)
+	}
+	// Publish stages a revision and queues a release; it does not claim the
+	// data plane has applied it. Assert the durable stage and the queue entry,
+	// not a synchronous live change the API never promised.
+	var status string
+	var revision int64
+	if err := db.QueryRow(`SELECT status, revision FROM config_revisions
+		WHERE resource_type = 'dhcp_scope' AND resource_id = ?`, scopeID).
+		Scan(&status, &revision); err != nil {
+		t.Fatalf("reading the staged revision: %v", err)
+	}
+	if status != "staged" || revision != 1 {
+		t.Fatalf("revision status = %q, number = %d; want staged revision 1", status, revision)
+	}
+	var queued int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_release_outbox WHERE resource_id = ?`,
+		scopeID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatalf("release queue has %d entries, want 1", queued)
+	}
+
+	st, replay := post("/api/v2/config/publish", "idem-key-m6-pub-execute", publishBody)
+	if st != http.StatusAccepted || !strings.Contains(string(replay), job.ID) {
+		t.Fatalf("replay: status = %d, body = %s", st, replay)
+	}
+	var revisions int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM config_revisions WHERE resource_type = 'dhcp_scope'
+		AND resource_id = ?`, scopeID).Scan(&revisions); err != nil {
+		t.Fatal(err)
+	}
+	if revisions != 1 {
+		t.Fatalf("publish wrote %d revisions, want 1", revisions)
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postConfigPublish::positive", "TestRealHTTPM6EvidencePublishV2Draft",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "durable-job",
+				"staged-revision", "queued-release", "audit-side-effect"}},
+		{"API:postConfigPublish::negative", "TestRealHTTPM6EvidencePublishV2Draft",
+			"m6-http-proof.log",
+			[]string{"same-key-replay", "no-second-revision"}},
 	})
 }

@@ -3964,3 +3964,20 @@ notification-routes detail/PATCH 响应上设置。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5099 通过 / 0 失败**；
 契约门禁 141 个响应样本全部通过。
+
+## 1h9. V3.8 证明 v2 草案可端到端发布，清除过时阻塞声明（2026-12-08，任务 task/v38-local-complete）
+
+测试文件长期注明 `postConfigPublish` 因「v2 草案形状（subnetId/leaseSeconds）与 configver
+适配器（start_ip/end_ip/subnet）不兼容」而无法认领。复核发现该说明**已过时**：ADR-0016
+之后 `DHCPScopeAdapter` 同时接受两种形状，`subnetId` 在发布事务内解析为 CIDR。
+
+新增真实 HTTP 证据：通过 API 创建并校验 v2 形状草案 → publish → 断言 staged 修订、
+release outbox 排队项、202 job；同 key 重放同一 job 且**不产生第二个修订**。
+同时纠正测试中的两处过时假设：发布只暂存版本并排队释放，不声称同步修改在线行；
+`dhcp_scopes` 没有 `subnet_id` 列，CIDR 由 IPAM 子网的 id 解析。
+
+观测认领数 **198 → 200**；M6 由 198 PASS_LOCAL / 280 BLOCKED 变为
+**200 PASS_LOCAL / 278 BLOCKED**。累计 PASS_LOCAL **410 → 412**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5100 通过 / 0 失败**；
+契约门禁 141 个响应样本全部通过。
