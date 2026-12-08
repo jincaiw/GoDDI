@@ -3165,3 +3165,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 两者现先检查 digest：同 key 同请求**重放原对象（含 id）**；同 key 异请求为 **409 IDEMPOTENCY_CONFLICT**。此类重放无 job Location 需重建，用独立 helper 直接写缓存的 201 对象。
 - **本轮无新操作**（跨切面契约修复）。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4865 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fc. V3.8 configver 幂等冲突码映射（2026-12-08，任务 task/v38-local-complete）
+
+- `configver.Publish` 在 key 被不同内容复用时返回 `IdempotencyConflictError`，但 `publish.go` 只处理 `ConflictError`，该错误落到 400 + 通用 code。现映射为 **409 + `IDEMPOTENCY_CONFLICT`**，对应契约错误目录。
+- 正常路径下 v2 层 digest 检查会先拦截，故此映射是**防御性**的——覆盖 key 以 v2 层未预期的形状到达 configver 的情况。**不夸大其影响面**。
+- 同时确认 `WriteProblem` 已按 status 派生 code 并为无请求上下文的调用补空 requestId，故 375 处 `writeV2Error` 仍满足 schema，**无需改动**。
+- **本轮无新操作**（防御性修复）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4865 通过 / 0 失败 / 1 个 race-only 跳过**。
