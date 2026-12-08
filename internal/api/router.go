@@ -702,6 +702,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 					v2contract.DraftMutation).Post("/options", v2handler.CreateDHCPOption)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write"),
 					v2contract.DraftMutation).Post("/reservations", v2handler.CreateDHCPReservation)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/diagnose", v2handler.DiagnoseDHCP)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases", v2handler.ListDHCPLeases)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/leases/{id}", v2handler.GetDHCPLease)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/options", v2handler.ListDHCPOptions)
