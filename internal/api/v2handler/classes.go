@@ -81,6 +81,7 @@ func ListDHCPClasses(w http.ResponseWriter, r *http.Request) {
 
 // GetDHCPClass handles GET /api/v2/dhcp/classes/{id}.
 func GetDHCPClass(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	db, ok := classDB()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "DHCP services are not initialized")
@@ -148,6 +149,7 @@ func validateClassInput(body classInput) (string, *v2contract.FieldError) {
 // published; refusing at publish is correct, because editing scratch content
 // must not imply the change can reach the data plane.
 func CreateDHCPClass(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body classInput
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")

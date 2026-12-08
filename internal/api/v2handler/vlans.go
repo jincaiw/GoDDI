@@ -47,6 +47,7 @@ func scanIpamVlan(scanner interface{ Scan(...any) error }) (IpamVlan, error) {
 
 // ListIPAMVlans handles GET /api/v2/ipam/vlans.
 func ListIPAMVlans(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	db, ok := vlanDBV2()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
@@ -87,6 +88,7 @@ func ListIPAMVlans(w http.ResponseWriter, r *http.Request) {
 
 // GetIPAMVlan handles GET /api/v2/ipam/vlans/{id}.
 func GetIPAMVlan(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	db, ok := vlanDBV2()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
@@ -144,6 +146,7 @@ func validateVlanInput(b vlanInput) *v2contract.FieldError {
 // The contract marks this operation draft-write, so the VLAN is appended to the
 // draft's change set rather than written to the live table.
 func CreateIPAMVlan(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body vlanInput
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")

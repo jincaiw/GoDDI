@@ -3710,3 +3710,25 @@ addresses/resolver 共 12 个操作。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5053 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 134 个响应样本全部通过。
+
+## 1gu. V3.8 修复草案内创建未按幂等语义重放（2026-12-08，任务 task/v38-local-complete）
+
+复现（真实 HTTP）：草案内创建同一 key 与相同输入重试返回 **412**，因为首次创建已推进
+草案版本，而重试携带首次请求前的旧 CAS。SPEC §211 要求 `lookup_existing_command`
+先于 `cas_for_new_command`——一个已成功但响应丢失的命令被误判为版本冲突。
+
+修复：`CreateInDraft` 在 CAS 之前查询 `v2_idempotency`；命中同 digest 则重放首次响应
+（`Idempotency-Replayed: true`），同 key 不同内容/草案/CAS → 409。
+实现中发现并修正一个次生缺陷：handler 先解码 body 再调用 `CreateInDraft`，此时
+`r.Body` 已耗尽，用空 body 计算 digest 会让同 key 请求共用 digest、把不同内容误判为
+成功重放；新增 `captureDraftDigest` 在 handler 入口捕获原始 body（直接调用无中间件时
+回退为构造对象 JSON）。详见 **ADR-0024**。
+
+真实 HTTP 证据覆盖 15 个创建操作的 negative：428/412/同 key 重放/异内容 409/
+active 不变/403。
+
+观测认领数 **143 → 158**；M6 由 143 PASS_LOCAL / 335 BLOCKED 变为
+**158 PASS_LOCAL / 320 BLOCKED**。累计 PASS_LOCAL **355 → 370**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5070 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 134 个响应样本全部通过。

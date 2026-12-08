@@ -153,11 +153,13 @@ func listDHCPPools(w http.ResponseWriter, r *http.Request, detailID string) {
 
 // ListDHCPPools handles GET /api/v2/dhcp/pools.
 func ListDHCPPools(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	listDHCPPools(w, r, "")
 }
 
 // GetDHCPPool handles GET /api/v2/dhcp/pools/{id}.
 func GetDHCPPool(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	id := strings.TrimSpace(chiParam(r, "id"))
 	if _, err := uuid.Parse(id); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "pool id must be a UUID")
@@ -173,6 +175,7 @@ func GetDHCPPool(w http.ResponseWriter, r *http.Request) {
 // length -- the contract's allOf requires it, and publishing without it would
 // produce an unusable pool.
 func CreateDHCPPool(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		ScopeID    string `json:"scopeId"`
 		Start      string `json:"start"`

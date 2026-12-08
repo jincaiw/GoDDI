@@ -148,6 +148,7 @@ func v2Transport(p string) string {
 // has no suffix to report; the empty string is a legitimate value of the field
 // and is preferred over inventing one from the forwarder's name.
 func ListForwarders(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	if handler.DNSServices == nil || handler.DNSServices.DB == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
@@ -214,6 +215,7 @@ func ListForwarders(w http.ResponseWriter, r *http.Request) {
 // because the product accepts several identity formats; identityType, when
 // supplied, is checked so an unusable value is refused at write time.
 func CreateDHCPReservation(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		ScopeID      string `json:"scopeId"`
 		ClientKey    string `json:"clientKey"`
@@ -275,6 +277,7 @@ func CreateDHCPReservation(w http.ResponseWriter, r *http.Request) {
 // against the contract enum, which here matches the product's supported set
 // (udp, tcp, dot, doh, doq) -- so no value needs to be hidden on the read side.
 func CreateDNSForwarder(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		Name      string   `json:"name"`
 		Suffix    string   `json:"suffix"`

@@ -191,11 +191,13 @@ func listDHCPOptions(w http.ResponseWriter, r *http.Request, detailID string) {
 
 // ListDHCPOptions handles GET /api/v2/dhcp/options.
 func ListDHCPOptions(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	listDHCPOptions(w, r, "")
 }
 
 // GetDHCPOption handles GET /api/v2/dhcp/options/{id}.
 func GetDHCPOption(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	id := strings.TrimSpace(chiParam(r, "id"))
 	if _, err := uuid.Parse(id); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "option id must be a UUID")
@@ -211,6 +213,7 @@ func GetDHCPOption(w http.ResponseWriter, r *http.Request) {
 // the codec cannot represent is refused at write time -- otherwise it would
 // be stored and then hidden by the v2 read path.
 func CreateDHCPOption(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		Level    string `json:"level"`
 		TargetID string `json:"targetId"`

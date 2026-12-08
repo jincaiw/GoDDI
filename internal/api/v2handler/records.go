@@ -94,6 +94,7 @@ func v2Rdata(r zone.Record) string {
 
 // ListRecords handles GET /api/v2/dns/records.
 func ListRecords(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	if handler.DNSServices == nil || handler.DNSServices.DB == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
@@ -144,6 +145,7 @@ func ListRecords(w http.ResponseWriter, r *http.Request) {
 // which is broader than the product's codec; a type the product cannot store
 // is refused at write time rather than silently accepted and then hidden.
 func CreateDNSRecord(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	db := handler.DNSServices.DB
 	if handler.DNSServices == nil || db == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")

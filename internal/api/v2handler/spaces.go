@@ -114,6 +114,7 @@ func ListIPAMSpaces(w http.ResponseWriter, r *http.Request) {
 
 // GetIPAMSpace handles GET /api/v2/ipam/spaces/{id}.
 func GetIPAMSpace(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	db, ok := spaceDBV2()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
@@ -193,6 +194,7 @@ func validateSpaceInput(b spaceInput) *v2contract.FieldError {
 // UUID: SPEC §151 forbids deriving the ownership domain from a site name or VRF
 // display name.
 func CreateIPAMSpace(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body spaceInput
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")

@@ -119,11 +119,13 @@ func listIPAMAddresses(w http.ResponseWriter, r *http.Request, detailID string) 
 
 // ListIPAMAddresses handles GET /api/v2/ipam/addresses.
 func ListIPAMAddresses(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	listIPAMAddresses(w, r, "")
 }
 
 // GetIPAMAddress handles GET /api/v2/ipam/addresses/{id}.
 func GetIPAMAddress(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	id := strings.TrimSpace(chiParam(r, "id"))
 	if _, err := uuid.Parse(id); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "address id must be a UUID")
@@ -139,6 +141,7 @@ func GetIPAMAddress(w http.ResponseWriter, r *http.Request) {
 // stored status back to plan. An assetId that is not a UUID is refused rather
 // than stored as a dangling reference.
 func CreateIPAMAddress(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		SubnetID string `json:"subnetId"`
 		Address  string `json:"address"`

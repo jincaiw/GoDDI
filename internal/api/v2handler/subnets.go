@@ -123,6 +123,7 @@ func ListSubnets(w http.ResponseWriter, r *http.Request) {
 // time -- a subnet with a bad prefix could not be allocated from and would
 // only surface as a failure at publish.
 func CreateIPAMSubnet(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		SpaceID   string `json:"spaceId"`
 		CIDR      string `json:"cidr"`

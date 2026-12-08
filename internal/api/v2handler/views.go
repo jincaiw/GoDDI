@@ -29,6 +29,7 @@ type DNSViewList struct {
 
 // ListDNSViews handles GET /api/v2/dns/views.
 func ListDNSViews(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	if handler.DNSServices == nil || handler.DNSServices.DB == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
@@ -79,6 +80,7 @@ func ListDNSViews(w http.ResponseWriter, r *http.Request) {
 
 // GetDNSView handles GET /api/v2/dns/views/{id}.
 func GetDNSView(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	if handler.DNSServices == nil || handler.DNSServices.DB == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
@@ -113,6 +115,7 @@ func GetDNSView(w http.ResponseWriter, r *http.Request) {
 // unusable rule is refused at write time rather than silently ignored by the
 // resolver after publish.
 func CreateDNSView(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		Name        string   `json:"name"`
 		SourceCIDRs []string `json:"sourceCidrs"`

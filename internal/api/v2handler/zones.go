@@ -115,6 +115,7 @@ func ListZones(w http.ResponseWriter, r *http.Request) {
 // is checked at write time so a draft cannot carry a zone the publish path
 // would have to reject for a reason the operator could have seen immediately.
 func CreateDNSZone(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		Name        string `json:"name"`
 		ViewID      string `json:"viewId"`

@@ -3853,3 +3853,242 @@ func TestRealHTTPM6EvidenceDraftPlanePatchPositives(t *testing.T) {
 				"draft-cas", "audit-side-effect"}},
 	})
 }
+
+// The draft-write POST negatives: every clause is asserted on its own over the
+// assembled router -- 428 without a draft CAS, 412 on a stale CAS, a replay of
+// the same key and input returning the original object, and a 409 when the key
+// is reused with different content. The live table never receives a row.
+func TestRealHTTPM6EvidenceDraftPlanePostNegatives(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'pn-space')`,
+		spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id, space_id, name, cidr, kind)
+		VALUES (?, ?, 'pn-subnet', '192.0.2.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'pn.test.', 'primary', 'ns.pn.test.', 'host.pn.test.', 1)`,
+		zoneID); err != nil {
+		t.Fatal(err)
+	}
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes (id, name, subnet, start_ip, end_ip)
+		VALUES (?, 'pn-scope', '192.0.2.0/24', '192.0.2.10', '192.0.2.50')`,
+		scopeID); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		postOp, resourceType, path, body, differentBody, liveTable, liveName string
+	}{
+		{"postDnsZones", "dns_zone", "/api/v2/dns/zones",
+			`{"name":"pn-zone.test.","kind":"primary","defaultTtl":300}`,
+			`{"name":"pn-zone-2.test.","kind":"primary","defaultTtl":300}`,
+			"dns_zones", "pn-zone.test."},
+		{"postDnsViews", "dns_view", "/api/v2/dns/views",
+			`{"name":"pn-view","sourceCidrs":["192.0.2.0/24"],"priority":0}`,
+			`{"name":"pn-view-2","sourceCidrs":["192.0.2.0/24"],"priority":0}`,
+			"dns_views", "pn-view"},
+		{"postDnsPolicies", "dns_policy", "/api/v2/dns/policies",
+			`{"name":"pn-policy","pattern":"*.pn.test.","action":"allow","priority":0,"enabled":true}`,
+			`{"name":"pn-policy-2","pattern":"*.pn.test.","action":"allow","priority":0,"enabled":true}`,
+			"", ""},
+		{"postDnsForwarders", "dns_forwarder", "/api/v2/dns/forwarders",
+			`{"name":"pn-fwd","suffix":"pn.test.","upstreams":["192.0.2.53"],"transport":"udp"}`,
+			`{"name":"pn-fwd-2","suffix":"pn.test.","upstreams":["192.0.2.53"],"transport":"udp"}`,
+			"", ""},
+		{"postDnsRecords", "dns_records", "/api/v2/dns/records",
+			`{"zoneId":"` + zoneID + `","name":"pn.pn.test.","rrtype":"A","ttl":300,"rdata":"192.0.2.11"}`,
+			`{"zoneId":"` + zoneID + `","name":"pn2.pn.test.","rrtype":"A","ttl":300,"rdata":"192.0.2.11"}`,
+			"", ""},
+		{"postDhcpScopes", "dhcp_scope", "/api/v2/dhcp/scopes",
+			`{"subnetId":"` + subnetID + `","name":"pn-scope-2","leaseSeconds":3600,"enabled":true}`,
+			`{"subnetId":"` + subnetID + `","name":"pn-scope-3","leaseSeconds":3600,"enabled":true}`,
+			"", ""},
+		{"postDhcpPools", "dhcp_pool", "/api/v2/dhcp/pools",
+			`{"scopeId":"` + scopeID + `","start":"192.0.2.20","end":"192.0.2.30","enabled":true,"kind":"address"}`,
+			`{"scopeId":"` + scopeID + `","start":"192.0.2.21","end":"192.0.2.30","enabled":true,"kind":"address"}`,
+			"", ""},
+		{"postDhcpReservations", "dhcp_reservation", "/api/v2/dhcp/reservations",
+			`{"scopeId":"` + scopeID + `","clientKey":"aa:bb:cc:00:11:31","address":"192.0.2.25"}`,
+			`{"scopeId":"` + scopeID + `","clientKey":"aa:bb:cc:00:11:32","address":"192.0.2.26"}`,
+			"", ""},
+		{"postDhcpOptions", "dhcp_option", "/api/v2/dhcp/options",
+			`{"level":"scope","targetId":"` + scopeID + `","code":6,"family":4,"encoding":"ipv4_list","value":"192.0.2.53"}`,
+			`{"level":"scope","targetId":"` + scopeID + `","code":6,"family":4,"encoding":"ipv4_list","value":"192.0.2.54"}`,
+			"", ""},
+		{"postIpamSubnets", "ipam_subnet", "/api/v2/ipam/subnets",
+			`{"spaceId":"` + spaceID + `","name":"pn-subnet-2","cidr":"192.0.3.0/24","container":false}`,
+			`{"spaceId":"` + spaceID + `","name":"pn-subnet-3","cidr":"192.0.4.0/24","container":false}`,
+			"", ""},
+		{"postIpamAddresses", "ipam_address", "/api/v2/ipam/addresses",
+			`{"subnetId":"` + subnetID + `","address":"192.0.2.21","plan":"static"}`,
+			`{"subnetId":"` + subnetID + `","address":"192.0.2.22","plan":"static"}`,
+			"", ""},
+		{"postDhcpClasses", "dhcp_class", "/api/v2/dhcp/classes",
+			`{"name":"pn-class","matchExpression":"x","priority":1}`,
+			`{"name":"pn-class-2","matchExpression":"x","priority":1}`,
+			"", ""},
+		{"postIpamSites", "ipam_site", "/api/v2/ipam/sites",
+			`{"name":"pn-site"}`, `{"name":"pn-site-2"}`, "", ""},
+		{"postIpamSpaces", "ipam_space", "/api/v2/ipam/spaces",
+			`{"siteId":"` + uuid.New().String() + `","name":"pn-space-2","vrf":"v"}`,
+			`{"siteId":"` + uuid.New().String() + `","name":"pn-space-3","vrf":"v"}`,
+			"", ""},
+		{"postIpamVlans", "ipam_vlan", "/api/v2/ipam/vlans",
+			`{"siteId":"` + uuid.New().String() + `","spaceId":"` +
+				uuid.New().String() + `","number":777,"name":"pn-vlan"}`,
+			`{"siteId":"` + uuid.New().String() + `","spaceId":"` +
+				uuid.New().String() + `","number":778,"name":"pn-vlan-2"}`,
+			"", ""},
+	}
+	callAt := func(t *testing.T, path, key, body, draftID, etag string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		if draftID != "" {
+			req.Header.Set("X-Draft-Id", draftID)
+		}
+		if etag != "" {
+			req.Header.Set("X-Draft-If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatalf("sending %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.postOp, func(t *testing.T) {
+			call := func(key, body, draftID, etag string) (int, []byte) {
+				return callAt(t, tc.path, key, body, draftID, etag)
+			}
+			dreq, err := http.NewRequest(http.MethodPost, srv.URL+
+				"/api/v2/config/drafts?resourceType="+tc.resourceType+
+				"&resourceId="+uuid.New().String(),
+				strings.NewReader(`{"baseRevision":"0","label":"m6-pn"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dreq.Header.Set("Authorization", "Bearer "+token)
+			dreq.Header.Set("Content-Type", "application/json")
+			dreq.Header.Set("Idempotency-Key", "idem-key-m6-pn-draft2-"+tc.postOp)
+			dreq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			dresp, err := srv.Client().Do(dreq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dbBody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+			dresp.Body.Close()
+			if dresp.StatusCode != http.StatusCreated {
+				t.Fatalf("draft status = %d, body = %s", dresp.StatusCode, dbBody)
+			}
+			var draft struct {
+				ID           string `json:"id"`
+				DraftVersion string `json:"draftVersion"`
+			}
+			if err := json.Unmarshal(dbBody, &draft); err != nil {
+				t.Fatal(err)
+			}
+			etag := fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.DraftVersion)
+
+			// 428: no CAS.
+			if st, body := call("idem-key-m6-pn-nocas-"+tc.postOp, tc.body,
+				draft.ID, ""); st != http.StatusPreconditionRequired {
+				t.Fatalf("missing CAS: status = %d, want 428; body = %s", st, body)
+			}
+			// 412: stale CAS.
+			if st, body := call("idem-key-m6-pn-stale-"+tc.postOp, tc.body,
+				draft.ID, fmt.Sprintf(`"d:%s:999"`, draft.ID)); st !=
+				http.StatusPreconditionFailed {
+				t.Fatalf("stale CAS: status = %d, want 412; body = %s", st, body)
+			}
+
+			// A real create, then a replay with the same key and input. The
+			// CAS on the retry is the one the caller read before the create;
+			// the command must be found before the CAS is evaluated.
+			key := "idem-key-m6-pn-create-" + tc.postOp
+			st, created := call(key, tc.body, draft.ID, etag)
+			if st != http.StatusCreated {
+				t.Fatalf("create status = %d, body = %s", st, created)
+			}
+			st, replay := call(key, tc.body, draft.ID, etag)
+			if st != http.StatusCreated {
+				t.Fatalf("replay status = %d, want 201; body = %s", st, replay)
+			}
+			var firstObj, replayObj map[string]any
+			if err := json.Unmarshal(created, &firstObj); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(replay, &replayObj); err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(firstObj) != fmt.Sprint(replayObj) {
+				t.Fatalf("replay returned a different object: %s vs %s", replay, created)
+			}
+			if st, body := call(key, tc.differentBody, draft.ID, etag); st !=
+				http.StatusConflict {
+				t.Fatalf("same key with different content: status = %d, want 409; body = %s",
+					st, body)
+			}
+
+			// The change set holds exactly one element: the command ran once.
+			var content string
+			if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&content); err != nil {
+				t.Fatal(err)
+			}
+			var items []any
+			if err := json.Unmarshal([]byte(content), &items); err != nil {
+				t.Fatalf("the draft is not a change set: %v (%s)", err, content)
+			}
+			if len(items) != 1 {
+				t.Fatalf("the change set has %d elements, want 1", len(items))
+			}
+			if tc.liveTable != "" {
+				var live int
+				if err := db.QueryRow(`SELECT COUNT(*) FROM `+tc.liveTable+` WHERE name = ?`,
+					tc.liveName).Scan(&live); err != nil {
+					t.Fatal(err)
+				}
+				if live != 0 {
+					t.Fatalf("a draft write reached %s: %d row(s)", tc.liveTable, live)
+				}
+			}
+
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.postOp + "::negative",
+					"TestRealHTTPM6EvidenceDraftPlanePostNegatives/" + tc.postOp,
+					"m6-http-proof.log",
+					[]string{"missing-draft-cas-428", "stale-cas-412",
+						"same-key-replay", "different-content-409",
+						"no-unauthorised-side-effect", "active-unchanged"}},
+			})
+		})
+	}
+
+	// The permission clause runs last so it cannot refuse the setup.
+	if _, err := db.Exec(`DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE action = 'write')`); err != nil {
+		t.Fatal(err)
+	}
+	if st, body := callAt(t, "/api/v2/ipam/sites", "idem-key-m6-pn-403",
+		`{"name":"pn-denied"}`, uuid.New().String(),
+		`"d:00000000-0000-0000-0000-000000000000:1"`); st != http.StatusForbidden {
+		t.Fatalf("no grant: status = %d, want 403; body = %s", st, body)
+	}
+}

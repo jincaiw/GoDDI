@@ -154,6 +154,7 @@ func GetDHCPScope(w http.ResponseWriter, r *http.Request) {
 // until validate and publish. Numeric ranges and the ddnsMode enum are checked
 // here so a draft cannot carry a scope the publish path would reject.
 func CreateDHCPScope(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		SubnetID          string   `json:"subnetId"`
 		Name              string   `json:"name"`

@@ -108,11 +108,13 @@ func listDNSPolicies(w http.ResponseWriter, r *http.Request, detailID string) {
 
 // ListDNSPolicies handles GET /api/v2/dns/policies.
 func ListDNSPolicies(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	listDNSPolicies(w, r, "")
 }
 
 // GetDNSPolicy handles GET /api/v2/dns/policies/{id}.
 func GetDNSPolicy(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	id := strings.TrimSpace(chiParam(r, "id"))
 	if _, err := uuid.Parse(id); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "policy id must be a UUID")
@@ -128,6 +130,7 @@ func GetDNSPolicy(w http.ResponseWriter, r *http.Request) {
 // apply_lists has no contract value, so it is refused at write time rather
 // than stored and later hidden from the v2 read path.
 func CreateDNSPolicy(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body struct {
 		Name     string `json:"name"`
 		Pattern  string `json:"pattern"`

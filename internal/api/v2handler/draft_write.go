@@ -2,6 +2,7 @@ package v2handler
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -28,26 +29,54 @@ type idempotentResult struct {
 
 // findIdempotent reads a previous result for a key. A key that was never seen
 // returns (nil, nil).
+
+// draftDigestKey carries the canonical request digest captured before a
+// handler decoded the body.
+type draftDigestKey struct{}
+
+// captureDraftDigest reads the request body, records a digest of what the
+// client actually sent, and restores the body for the handler.
+func captureDraftDigest(r *http.Request) *http.Request {
+	var body []byte
+	if r.Body != nil {
+		body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	digest := requestDigestWithBody(r, body,
+		r.Header.Get("X-Draft-Id"), r.Header.Get("X-Draft-If-Match"))
+	return r.WithContext(context.WithValue(r.Context(), draftDigestKey{}, digest))
+}
+
 // requestDigest binds an idempotency key to the request it first saw. The
 // contract's digestCovers include the canonical body and query; draft Cas and
 // artifact digests are folded in by the caller when they apply. A byte-exact
 // body is sufficient for JSON mutations here because canonical form differences
 // that change meaning also change the bytes.
 func requestDigest(r *http.Request, extra ...string) string {
+	var body []byte
+	if r.Body != nil {
+		body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		// Restore the body so the handler can still decode it.
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return requestDigestWithBody(r, body, extra...)
+}
+
+// requestDigestWithBody computes the same digest from an explicit body. A
+// resource-create handler decodes the body into a typed struct before it calls
+// CreateInDraft, so by then r.Body is exhausted; hashing the stream would make
+// every request with the same method, query and CAS share one digest and turn
+// a different payload into a "successful replay". The built object is encoded
+// canonically by encoding/json (map keys sorted), so it stands in for the
+// canonical request body without another read.
+func requestDigestWithBody(r *http.Request, body []byte, extra ...string) string {
 	h := sha256.New()
 	var query string
 	if r.URL != nil {
 		query = r.URL.RawQuery
 	}
 	_, _ = io.WriteString(h, r.Method+"\n"+query+"\n")
-	if r.Body != nil {
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if err == nil {
-			_, _ = h.Write(body)
-			// Restore the body so the handler can still decode it.
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
-	}
+	_, _ = h.Write(body)
 	for _, e := range extra {
 		_, _ = io.WriteString(h, "\n"+e)
 	}

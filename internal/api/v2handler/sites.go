@@ -58,6 +58,7 @@ func scanIpamSite(scanner interface{ Scan(...any) error }) (IpamSite, error) {
 
 // ListIPAMSites handles GET /api/v2/ipam/sites.
 func ListIPAMSites(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	db, ok := siteDBV2()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
@@ -97,6 +98,7 @@ func ListIPAMSites(w http.ResponseWriter, r *http.Request) {
 
 // GetIPAMSite handles GET /api/v2/ipam/sites/{id}.
 func GetIPAMSite(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	db, ok := siteDBV2()
 	if !ok {
 		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
@@ -145,6 +147,7 @@ func validateSiteInput(b siteInput) *v2contract.FieldError {
 // the live table would skip validate and publish, which is the whole point of
 // the draft plane.
 func CreateIPAMSite(w http.ResponseWriter, r *http.Request) {
+	r = captureDraftDigest(r)
 	var body siteInput
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
