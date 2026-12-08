@@ -4173,3 +4173,17 @@ Authentication/CSRF 的子组，与 reauth/logout 一起。
 契约样本 **173 → 175**，认领数 **203 → 205**，累计 PASS_LOCAL **415 → 417**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 175 样本全部通过。
+
+## 1hl. V3.8 v2 登录接入持久化失败限速（2026-12-09，任务 task/v38-local-complete）
+
+安全审查发现 v2 login 没有失败限速，而 v1 有 `auth.RateLimiter` 且以数据库持久化。
+后果：攻击者可对 v2 端点无限制猜密码/MFA，绕过 v1 的防护。
+
+修复：`AuthDeps` 注入 `auth.RateLimiter`（使用 `cfg.Security.LoginRateLimit`/
+`LoginRateWindow`），登录前检查、未知用户/禁用用户/错误密码均记录失败，
+超限返回 429 `RATE_LIMITED` Problem。真实 HTTP 测试连续 6 次错误密码后
+断言 429 与契约码。
+
+契约样本 **175 → 176**，认领数不变（205）——补的是安全防御，不是新子用例。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 176 样本全部通过。

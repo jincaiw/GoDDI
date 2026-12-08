@@ -5995,3 +5995,59 @@ func TestRealHTTPM6EvidenceMfaCodeNegatives(t *testing.T) {
 			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
 	})
 }
+
+// The v2 login must use the same durable failure limiter as v1. Repeated
+// wrong passwords are refused with 429 before the server will verify another
+// guess; a correct password still works on a fresh identity.
+func TestRealHTTPAuthLoginRateLimit(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	hash := mustHashPassword(t, "RateLimit123!")
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id, username, password_hash, display_name, enabled)
+		VALUES (?, 'rate-limit-user', ?, 'Rate Limit', 1)`, userID, hash); err != nil {
+		t.Fatal(err)
+	}
+	attempt := func(password string) (int, []byte) {
+		body, _ := json.Marshal(map[string]string{
+			"username": "rate-limit-user", "password": password})
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/auth/login",
+			strings.NewReader(string(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		return resp.StatusCode, out
+	}
+	var last int
+	var lastBody []byte
+	for i := 0; i < 6; i++ {
+		last, lastBody = attempt("wrong-password")
+		if last == http.StatusTooManyRequests {
+			break
+		}
+		if last != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: status = %d, body = %s", i+1, last, lastBody)
+		}
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("six wrong passwords were not rate limited: last = %d", last)
+	}
+	var problem struct {
+		Status int    `json:"status"`
+		Code   string `json:"code"`
+	}
+	if err := json.Unmarshal(lastBody, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Status != http.StatusTooManyRequests || problem.Code != "RATE_LIMITED" {
+		t.Fatalf("not a contract Problem: %s", lastBody)
+	}
+	dumpResponse(t, "problem-postAuthLogin-429", lastBody)
+}

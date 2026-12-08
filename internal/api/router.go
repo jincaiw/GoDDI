@@ -689,6 +689,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		DB: db.DB, CSRFKey: jwtMgr.CSRFKey(), Sessions: sessMgr,
 		TOTP:       auth.NewTOTPManager(db.DB, "GoDDI", cfg.Security.EncryptionKey),
 		AuditLogin: auditMgr.LogLogin,
+		RateLimit: auth.NewRateLimiter(db.DB, cfg.Security.LoginRateLimit,
+			time.Duration(cfg.Security.LoginRateWindow)*time.Second),
 	})
 	// The status endpoint reports the same enforcement decision the router
 	// uses to gate writes. A node with no verifiable licence has no bound

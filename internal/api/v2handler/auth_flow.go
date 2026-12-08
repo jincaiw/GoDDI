@@ -23,6 +23,7 @@ type AuthDeps struct {
 	Sessions   *auth.SessionManager
 	TOTP       *auth.TOTPManager
 	AuditLogin func(userID, username, authType, sourceIP, userAgent string, success bool, reason string) error
+	RateLimit  *auth.RateLimiter
 }
 
 var (
@@ -139,20 +140,40 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "username and password are required")
 		return
 	}
+	if d.RateLimit != nil {
+		allowed, err := d.RateLimit.CheckLoginRate(body.Username, r.RemoteAddr)
+		if err != nil {
+			writeV2Error(w, http.StatusInternalServerError, "checking the login rate limit failed")
+			return
+		}
+		if !allowed {
+			writeV2Error(w, http.StatusTooManyRequests, "too many login attempts")
+			return
+		}
+	}
 	var userID, hash string
 	var enabled bool
+	failed := func() {
+		if d.RateLimit != nil {
+			_ = d.RateLimit.RecordFailedLogin(body.Username, r.RemoteAddr)
+		}
+		auditAuth(r, "", body.Username, "password", false, "invalid credentials")
+	}
 	if err := d.DB.QueryRow(`SELECT id, password_hash, enabled FROM users WHERE username = ?`,
 		body.Username).Scan(&userID, &hash, &enabled); err != nil {
+		failed()
 		// Do not distinguish unknown users from a wrong password.
 		writeV2Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 	if !enabled {
+		failed()
 		writeV2Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 	ok, err := auth.VerifyPassword(hash, body.Password)
 	if err != nil || !ok {
+		failed()
 		writeV2Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
