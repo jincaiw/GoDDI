@@ -3279,3 +3279,11 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 审计断言比较每次创建**前后的行数**，因其前的草案创建本身会写行。
 - **M6：462 BLOCKED_LOCAL + 16 PASS_LOCAL**；累计 PASS_LOCAL **228 / 834**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4888 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fq. V3.8 再证四个子资源草案创建（2026-12-08，任务 task/v38-local-complete）
+
+- DNS 记录、IPAM 地址、DHCP 选项、DHCP 池各取得端到端证据：真实请求追加进草案、变更新增审计行、响应带回创建对象。
+- 每个都需要**真实的父行**：子资源指向服务器找不到的父级必须被拒绝，而不是存下悬空引用。测试为此种了 space/subnet/zone/scope。
+- 首轮暴露两个真实约束：地址 plan 必须是**契约枚举值**（handler 拒绝自由文本），DHCP 选项必须**声明 family**。两者都是 handler 在尽职，测试改为发送契约定义的值。
+- **M6：458 BLOCKED_LOCAL + 20 PASS_LOCAL**；累计 PASS_LOCAL **232 / 834**。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4893 通过 / 0 失败 / 1 个 race-only 跳过**。
