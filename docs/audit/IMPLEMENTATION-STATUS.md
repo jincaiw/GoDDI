@@ -3195,3 +3195,12 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - 两处种子改为真实 UUID：job 详情端点拒绝非 UUID id（契约 format 要求），测试现按真实调用方的形状播种。
 - **7 个真实 HTTP 测试覆盖 4 个操作**；契约门禁校验 **51 个落盘响应**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4868 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1fg. V3.8 M6 逐子用例证据机制（2026-12-08，任务 task/v38-local-complete）
+
+- M6 此前 478 全 BLOCKED，因无逐子用例证据。本轮建立机制：**真实 HTTP 测试可认领子用例**，并由 `m6.py` 只对这些记录 PASS_LOCAL，其余仍 BLOCKED——**阻塞是缺证据，不是缺 handler**。
+- **首次 M6 出现 PASS_LOCAL：2 个**（`API:postSecurityRoles::positive`、`API:postDnsCacheFlush::positive`），各自断言的三要素全部实测：真实请求、schema 合规响应、**指名资源的审计行**。
+- **刻意不认领 GET 子用例**：其断言文本同样要求「审计副作用」，而 GET 不写审计行。**这是需设计方裁决的契约问题，不该用测试掩盖**。
+- `refreeze.py` 每轮重冻时重新生成证据，保证认领绑定到被冻结的候选。
+- **M6：476 BLOCKED_LOCAL + 2 PASS_LOCAL**；官方 checker 仍因其他 BLOCKED 拒绝（正确）。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4871 通过 / 0 失败 / 1 个 race-only 跳过**。
