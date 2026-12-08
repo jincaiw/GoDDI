@@ -3037,3 +3037,9 @@ R11-030 的前置审查发现 4 处「控制台读的字段 API 从不发送」�
 - **落地** `POST /api/v2/dns/records`（累计 77 个操作），走 `CreateInDraft`；在线 `dns_records` 表在 validate/publish 前**不受影响**。
 - `zoneId` 必须是已存在的 zone。rrtype 用契约集合（比产品 codec 更广）——**产品存不了的类型写入时拒绝**，而非接受后在读路径隐藏。`OTHER` 必须带 `rrtypeCode`，**否则发布出的记录没有可用的线类型**。
 - **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4850 通过 / 0 失败 / 1 个 race-only 跳过**。
+
+## 1ev. V3.8 pool/resolver 草案 PATCH（2026-12-08，任务 task/v38-local-complete）
+
+- **落地** `PATCH /api/v2/dhcp/pools/{id}`、`PATCH /api/v2/dns/resolver`（累计 79 个操作），均经 `PatchDraft` + 草案 CAS 中间件。
+- resolver 设置是全局的，草案绑定到 `"global"`。**尚无 configver resolver 适配器**，故此类草案可编辑但不可发布——在发布处拒绝是正确的，而非写入未经正常校验路径的设置。
+- **全仓回归**：`go vet`/`gofmt` 干净，`go test ./...` **4852 通过 / 0 失败 / 1 个 race-only 跳过**。
