@@ -147,7 +147,19 @@ func methodToAction(method string) string {
 // using the explicit routeResourceMap. Unknown prefixes fall back to the
 // raw segment (without trailing 's') for forward compatibility, but the
 // map is the source of truth.
+// v2Namespaces are the first segments of the /api/v2 surface. A v2 path puts
+// the namespace first and the resource second (/api/v2/dns/zones/{id}), which
+// is the opposite of v1's layout, so it needs its own interpretation.
+var v2Namespaces = map[string]bool{
+	"dns": true, "dhcp": true, "ipam": true, "security": true,
+	"system": true, "config": true, "audit": true, "cluster": true,
+	"auth": true, "jobs": true, "license": true, "overview": true,
+}
+
 func parseResourceFromPath(path string) (resourceType, resourceID string) {
+	if strings.HasPrefix(path, "/api/v2/") {
+		return parseV2Resource(strings.TrimPrefix(path, "/api/v2/"))
+	}
 	trimmed := strings.TrimPrefix(path, "/api/v1/")
 	parts := strings.Split(trimmed, "/")
 	if len(parts) == 0 || parts[0] == "" {
@@ -183,6 +195,64 @@ func parseResourceFromPath(path string) (resourceType, resourceID string) {
 	}
 
 	return resourceType, resourceID
+}
+
+// parseV2Resource maps a /api/v2 path to the resource an audit row names.
+// Without this, every v2 mutation wrote an audit row with an empty resource,
+// which is an audit trail that cannot answer "what was changed".
+func parseV2Resource(trimmed string) (resourceType, resourceID string) {
+	parts := strings.Split(trimmed, "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return "", ""
+	}
+	resource, rest := parts[0], parts[1:]
+	// The namespace is only a container: the resource is the next segment, and
+	// only when that segment actually names one. /dns/cache/flush and
+	// /config/validate act on the namespace itself.
+	if v2Namespaces[parts[0]] && len(parts) >= 2 && parts[1] != "" {
+		if _, isResource := routeResourceMap[parts[1]]; isResource {
+			resource, rest = parts[1], parts[2:]
+		} else if v2ResourceWords[parts[1]] {
+			resource, rest = parts[1], parts[2:]
+		}
+	}
+	// A trailing action word is not an id: /config/drafts/{id}/publish names
+	// the draft, not a resource called "publish".
+	if mapped, ok := routeResourceMap[resource]; ok {
+		resourceType = mapped
+	} else if strings.HasSuffix(resource, "s") {
+		resourceType = resource[:len(resource)-1]
+	} else {
+		resourceType = resource
+	}
+	if len(rest) > 0 && rest[0] != "" && !v2ActionWords[rest[0]] {
+		resourceID = rest[0]
+	}
+	return resourceType, resourceID
+}
+
+// v2ResourceWords name a resource that the v1 route map does not know about.
+var v2ResourceWords = map[string]bool{
+	"zones": true, "records": true, "views": true, "forwarders": true,
+	"policies": true, "scopes": true, "pools": true, "reservations": true,
+	"options": true, "leases": true, "subnets": true, "addresses": true,
+	"spaces": true, "sites": true, "vlans": true, "assets": true,
+	"drafts": true, "revisions": true, "events": true, "backups": true,
+	"tokens": true, "nodes": true, "classes": true, "artifacts": true,
+	"notification-routes": true, "presentation": true, "time-zones": true,
+	"resolver": true, "query-logs": true, "license": true, "overview": true,
+}
+
+// v2ActionWords are path segments that act on a resource rather than name one.
+var v2ActionWords = map[string]bool{
+	"validate": true, "publish": true, "rollback": true, "flush": true,
+	"diagnose": true, "import": true, "import-preview": true, "discovery": true,
+	"impact": true, "ddi-draft": true, "release-request": true,
+	"enroll": true, "confirm": true, "verify": true, "reauth": true,
+	"login": true, "logout": true, "provision": true, "session": true,
+	"content": true, "status": true, "preflight": true, "test": true,
+	"prepare": true, "execute": true, "fence-evidence": true,
+	"cache": true, "mfa": true, "notification-test": true,
 }
 
 // summarizeBody reads a small JSON request body for audit logging, then
