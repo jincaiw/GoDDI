@@ -180,7 +180,11 @@ def seed():
 
     status, body = request(
         "POST", "/api/v1/dns/zones",
-        {"name": ZONE_NAME, "type": "forward", "enabled": True},
+        # A forward zone's records come from its upstream and are read-only
+        # by contract. The fixture needs a local A record, so it must seed a
+        # primary zone; otherwise the seeder asks the product to do something
+        # it is required to refuse.
+        {"name": ZONE_NAME, "type": "primary", "enabled": True},
         token, csrf,
     )
     if status not in (200, 201):

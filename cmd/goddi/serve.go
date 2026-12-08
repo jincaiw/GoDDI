@@ -989,9 +989,9 @@ func runServer(configPath string) error {
 	// When this process is the data plane too, the console is given the
 	// authoritative store and nothing changes for the operator.
 	if controlPlane {
-		leaseMgrDB, leaseViewIsReplica := db.DB, true
-		if dhcpStore != nil {
-			leaseMgrDB, leaseViewIsReplica = dhcpStore.DB, false
+		leaseMgrDB, logDB, leaseViewIsReplica := db.DB, db.DB, true
+		if dhcpStore != nil && dhcpStore.DB != nil {
+			leaseMgrDB, logDB, leaseViewIsReplica = dhcpStore.DB, dhcpStore.DB, false
 		}
 		if leaseViewIsReplica {
 			slog.Info("DHCP console: lease view is a replica; lease changes are refused here",
@@ -999,7 +999,7 @@ func runServer(configPath string) error {
 		}
 		handler.InitDHCPServices(&handler.DHCPServiceContainer{
 			DB:               db.DB,
-			LogDB:            dhcpStore.DB,
+			LogDB:            logDB,
 			ScopeMgr:         scope.NewManager(db.DB),
 			LeaseMgr:         lease.NewManager(leaseMgrDB),
 			MutationOwner:    dhcpSrv,

@@ -4610,3 +4610,19 @@ Problem 不含 token/CSRF/内部异常文本。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build` 全绿；
 浏览器 25 套件全绿；契约门禁 226 样本全部通过。
+
+## 1ij3. V3.8 E2E 暴露的两处真实缺陷（2026-12-09，任务 task/v38-local-complete）
+
+`make verify-e2e` 在本轮前端改动后执行，发现并修复两处真实缺陷：
+1. `cmd/goddi/serve.go` 在控制面无 dhcpStore 时把 `dhcpStore.DB` 直接写入
+   `LogDB`，导致 fixture 实例启动时 nil pointer panic。现与 DHCP 日志读取
+   的既有 fallback 一致，使用 control DB 作为无数据面时的 LogDB。
+2. `scripts/w13_frontend_smoke.py` 用 `type=forward` 建区域后试图直接写入
+   本地 A 记录；forward/stub/secondary 区域的记录归上游所有，产品必须拒绝。
+   fixture 现改用 primary 区域，使 seeder 请求合同合法。
+
+复测：`make verify-e2e` bare 4/4、fixture 8/8，`e2e: done, exit=0`。
+认领数不变（346），契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build` 全绿；
+浏览器 25 套件全绿；E2E 12/12 全绿；契约门禁 226 样本全部通过。
