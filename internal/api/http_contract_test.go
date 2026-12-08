@@ -1874,6 +1874,12 @@ func TestRealHTTPM6EvidencePatchNegatives(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := tc.path + tc.resourceID
+			var beforeContent string
+			var beforeVersion int64
+			if err := db.QueryRow(`SELECT content, version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&beforeContent, &beforeVersion); err != nil {
+				t.Fatal(err)
+			}
 
 			// 428: a draft mutation with no CAS at all.
 			status, body := patch(path, "idem-key-neg-"+tc.op+"-a", csrfTokenFor(t, ""),
@@ -1884,6 +1890,7 @@ func TestRealHTTPM6EvidencePatchNegatives(t *testing.T) {
 			if status != http.StatusPreconditionRequired {
 				t.Fatalf("missing CAS: status = %d, want 428; body = %s", status, body)
 			}
+			dumpResponse(t, "problem-"+tc.op+"-428", body)
 
 			// 412: a CAS that names a version this draft is not at.
 			status, body = patch(path, "idem-key-neg-"+tc.op+"-b", csrfTokenFor(t, ""),
@@ -1891,6 +1898,7 @@ func TestRealHTTPM6EvidencePatchNegatives(t *testing.T) {
 			if status != http.StatusPreconditionFailed {
 				t.Fatalf("stale CAS: status = %d, want 412; body = %s", status, body)
 			}
+			dumpResponse(t, "problem-"+tc.op+"-412", body)
 
 			// The refusals must not have written anything: the live tables are
 			// unchanged, which is the "active unchanged" clause.
@@ -1901,6 +1909,16 @@ func TestRealHTTPM6EvidencePatchNegatives(t *testing.T) {
 			}
 			if liveRows != 0 {
 				t.Fatalf("refused mutations wrote %d revision(s)", liveRows)
+			}
+			var content string
+			var version int64
+			if err := db.QueryRow(`SELECT content, version FROM config_drafts WHERE draft_id = ?`,
+				draft.ID).Scan(&content, &version); err != nil {
+				t.Fatal(err)
+			}
+			if version != beforeVersion || content != beforeContent {
+				t.Fatalf("a refused patch changed the draft: %s (v%d) -> %s (v%d)",
+					beforeContent, beforeVersion, content, version)
 			}
 
 			writeM6Evidence(t, []m6Evidence{
@@ -1925,6 +1943,7 @@ func TestRealHTTPM6EvidencePatchNegatives(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("no grant: status = %d, want 403; body = %s", status, body)
 	}
+	dumpResponse(t, "problem-patchDnsZonesId-403", body)
 }
 
 // The remaining read/simple negatives, claimed by observation.

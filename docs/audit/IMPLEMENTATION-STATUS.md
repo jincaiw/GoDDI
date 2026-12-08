@@ -4037,3 +4037,17 @@ POST/PUT/PATCH/DELETE，**GET 不写审计行**。因此该声明在代码上不
 GET 无法产生的证据，按既有判定应保持 BLOCKED。
 
 **复测**：`gofmt` 干净，`go test ./internal/api/` 相关证据测试通过。
+
+## 1hd. 强化 11 个 patch negative 的证据内容（2026-12-08，任务 task/v38-local-complete）
+
+继续检查已认领子用例的证据内容：`patchDnsZonesId` 等 11 个 negative 声称
+`schema-permission-refusal` 与 `no-unauthorised-side-effect`，但测试只检查了状态码与
+「没有产生 revision」，**没有把 428/412/403 响应交给 schema 门禁**，也没有验证被拒绝的
+PATCH 没有改动草案内容。
+
+修复：导出 428/412（每操作）与 403（代表性操作）响应供 `verify_contracts` 校验；
+在拒绝前后逐字节比较草案 `content` 与 `version`。契约样本因此 **141 → 164**。
+认领数不变（195）——补的是证据强度，不是新子用例。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5101 通过 / 0 失败**；
+契约门禁 164 个响应样本全部通过。
