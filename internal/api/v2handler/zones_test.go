@@ -3,6 +3,7 @@ package v2handler_test
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -566,5 +567,56 @@ func TestAnUnknownTransportFallsBackToUDP(t *testing.T) {
 	}
 	if len(body.Items) != 1 || body.Items[0].Transport != "udp" {
 		t.Fatalf("an unknown protocol was not mapped into the enum: %+v", body.Items)
+	}
+}
+
+// SPEC §209 fixes the v2 page size: default 50, max 200, with the contract's
+// limit parameter honoured. The earlier helper used the v1 defaults (20/100)
+// and ignored limit, so a client asking for 150 zones got 20.
+func TestV2PaginationFollowsTheContract(t *testing.T) {
+	db := newControlServices(t)
+	for i := 0; i < 60; i++ {
+		if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+			VALUES (?, ?, 'primary', 'ns.test.', 'host.test.', 1)`,
+			uuid.New().String(), fmt.Sprintf("page-%03d.test.", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := httptest.NewRecorder()
+	v2handler.ListZones(rec, httptest.NewRequest(http.MethodGet,
+		"/api/v2/dns/zones", nil))
+	var page struct {
+		Items []any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 50 {
+		t.Fatalf("default page = %d items, want 50", len(page.Items))
+	}
+	rec2 := httptest.NewRecorder()
+	v2handler.ListZones(rec2, httptest.NewRequest(http.MethodGet,
+		"/api/v2/dns/zones?limit=150", nil))
+	var page2 struct {
+		Items []any `json:"items"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &page2); err != nil {
+		t.Fatal(err)
+	}
+	if len(page2.Items) != 60 {
+		t.Fatalf("limit=150 page = %d items, want all 60", len(page2.Items))
+	}
+	rec3 := httptest.NewRecorder()
+	v2handler.ListZones(rec3, httptest.NewRequest(http.MethodGet,
+		"/api/v2/dns/zones?limit=999", nil))
+	var page3 struct {
+		Items []any `json:"items"`
+	}
+	if err := json.Unmarshal(rec3.Body.Bytes(), &page3); err != nil {
+		t.Fatal(err)
+	}
+	if len(page3.Items) != 60 {
+		t.Fatalf("limit=999 page = %d items, want all 60 (cap at 200)",
+			len(page3.Items))
 	}
 }

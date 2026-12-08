@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
-	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/dns/zone"
 )
 
@@ -67,7 +66,7 @@ func ListZones(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
 	}
-	page, pageSize := response.ParsePagination(r)
+	page, pageSize := responsePage(r)
 	filter := zone.ZoneFilter{Page: page, PageSize: pageSize}
 	if t := r.URL.Query().Get("type"); t != "" {
 		filter.Type = t

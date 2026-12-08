@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
-	"github.com/jincaiw/GoDDI/internal/api/response"
 )
 
 // Subnet is the v2 IpamSubnets object.
@@ -41,7 +40,7 @@ func ListSubnets(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "IPAM services are not initialized")
 		return
 	}
-	page, pageSize := response.ParsePagination(r)
+	page, pageSize := responsePage(r)
 	if page < 1 {
 		page = 1
 	}

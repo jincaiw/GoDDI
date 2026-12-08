@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
-	"github.com/jincaiw/GoDDI/internal/api/response"
 )
 
 // Reservation is the v2 DhcpReservations object.
@@ -42,7 +41,7 @@ func ListReservations(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "DHCP services are not initialized")
 		return
 	}
-	page, pageSize := response.ParsePagination(r)
+	page, pageSize := responsePage(r)
 	if page < 1 {
 		page = 1
 	}
@@ -153,7 +152,7 @@ func ListForwarders(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
 	}
-	page, pageSize := response.ParsePagination(r)
+	page, pageSize := responsePage(r)
 	if page < 1 {
 		page = 1
 	}

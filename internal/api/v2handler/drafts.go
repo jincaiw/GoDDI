@@ -173,6 +173,10 @@ type configverListFilter = configver.ListFilter
 // responsePage reads the contract's limit parameter, falling back to v1's
 // page/page_size for a client that has not migrated. The ceiling is the
 // contract's 200.
+// responsePage implements the v2 pagination contract: page defaults to 1,
+// limit defaults to 50 and is capped at 200 (SPEC §209). page_size is accepted
+// as a compatibility alias for the earlier implementation but limit wins when
+// both are present.
 func responsePage(r *http.Request) (page, pageSize int) {
 	page, _ = strconv.Atoi(r.URL.Query().Get("page"))
 	if page < 1 {
@@ -187,7 +191,7 @@ func responsePage(r *http.Request) (page, pageSize int) {
 		pageSize, _ = strconv.Atoi(r.URL.Query().Get("page_size"))
 	}
 	if pageSize < 1 {
-		pageSize = 20
+		pageSize = 50
 	}
 	if pageSize > 200 {
 		pageSize = 200

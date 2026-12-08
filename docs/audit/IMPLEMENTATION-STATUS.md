@@ -3832,3 +3832,19 @@ body 的 `requestId` 与响应头一致。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` **5093 通过 / 0 失败 / 1 个 race-only 跳过**；
 契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。
+
+## 1h2. V3.8 统一 v2 分页到契约默认值（2026-12-08，任务 task/v38-local-complete）
+
+SPEC §209 与 openapi 声明 v2 分页默认 50、最大 200，使用 `limit` 参数。
+实现却有两个 helper：`responsePage` 默认 20/上限 200，而 6 个 v2 list handler
+（zones/records/subnets/forwarders/reservations）使用 v1 的 `response.ParsePagination`：
+默认 20、上限 100、完全忽略 `limit`。客户端请求 `limit=150` 只能拿到 20 条。
+
+修复：`responsePage` 默认改为 50、保留 `page_size` 兼容别名且 `limit` 优先；
+6 个 v2 handler 统一改用该 helper，v1 handler 的 `response.ParsePagination` 不变。
+
+回归测试：60 个真实 zone，断言默认 50 条、`limit=150` 得到 60 条、
+`limit=999` 被上限 200 约束后仍得到 60 条。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` **5094 通过 / 0 失败 / 1 个 race-only 跳过**；
+契约门禁 135 个响应样本全部通过。候选与证据尚未重冻。

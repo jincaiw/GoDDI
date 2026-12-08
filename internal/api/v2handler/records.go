@@ -11,7 +11,6 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
-	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/dns/zone"
 )
 
@@ -99,7 +98,7 @@ func ListRecords(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
 		return
 	}
-	page, pageSize := response.ParsePagination(r)
+	page, pageSize := responsePage(r)
 	filter := zone.RecordFilter{
 		Page: page, PageSize: pageSize,
 		ZoneID: r.URL.Query().Get("zoneId"),
