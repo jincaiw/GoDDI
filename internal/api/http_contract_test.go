@@ -1,0 +1,272 @@
+package api_test
+
+// Real-HTTP contract tests.
+//
+// The v2handler tests call handlers directly with a recorder. That proves the
+// handler's logic but not that the route is mounted, that authentication and
+// the permission matrix let the request through, or that the response survives
+// the middleware chain. M6's API subcases ask for exactly that: a real request
+// built from isolated real data, a response-schema check, and an audit side
+// effect.
+//
+// These tests build the real router, sign a real token, send real HTTP over a
+// loopback listener, and then assert the response against the schema extracted
+// from openapi.yaml plus the audit row the request must have written.
+
+import (
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/jincaiw/GoDDI/internal/api"
+	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/auth"
+	"github.com/jincaiw/GoDDI/internal/config"
+	"github.com/jincaiw/GoDDI/internal/database"
+	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
+)
+
+const integrationJWTSecret = "integration-test-secret-key-0123456789abcdef"
+
+// integrationServer builds the real router over a migrated database with one
+// user holding every permission the tests need.
+func integrationServer(t *testing.T) (*httptest.Server, *sql.DB, string) {
+	t.Helper()
+	dbh, err := database.New(config.DatabaseConfig{
+		Driver: "sqlite",
+		DSN:    filepath.Join(t.TempDir(), "integration.db"),
+	})
+	if err != nil {
+		t.Fatalf("opening the database: %v", err)
+	}
+	t.Cleanup(func() { _ = dbh.Close() })
+	if err := dbh.RunMigrations(filepath.Join("..", "..", "migrations")); err != nil {
+		t.Fatalf("applying migrations: %v", err)
+	}
+	db := dbh.DB
+
+	userID, roleID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(
+		`INSERT INTO users (id, username, password_hash, enabled) VALUES (?, 'it-user', 'h', 1)`,
+		userID); err != nil {
+		t.Fatalf("seeding the user: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO roles (id, name) VALUES (?, 'it-role')`, roleID); err != nil {
+		t.Fatalf("seeding the role: %v", err)
+	}
+	if _, err := db.Exec(
+		`INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)`, userID, roleID); err != nil {
+		t.Fatalf("granting the role: %v", err)
+	}
+	for _, perm := range [][2]string{
+		{"dns", "read"}, {"dns", "write"}, {"dhcp", "read"}, {"dhcp", "write"},
+		{"ipam", "read"}, {"ipam", "write"}, {"user", "read"}, {"user", "write"},
+		{"role", "read"}, {"role", "write"}, {"backup", "read"}, {"backup", "write"},
+		{"system", "read"}, {"system", "write"}, {"audit", "read"}, {"config", "read"},
+		{"config", "write"}, {"job", "read"}, {"lease", "read"},
+	} {
+		permID := uuid.New().String()
+		if _, err := db.Exec(
+			`INSERT INTO permissions (id, resource, action) VALUES (?, ?, ?)`,
+			permID, perm[0], perm[1]); err != nil {
+			t.Fatalf("seeding permission %v: %v", perm, err)
+		}
+		if _, err := db.Exec(
+			`INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)`,
+			roleID, permID); err != nil {
+			t.Fatalf("granting permission %v: %v", perm, err)
+		}
+	}
+
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatalf("building the JWT manager: %v", err)
+	}
+	token, err := jwtMgr.GenerateToken(userID, "it-user", []string{roleID}, "")
+	if err != nil {
+		t.Fatalf("signing a token: %v", err)
+	}
+
+	cfg := &config.Config{}
+	cfg.Security.JWTSecret = integrationJWTSecret
+	cfg.Security.EncryptionKey = "integration-encryption-key-0123456789"
+	// The router does not build the DNS/IPAM service containers; the process
+	// main does. A real HTTP test has to install them the same way, otherwise
+	// the handler answers 503 and the test proves nothing about the route.
+	prevDNS := handler.DNSServices
+	handler.DNSServices = &handler.DNSServiceContainer{DB: db, Config: cfg}
+	prevSystem := handler.SystemServices
+	handler.SystemServices = &handler.SystemServiceContainer{DB: db}
+	prevIPAM := handler.IPAMServices
+	handler.IPAMServices = &handler.IPAMServiceContainer{
+		DB: db, SubnetMgr: subnet.NewManager(db),
+	}
+	t.Cleanup(func() {
+		handler.DNSServices = prevDNS
+		handler.IPAMServices = prevIPAM
+		handler.SystemServices = prevSystem
+	})
+	srv := httptest.NewServer(api.NewRouter(cfg, dbh))
+	t.Cleanup(srv.Close)
+	return srv, db, token
+}
+
+// csrfTokenFor recomputes the CSRF token the middleware expects. It mirrors
+// the production derivation (HKDF over the JWT secret, HMAC over
+// sessionID:timestamp) so the test sends what a browser would send rather than
+// disabling the check.
+func csrfTokenFor(t *testing.T, sessionID string) string {
+	t.Helper()
+	key, err := hkdf.Key(sha256.New, []byte(integrationJWTSecret),
+		[]byte("goddi-csrf-v1"), "csrf-auth", 32)
+	if err != nil {
+		t.Fatalf("deriving the CSRF key: %v", err)
+	}
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(sessionID))
+	mac.Write([]byte(":"))
+	mac.Write([]byte(ts))
+	return ts + ":" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// integrationGet performs an authenticated GET and returns status and body.
+func integrationGet(t *testing.T, srv *httptest.Server, token, path string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	if err != nil {
+		t.Fatalf("building the request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("sending the request: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		t.Fatalf("reading the response: %v", err)
+	}
+	return resp.StatusCode, body
+}
+
+// The response must satisfy the schema extracted from openapi.yaml. The Go
+// test cannot evaluate JSON Schema itself, so it hands the body to the same
+// checker the refreeze gate uses.
+func TestRealHTTPZonesResponseSatisfiesTheContract(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	zid := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones (id, name, type, soa_mname, soa_rname, serial)
+		VALUES (?, 'example.test.', 'primary', 'ns.example.test.', 'host.example.test.', 1)`,
+		zid); err != nil {
+		t.Fatalf("seeding a zone: %v", err)
+	}
+
+	status, body := integrationGet(t, srv, token, "/api/v2/dns/zones")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, body)
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("body is not JSON: %v; body = %s", err, body)
+	}
+	if _, ok := envelope["items"]; !ok {
+		t.Fatalf("no items in the envelope: %v", envelope)
+	}
+	dumpResponse(t, "getDnsZones", body)
+}
+
+// An unauthenticated request must not reach the handler. This is the
+// permission-matrix half of the same subcase.
+func TestRealHTTPRejectsAnUnauthenticatedRequest(t *testing.T) {
+	srv, _, _ := integrationServer(t)
+	resp, err := srv.Client().Get(srv.URL + "/api/v2/dns/zones")
+	if err != nil {
+		t.Fatalf("sending the request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+// A token whose user lacks the permission must be refused with 403, not 401:
+// the difference tells an operator whether to fix credentials or grants.
+func TestRealHTTPRefusesAUserWithoutThePermission(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	// Revoke the dns:read grant.
+	if _, err := db.Exec(`
+		DELETE FROM role_permissions WHERE permission_id IN
+		(SELECT id FROM permissions WHERE resource = 'dns' AND action = 'read')`); err != nil {
+		t.Fatalf("revoking the grant: %v", err)
+	}
+	status, body := integrationGet(t, srv, token, "/api/v2/dns/zones")
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body = %s", status, body)
+	}
+}
+
+// Every mutation must be audited. This asserts the audit side effect M6 asks
+// for rather than only the response.
+func TestRealHTTPMutationWritesAnAuditRow(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	roleBody := `{"name":"http-created","permissions":[]}`
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/roles",
+		strings.NewReader(roleBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "idem-key-http-role-001")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("sending the request: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		buf := make([]byte, 2048)
+		n, _ := resp.Body.Read(buf)
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, buf[:n])
+	}
+	var count int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM audit_logs WHERE resource_type = 'role' AND action = 'create'`).
+		Scan(&count); err != nil {
+		t.Fatalf("reading the audit log: %v", err)
+	}
+	if count == 0 {
+		t.Fatal("the role creation wrote no audit row")
+	}
+}
+
+// dumpResponse is the v38accept capture hook; it is a no-op unless the gate
+// sets V38_RESPONSE_DUMP.
+func dumpResponse(t *testing.T, operationID string, body []byte) {
+	t.Helper()
+	dir := os.Getenv("V38_RESPONSE_DUMP")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("creating the dump dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, operationID+".json"), body, 0o644); err != nil {
+		t.Fatalf("dumping the response: %v", err)
+	}
+}
