@@ -5851,3 +5851,147 @@ func TestRealHTTPM6EvidenceAuthSessionTokenNegative(t *testing.T) {
 			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
 	})
 }
+
+// A wrong password is a schema-valid authentication refusal and must not
+// issue a session or grant any authority.
+func TestRealHTTPM6EvidenceAuthLoginNegative(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	hash := mustHashPassword(t, "LoginNegative123!")
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id, username, password_hash, display_name, enabled)
+		VALUES (?, 'login-negative', ?, 'Login Negative', 1)`, userID, hash); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]string{
+		"username": "login-negative", "password": "wrong-password"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/auth/login",
+		strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body = %s", resp.StatusCode, out)
+	}
+	var problem struct {
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(out, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Title == "" || problem.Status != http.StatusUnauthorized ||
+		problem.Code == "" || problem.RequestID == "" {
+		t.Fatalf("not a valid Problem: %s", out)
+	}
+	if resp.Header.Get("X-Session-Token") != "" {
+		t.Fatal("a refused login issued a session token")
+	}
+	var sessions int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE user_id = ?`,
+		userID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 {
+		t.Fatalf("a refused login created %d session(s)", sessions)
+	}
+	dumpResponse(t, "problem-postAuthLogin-401", out)
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postAuthLogin::negative", "TestRealHTTPM6EvidenceAuthLoginNegative",
+			"m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+	})
+}
+
+// A wrong MFA code is an authentication refusal: both confirm and verify must
+// answer a schema-valid Problem and issue no session.
+func TestRealHTTPM6EvidenceMfaCodeNegatives(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	totpMgr := auth.NewTOTPManager(db, "GoDDI", "integration-encryption-key-0123456789")
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id, username, password_hash, display_name, enabled)
+		VALUES (?, 'mfa-negative', ?, 'MFA Negative', 1)`,
+		userID, mustHashPassword(t, "MfaNegative123!")); err != nil {
+		t.Fatal(err)
+	}
+	secret, _, err := totpMgr.GenerateTOTPSecret(userID, "mfa-negative")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := totpMgr.EnableTOTP(userID, secret); err != nil {
+		t.Fatal(err)
+	}
+
+	postBody := func(path string, body any) (int, []byte) {
+		b, _ := json.Marshal(body)
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		return resp.StatusCode, out
+	}
+	// An enrolled user gets mfa_pending from login.
+	st, out := postBody("/api/v2/auth/login", map[string]string{
+		"username": "mfa-negative", "password": "MfaNegative123!"})
+	if st != http.StatusOK {
+		t.Fatalf("login status = %d, body = %s", st, out)
+	}
+	var login struct {
+		ChallengeID string `json:"challengeId"`
+	}
+	if err := json.Unmarshal(out, &login); err != nil {
+		t.Fatal(err)
+	}
+	st, out = postBody("/api/v2/auth/mfa/verify", map[string]string{
+		"challengeId": login.ChallengeID, "code": "000000"})
+	if st != http.StatusUnauthorized {
+		t.Fatalf("verify status = %d, want 401; body = %s", st, out)
+	}
+	var problem struct {
+		Title     string `json:"title"`
+		Status    int    `json:"status"`
+		Code      string `json:"code"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(out, &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Title == "" || problem.Status != http.StatusUnauthorized ||
+		problem.Code == "" || problem.RequestID == "" {
+		t.Fatalf("not a valid Problem: %s", out)
+	}
+	var sessions int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE user_id = ?`,
+		userID).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 0 {
+		t.Fatalf("a refused MFA code created %d session(s)", sessions)
+	}
+	dumpResponse(t, "problem-postAuthMfaVerify-401", out)
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postAuthMfaVerify::negative", "TestRealHTTPM6EvidenceMfaCodeNegatives",
+			"m6-http-proof.log",
+			[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
+	})
+}

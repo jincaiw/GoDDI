@@ -4161,3 +4161,15 @@ Authentication/CSRF 的子组，与 reauth/logout 一起。
 认领数 **202 → 203**，累计 PASS_LOCAL **414 → 415**。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 173 样本全部通过。
+
+## 1hk. V3.8 补齐 login / MFA verify 的认证负例（2026-12-09，任务 task/v38-local-complete）
+
+真实 HTTP 负例：
+- `postAuthLogin::negative`：错误密码得到 401 Problem（四个必填字段齐全），
+  响应无 session token，数据库中不创建 session。
+- `postAuthMfaVerify::negative`：已启用 MFA 的用户用错误 TOTP 码得到 401 Problem，
+  同样不创建 session。
+
+契约样本 **173 → 175**，认领数 **203 → 205**，累计 PASS_LOCAL **415 → 417**。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 175 样本全部通过。
