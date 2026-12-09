@@ -4855,3 +4855,14 @@ R6-054：`ParseDraftRef` 与 `ParseResourceIfMatch` 原先手写十进制累加�
 认领数 **364 → 365**，累计 PASS_LOCAL **576 → 577**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ikk. V3.8 过期许可不停止数据面（2026-12-09，任务 task/v38-local-complete）
+
+T068：把真实 `middleware.LicenseGate` 以 expired decision 包在真实 router 外，
+证明 DNS zones、DHCP leases 与 license 恢复读取仍返回 200；新建 DNS zone 写
+被 403 拒绝且数据库无新行。全量运行中再次暴露 v1 cached zone manager 绑定旧
+测试 DB，已在测试内显式 rebind。
+
+认领数 **365 → 366**，累计 PASS_LOCAL **577 → 578**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。

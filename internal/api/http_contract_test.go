@@ -44,6 +44,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/api/middleware"
 	"github.com/jincaiw/GoDDI/internal/audit"
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/backup"
@@ -54,6 +55,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
+	"github.com/jincaiw/GoDDI/internal/license"
 	"github.com/jincaiw/GoDDI/internal/system"
 	"github.com/jincaiw/GoDDI/pkg/csvsafe"
 )
@@ -10355,5 +10357,67 @@ func TestRealHTTPM6EvidenceRevisionOverflow(t *testing.T) {
 		{"R6-054::main", "TestRealHTTPM6EvidenceRevisionOverflow",
 			"m6-http-proof.log",
 			[]string{"int64-overflow-422", "no-truncation", "no-side-effect"}},
+	})
+}
+
+// T068: an expired licence refuses new control-plane writes but must not stop
+// the existing DNS/DHCP data plane or the recovery reads. The real license gate
+// is applied around the real router with an expired decision.
+func TestRealHTTPM6EvidenceExpiredLicenseKeepsDataPlane(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	handler.ResetCachedManagersForTest(db)
+	prevDHCP := handler.DHCPServices
+	handler.DHCPServices = &handler.DHCPServiceContainer{DB: db, LeaseMgr: lease.NewManager(db)}
+	t.Cleanup(func() { handler.DHCPServices = prevDHCP })
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes
+		(id,name,subnet,start_ip,end_ip) VALUES (?, 'expired-scope',
+		'192.0.2.0/24','192.0.2.10','192.0.2.20')`, scopeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_leases
+		(id,scope_id,ip_address,mac_address,lease_start,lease_end,status,last_seen)
+		VALUES (?, ?, '192.0.2.11', '02:00:00:00:00:11',
+		datetime('now'), datetime('now','+1 hour'), 'active', datetime('now'))`,
+		uuid.New().String(), scopeID); err != nil {
+		t.Fatal(err)
+	}
+	gated := httptest.NewServer(middleware.LicenseGate(
+		license.Enforce(license.StatusExpired))(srv.Config.Handler))
+	t.Cleanup(gated.Close)
+	for _, path := range []string{
+		"/api/v1/dns/zones", "/api/v1/dhcp/leases", "/api/v1/system/license",
+	} {
+		status, body := integrationGet(t, gated, token, path)
+		if status != http.StatusOK {
+			t.Fatalf("expired licence read %s = %d, body = %s", path, status, body)
+		}
+	}
+	req, err := http.NewRequest(http.MethodPost, gated.URL+"/api/v1/dns/zones",
+		strings.NewReader(`{"name":"expired.test.","type":"primary"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	resp, err := gated.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expired licence write = %d, body = %s", resp.StatusCode, body)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dns_zones WHERE name = 'expired.test.'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("expired licence write created a zone: %d (%v)", n, err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T068::main", "TestRealHTTPM6EvidenceExpiredLicenseKeepsDataPlane",
+			"m6-http-proof.log",
+			[]string{"expired-license", "writes-refused", "dns-dhcp-continue",
+				"no-new-side-effect"}},
 	})
 }
