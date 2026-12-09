@@ -9962,3 +9962,141 @@ func TestRealHTTPM6EvidenceBrowserMountedFormLanguage(t *testing.T) {
 				"real-browser"}},
 	})
 }
+
+// R11-008: changing the display time zone is presentation only. Absolute lease
+// and session deadlines, lease generations, and the absence of renewal or
+// takeover side effects must survive the publish path.
+func TestRealHTTPM6EvidenceDisplayZoneKeepsDeadlines(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	settings := system.NewManager(db)
+	prevSystem := handler.SystemServices
+	handler.SystemServices = &handler.SystemServiceContainer{
+		DB: db, SettingsMgr: settings, BackupMgr: prevSystem.BackupMgr,
+	}
+	t.Cleanup(func() { handler.SystemServices = prevSystem })
+	scopeID, leaseID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes
+		(id,name,subnet,start_ip,end_ip) VALUES (?, 'deadline-scope',
+		'192.0.2.0/24','192.0.2.10','192.0.2.20')`, scopeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_leases
+		(id,scope_id,ip_address,mac_address,lease_start,lease_end,status,last_seen,generation)
+		VALUES (?, ?, '192.0.2.11', '02:00:00:00:00:11',
+		'2026-03-08T00:00:00Z','2026-03-08T23:59:59Z','active',
+		'2026-03-08T00:00:00Z',1)`, leaseID, scopeID); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = recentMFABearer(t, db)
+	var sessionID string
+	if err := db.QueryRow(`SELECT session_id FROM security_recent_mfa
+		ORDER BY verified_at DESC LIMIT 1`).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, key, body, draftID, etag string) (int, []byte) {
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		if draftID != "" {
+			req.Header.Set("X-Draft-Id", draftID)
+		}
+		if etag != "" {
+			req.Header.Set("X-Draft-If-Match", etag)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	st, draftBody := call(http.MethodPost,
+		"/api/v2/config/drafts?resourceType=presentation&resourceId=global",
+		"idem-key-r11-deadline-draft", `{"baseRevision":"0","label":"deadline"}`, "", "")
+	if st != http.StatusCreated {
+		t.Fatalf("draft = %s", draftBody)
+	}
+	var draft struct {
+		ID      string `json:"id"`
+		Version string `json:"draftVersion"`
+	}
+	if err := json.Unmarshal(draftBody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	st, patched := call(http.MethodPatch, "/api/v2/system/presentation",
+		"idem-key-r11-deadline-patch", `{"locale":"en-US","timeZone":"UTC"}`,
+		draft.ID, fmt.Sprintf(`"d:%s:%s"`, draft.ID, draft.Version))
+	if st != http.StatusOK {
+		t.Fatalf("patch = %s", patched)
+	}
+	var version int64
+	var hash string
+	if err := db.QueryRow(`SELECT version, content_hash FROM config_drafts
+		WHERE draft_id = ?`, draft.ID).Scan(&version, &hash); err != nil {
+		t.Fatal(err)
+	}
+	st, validBody := call(http.MethodPost, "/api/v2/config/validate",
+		"idem-key-r11-deadline-validate",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+strconv.FormatInt(version, 10)+
+			`","contentHash":"`+hash+`"}`, "", "")
+	if st != http.StatusOK {
+		t.Fatalf("validate = %s", validBody)
+	}
+	var validation struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(validBody, &validation); err != nil {
+		t.Fatal(err)
+	}
+	st, published := call(http.MethodPost, "/api/v2/config/publish",
+		"idem-key-r11-deadline-publish",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+strconv.FormatInt(version, 10)+
+			`","validationId":"`+validation.ID+`","contentHash":"`+hash+
+			`","expectedRevision":"0"}`, "", "")
+	if st != http.StatusAccepted {
+		t.Fatalf("publish = %s", published)
+	}
+	applier := configver.NewService(db)
+	if err := applier.Register(configver.NewPresentationAdapter()); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := applier.DrainOutbox(10); err != nil || applied != 1 {
+		t.Fatalf("outbox applied = %d, err = %v", applied, err)
+	}
+	var status, leaseEnd string
+	var generation int
+	if err := db.QueryRow(`SELECT status, lease_end, generation FROM dhcp_leases
+		WHERE id = ?`, leaseID).Scan(&status, &leaseEnd, &generation); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" || leaseEnd != "2026-03-08T23:59:59Z" || generation != 1 {
+		t.Fatalf("deadline changed: status=%s end=%s generation=%d", status, leaseEnd, generation)
+	}
+	var sessionExpiry string
+	if err := db.QueryRow(`SELECT expires_at FROM sessions WHERE id = ?`,
+		sessionID).Scan(&sessionExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if sessionExpiry == "" {
+		t.Fatal("session deadline disappeared")
+	}
+	var takeovers int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_lease_release_requests`).Scan(&takeovers); err != nil {
+		t.Fatal(err)
+	}
+	if takeovers != 0 {
+		t.Fatalf("display publish created %d lease release requests", takeovers)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R11-008::main", "TestRealHTTPM6EvidenceDisplayZoneKeepsDeadlines",
+			"m6-http-proof.log",
+			[]string{"absolute-deadline-unchanged", "generation-unchanged",
+				"no-renewal", "no-takeover"}},
+	})
+}
