@@ -44,6 +44,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/audit"
 	"github.com/jincaiw/GoDDI/internal/auth"
 	"github.com/jincaiw/GoDDI/internal/backup"
 	"github.com/jincaiw/GoDDI/internal/config"
@@ -9788,5 +9789,45 @@ func TestRealHTTPM6EvidenceDSTDisplay(t *testing.T) {
 		{"T005::main", "TestRealHTTPM6EvidenceDSTDisplay", "browser-run.log",
 			[]string{"api-utc-z", "spring-forward-offset", "fall-back-offset",
 				"real-frontend-formatter"}},
+	})
+}
+
+// R6-046/T127: an independent anchor detects a local chain that was rewritten
+// and fully rehashed. The test writes a real audit chain, keeps its head as an
+// external anchor, mutates a middle row, rehashes every following row, and
+// proves the verifier still rejects it.
+func TestRealHTTPM6EvidenceExternalAuditAnchor(t *testing.T) {
+	_, db, _ := integrationServer(t)
+	am := audit.NewAuditManager(db)
+	for _, action := range []string{"anchor.one", "anchor.two", "anchor.three"} {
+		if err := am.Log(audit.LogEntry{UserID: "u1", Username: "alice",
+			Action: action, ResourceType: "dns", Success: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := am.ChainRows()
+	if err != nil || len(rows) < 3 {
+		t.Fatalf("chain rows = %d, err = %v", len(rows), err)
+	}
+	anchor := rows[len(rows)-1].EntryHash
+	if err := audit.VerifyExternalAnchor(rows, anchor); err != nil {
+		t.Fatalf("valid chain rejected: %v", err)
+	}
+	rows[1].Entry.Detail = "tampered"
+	prev := ""
+	for i := range rows {
+		rows[i].PrevHash = prev
+		rows[i].EntryHash = audit.EntryHash(prev, rows[i].ID,
+			rows[i].Entry, rows[i].Created)
+		prev = rows[i].EntryHash
+	}
+	if err := audit.VerifyExternalAnchor(rows, anchor); err == nil {
+		t.Fatal("a fully rehashed local chain matched the external anchor")
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-046::main", "TestRealHTTPM6EvidenceExternalAuditAnchor",
+			"m6-http-proof.log", []string{"external-anchor", "rehash-detected"}},
+		{"T127::main", "TestRealHTTPM6EvidenceExternalAuditAnchor",
+			"m6-http-proof.log", []string{"chain-difference", "offline-anchor-mismatch"}},
 	})
 }

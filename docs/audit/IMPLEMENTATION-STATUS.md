@@ -4765,3 +4765,14 @@ T005：新增 `web-admin/scripts/datetime_dst_check.ts`，在
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；DST formatter 4/4；
 契约门禁 226 样本全部通过。
+
+## 1ikd. V3.8 审计外部锚校验（2026-12-09，任务 task/v38-local-complete）
+
+R6-046/T127：新增 `ChainRow`、`EntryHash`、`ChainRows` 与
+`VerifyExternalAnchor`。验证器逐行重算 `prev_hash`/`entry_hash` 并将最终 head
+与数据库外保存的 anchor 比较。真实测试先写 3 条链并保存 head，再篡改中间行、
+完整重算后续所有 hash（使本地链重新自洽），验证器仍因外部 anchor 不匹配而拒绝。
+
+认领数 **356 → 358**，累计 PASS_LOCAL **568 → 570**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。

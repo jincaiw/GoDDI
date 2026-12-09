@@ -329,3 +329,34 @@ func dropAuditLogs(t *testing.T, am *AuditManager) {
 	t.Helper()
 	exec(t, am, `DROP TABLE audit_logs`)
 }
+
+func TestExternalAnchorDetectsAFullyRehashedChain(t *testing.T) {
+	db := newAuditDB(t)
+	am := NewAuditManager(db)
+	for _, action := range []string{"a.one", "a.two", "a.three"} {
+		if err := am.Log(LogEntry{UserID: "u1", Username: "alice",
+			Action: action, ResourceType: "dns", Success: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := am.ChainRows()
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("chain rows = %d, err = %v", len(rows), err)
+	}
+	anchor := rows[len(rows)-1].EntryHash
+	if err := VerifyExternalAnchor(rows, anchor); err != nil {
+		t.Fatalf("valid chain rejected: %v", err)
+	}
+	// Rewrite a middle row and recompute every subsequent hash: the local
+	// chain is internally valid again, but the external anchor cannot agree.
+	rows[1].Entry.Detail = "tampered"
+	prev := ""
+	for i := range rows {
+		rows[i].PrevHash = prev
+		rows[i].EntryHash = EntryHash(prev, rows[i].ID, rows[i].Entry, rows[i].Created)
+		prev = rows[i].EntryHash
+	}
+	if err := VerifyExternalAnchor(rows, anchor); err == nil {
+		t.Fatal("a fully rehashed chain matched the external anchor")
+	}
+}

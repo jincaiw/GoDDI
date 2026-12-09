@@ -332,3 +332,79 @@ func (am *AuditManager) QueryLoginHistory(userID string, page, pageSize int) ([]
 
 	return history, total, nil
 }
+
+// ChainRow is one durable audit row plus the hashes that bind it to its
+// neighbours. It is exported so an independent anchor checker can verify a
+// chain without trusting the writer.
+type ChainRow struct {
+	ID        string
+	PrevHash  string
+	EntryHash string
+	Created   string
+	Entry     LogEntry
+}
+
+// EntryHash exposes the canonical chain link calculation to an independent
+// verifier. It never changes the stored row; it only recomputes what a row
+// would have to hash to in order to remain linked.
+func EntryHash(prev, id string, e LogEntry, created string) string {
+	return auditEntryHash(prev, id, e, created)
+}
+
+// ChainRows reads the durable audit chain in write order.
+func (am *AuditManager) ChainRows() ([]ChainRow, error) {
+	rows, err := am.db.Query(`
+		SELECT id, COALESCE(prev_hash, ''), COALESCE(entry_hash, ''),
+		       COALESCE(user_id, ''), COALESCE(username, ''), action,
+		       COALESCE(resource_type, ''), COALESCE(resource_id, ''),
+		       COALESCE(detail, ''), COALESCE(source_ip, ''),
+		       COALESCE(user_agent, ''), success, created_at
+		FROM audit_logs ORDER BY rowid`)
+	if err != nil {
+		return nil, fmt.Errorf("reading the audit chain: %w", err)
+	}
+	defer rows.Close()
+	out := make([]ChainRow, 0)
+	for rows.Next() {
+		var row ChainRow
+		if err := rows.Scan(&row.ID, &row.PrevHash, &row.EntryHash,
+			&row.Entry.UserID, &row.Entry.Username, &row.Entry.Action,
+			&row.Entry.ResourceType, &row.Entry.ResourceID, &row.Entry.Detail,
+			&row.Entry.SourceIP, &row.Entry.UserAgent, &row.Entry.Success,
+			&row.Created); err != nil {
+			return nil, fmt.Errorf("scanning the audit chain: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating the audit chain: %w", err)
+	}
+	return out, nil
+}
+
+// VerifyExternalAnchor recomputes every link and then compares the final head
+// with an anchor kept outside this database. A local attacker can rewrite the
+// whole chain, but cannot make that independent anchor agree.
+func VerifyExternalAnchor(rows []ChainRow, anchor string) error {
+	if len(rows) == 0 {
+		return errors.New("audit: empty chain")
+	}
+	if anchor == "" {
+		return errors.New("audit: missing external anchor")
+	}
+	prev := ""
+	for i, row := range rows {
+		if row.PrevHash != prev {
+			return fmt.Errorf("audit: broken prev_hash at row %d", i)
+		}
+		want := auditEntryHash(prev, row.ID, row.Entry, row.Created)
+		if row.EntryHash != want {
+			return fmt.Errorf("audit: broken entry_hash at row %d", i)
+		}
+		prev = row.EntryHash
+	}
+	if prev != anchor {
+		return fmt.Errorf("audit: external anchor mismatch")
+	}
+	return nil
+}
