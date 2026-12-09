@@ -9550,3 +9550,75 @@ func TestRealHTTPM6EvidenceCSVFormulaInjectionSafety(t *testing.T) {
 			[]string{"utc-facts", "csv-formula-escape", "round-trip-reversible"}},
 	})
 }
+
+// T074: the legacy v1 envelope and the current v2 envelope must both be
+// exercised over real HTTP. A compatibility shim must not bypass the shared
+// authentication and Problem contracts.
+func TestRealHTTPM6EvidenceV1AndV2Contracts(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	handler.ResetCachedManagersForTest(db)
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones
+		(id,name,type,soa_mname,soa_rname,serial)
+		VALUES (?, 'contract.test.', 'primary', 'ns.test.', 'host.test.', 1)`, zoneID); err != nil {
+		t.Fatal(err)
+	}
+	status, v1Body := integrationGet(t, srv, token, "/api/v1/dns/zones")
+	if status != http.StatusOK {
+		t.Fatalf("v1 status = %d, body = %s", status, v1Body)
+	}
+	var v1 struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+		Meta struct {
+			Total int `json:"total"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(v1Body, &v1); err != nil || v1.Code != 0 ||
+		v1.Message == "" || len(v1.Data) == 0 || v1.Meta.Total < 1 {
+		t.Fatalf("v1 envelope = %s", v1Body)
+	}
+	status, v2Body := integrationGet(t, srv, token, "/api/v2/dns/zones")
+	if status != http.StatusOK {
+		t.Fatalf("v2 status = %d, body = %s", status, v2Body)
+	}
+	var v2 struct {
+		Items []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"items"`
+		NextCursor *string `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(v2Body, &v2); err != nil || len(v2.Items) == 0 {
+		t.Fatalf("v2 envelope = %s", v2Body)
+	}
+	// Both surfaces refuse an unauthenticated caller; v1 uses its envelope,
+	// v2 uses RFC9457, but neither leaks the protected list.
+	for _, path := range []string{"/api/v1/dns/zones", "/api/v2/dns/zones"} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refusal, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if (path == "/api/v1/dns/zones" && resp.StatusCode != http.StatusUnauthorized) ||
+			(path == "/api/v2/dns/zones" && resp.StatusCode != http.StatusUnauthorized) {
+			t.Fatalf("%s unauthenticated status = %d, body = %s", path, resp.StatusCode, refusal)
+		}
+		if strings.Contains(string(refusal), "contract.test.") {
+			t.Fatalf("%s leaked a protected row: %s", path, refusal)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T074::main", "TestRealHTTPM6EvidenceV1AndV2Contracts", "m6-http-proof.log",
+			[]string{"v1-envelope", "v2-envelope", "shared-auth", "no-leak"}},
+	})
+}

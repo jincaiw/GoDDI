@@ -4681,3 +4681,18 @@ R11-009 的 CSV 防护部分：真实 HTTP 导出 DNS 查询日志时，把以 `
 认领数 **350 → 351**，累计 PASS_LOCAL **562 → 563**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ij8. V3.8 v1/v2 双契约真实 HTTP 证据（2026-12-09，任务 task/v38-local-complete）
+
+T074：真实 HTTP 同时调用 v1 `/api/v1/dns/zones` 与 v2 `/api/v2/dns/zones`，
+断言 v1 `code/message/data/meta` 信封与 v2 `items/nextCursor` 信封都返回真实
+zone；两路未认证请求均 401 且不泄漏数据。
+
+测试在全量运行中暴露一处真实的测试隔离缺陷：v1 handler 的进程级 cached
+zone manager 只在首次初始化时绑定 DB，后续测试第二个 DB 被关闭后得到
+`sql: database is closed`。新增仅测试用的 `ResetCachedManagersForTest`，
+让 v1/v2 双契约测试显式把缓存绑定到当前隔离 DB；生产启动路径不变。
+
+认领数 **351 → 352**，累计 PASS_LOCAL **563 → 564**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过。

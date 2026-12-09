@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -541,6 +542,18 @@ func initCachedManagers() {
 		// Make the record manager reachable from ZoneManager.CloneZone.
 		zone.RegisterSharedRecordManager(cachedRecordMgr)
 	})
+}
+
+// ResetCachedManagersForTest rebinds the process-wide cached managers to the
+// supplied test store. The production router calls this never; without it, a
+// test that opens a second database makes the v1 handlers query a connection
+// that another test has already closed.
+func ResetCachedManagersForTest(db *sql.DB) {
+	cacheInitOnce = sync.Once{}
+	cachedZoneMgr = zone.NewZoneManager(db, DNSServices.ZoneStore)
+	cachedRecordMgr = zone.NewRecordManager(db, DNSServices.ZoneStore, cachedZoneMgr)
+	cachedDNSSECMgr = dnssec.NewDNSSECManager(db, cachedZoneMgr, DNSServices.ZoneStore, DNSServices.JWTSecret)
+	zone.RegisterSharedRecordManager(cachedRecordMgr)
 }
 
 // ZoneReader exposes the zone manager to a read-only caller outside this
