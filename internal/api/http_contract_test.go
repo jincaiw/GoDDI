@@ -10210,3 +10210,43 @@ func TestRealHTTPM6EvidenceSearchAndPermissionIsolation(t *testing.T) {
 				"permission-isolation"}},
 	})
 }
+
+// R6-056: the 1024px HA page keeps degraded/fenced/stale facts readable in
+// both languages, with text labels, no overflow and no destructive actions.
+// The suite drives the real page with controlled status payloads because this
+// single node cannot produce a real peer; the claim is limited to UI behaviour.
+func TestRealHTTPM6EvidenceBrowserNarrowHAStates(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch22 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch22 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch22.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"degraded state is text, not colour only", "stale replication warning visible",
+		"no horizontal overflow at 1024px", "no destructive action offered",
+		"fenced state is text, not colour only", "no page errors",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch22 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-056::main", "TestRealHTTPM6EvidenceBrowserNarrowHAStates",
+			"browser-run.log",
+			[]string{"1024px", "degraded-fenced-stale", "text-not-colour-only",
+				"no-overflow", "no-destructive-action", "bilingual"}},
+	})
+}
