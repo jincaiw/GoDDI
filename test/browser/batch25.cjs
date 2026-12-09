@@ -20,7 +20,10 @@ const PAGES = [
   { id: 'UI15', path: '/ipam/addresses', label: /地址|Address/i, api: '/api/v1/ipam/addresses*', write: true },
   { id: 'UI17', path: '/admin/users', label: /用户|Users/i, api: '/api/v1/users*', write: true },
   { id: 'UI25', path: '/settings/config-versions', label: /配置版本|Config/i, api: '/api/v1/config/revisions*', write: false },
-  { id: 'UI38', path: '/logs/audit', label: /审计|Audit/i, api: '/api/v1/logs/audit*', write: false }
+  { id: 'UI38', path: '/logs/audit', label: /审计|Audit/i, api: '/api/v1/logs/audit*', write: false },
+  { id: 'UI27', path: '/dhcp/leases', label: /租约|Lease/i, api: '/api/v1/dhcp/leases*', write: false },
+  { id: 'UI45', path: '/settings/dataplane', label: /数据面|Data Plane/i, api: '/api/v1/system/dataplane*', write: false },
+  { id: 'UI40', path: '/settings/system', label: /设置|Settings/i, api: '/api/v1/system/settings*', write: true }
 ];
 
 (async () => {
@@ -59,7 +62,11 @@ const PAGES = [
     await p.reload({ waitUntil: 'networkidle' });
     await p.waitForTimeout(900);
     const emptyBody = await p.locator('body').innerText();
-    step(`${page.id} empty renders`, (await p.locator('.t-empty').count()) > 0 || /暂无数据|无数据|no data|No Data/i.test(emptyBody));
+    step(`${page.id} empty renders`,
+      (await p.locator('.t-empty').count()) > 0 ||
+      /暂无数据|无数据|暂无可显示|no data|No Data|Nothing to show/i.test(emptyBody));
+    // An empty or partial payload must never leak a raw i18n key.
+    step(`${page.id} empty has no raw i18n key`, !/settings\.[a-zA-Z]+\.[a-zA-Z]+\./.test(emptyBody), emptyBody.slice(0, 200));
     await p.unroute(`**${page.api}`);
 
     await p.setViewportSize({ width: 1024, height: 768 });

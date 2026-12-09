@@ -1131,7 +1131,7 @@ const local: App.I18n.Schema = {
       noDetails: '该平面未上报明细',
       totalPending: '待处理合计',
       overall: '总体状态',
-      levels: { ok: '正常', degraded: '滞后', failing: '失败' },
+      levels: { ok: '正常', degraded: '滞后', failing: '失败', unknown: '未知' },
       pending: {
         lease_changes: '租约变更',
         ipam_facts: 'IPAM 事实',

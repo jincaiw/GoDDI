@@ -1608,6 +1608,7 @@ declare namespace App {
           ok: string;
           degraded: string;
           failing: string;
+          unknown: string;
         };
         pending: {
           lease_changes: string;

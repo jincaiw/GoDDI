@@ -1136,7 +1136,7 @@ const local: App.I18n.Schema = {
       noDetails: 'This plane reported no details',
       totalPending: 'Total pending',
       overall: 'Overall',
-      levels: { ok: 'Healthy', degraded: 'Lagging', failing: 'Failing' },
+      levels: { ok: 'Healthy', degraded: 'Lagging', failing: 'Failing', unknown: 'Unknown' },
       pending: {
         lease_changes: 'Lease changes',
         ipam_facts: 'IPAM facts',

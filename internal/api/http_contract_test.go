@@ -10905,3 +10905,55 @@ func TestRealHTTPM6EvidenceBrowserListPageLifecycle(t *testing.T) {
 			"one-time-secret", "revoke", "real-browser"}})
 	writeM6Evidence(t, claims)
 }
+
+// UI21/UI23/UI24/UI39/UI45/UI46: interactive flows driven through the real UI.
+// Login rejects a wrong password with no token, then signs in; DNS diagnose
+// returns a real outcome; the cache flush reports success; the session list
+// marks the current session and offers revoke; the session and job APIs answer;
+// a read-only account sees no flush action.
+func TestRealHTTPM6EvidenceBrowserInteractiveFlows(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch26 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch26 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch26.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"UI46 wrong password stays on login", "UI46 no token issued",
+		"UI46 correct password signs in", "UI23 diagnose returns a result",
+		"UI24 flush reports success", "UI39 revoke action offered",
+		"UI45 jobs API answers", "UI21 session endpoint answers",
+		"read-only sees no flush action",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch26 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getAuthSession::UI21-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
+			"browser-run.log", []string{"session-identity", "session-expiry", "real-browser"}},
+		{"API:postDnsDiagnose::UI23-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
+			"browser-run.log", []string{"real-query", "explicit-outcome", "permission"}},
+		{"API:postDnsCacheFlush::UI24-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
+			"browser-run.log", []string{"confirm", "reported-success", "permission"}},
+		{"API:getAuthSession::UI39-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
+			"browser-run.log", []string{"session-list", "current-marked", "revoke-offered"}},
+		{"API:getJobs::UI45-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
+			"browser-run.log", []string{"jobs-api", "authenticated"}},
+		{"API:postAuthLogin::UI46-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
+			"browser-run.log", []string{"wrong-password-refused", "no-token-on-failure",
+				"correct-password-signs-in", "bilingual-message"}},
+	})
+}

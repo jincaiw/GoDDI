@@ -31,6 +31,14 @@ function queueLabel(name: string): string {
   return localized === key ? name : localized;
 }
 
+// A response without a status must never render a raw i18n key; fall back to
+// an explicit unknown label instead.
+function levelLabel(level: DataPlaneLevel | undefined): string {
+  const key = `settings.dataPlane.levels.${String(level ?? '')}`;
+  const localized = t(key);
+  return localized === key ? t('settings.dataPlane.levels.unknown') : localized;
+}
+
 function levelTheme(level: DataPlaneLevel): 'success' | 'warning' | 'danger' {
   if (level === 'ok') return 'success';
   if (level === 'degraded') return 'warning';
@@ -79,7 +87,7 @@ onMounted(load);
     <TLoading :loading="loading" size="small">
       <div class="overall">
         <span>{{ t('settings.dataPlane.overall') }}</span>
-        <TTag :theme="levelTheme(status)">{{ t(`settings.dataPlane.levels.${status}`) }}</TTag>
+        <TTag :theme="levelTheme(status)">{{ levelLabel(status) }}</TTag>
       </div>
 
       <div v-for="plane in planes" :key="plane.plane" class="plane-card">
@@ -89,7 +97,7 @@ onMounted(load);
             {{ t('settings.dataPlane.totalPending') }} {{ totalPending(plane) }}
           </span>
           <TTag :theme="levelTheme(plane.level)">
-            {{ t(`settings.dataPlane.levels.${plane.level}`) }}
+            {{ levelLabel(plane.level) }}
           </TTag>
         </div>
         <div v-if="plane.reasons?.length" class="reasons">

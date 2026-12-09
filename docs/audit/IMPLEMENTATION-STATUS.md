@@ -4982,3 +4982,23 @@ UI09 DHCP 选项、UI14 子网、UI15 地址、UI17 用户、UI25 配置版本�
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；浏览器 33 套件全绿；
 契约门禁 226 样本全部通过。
+
+## 1ikt. V3.8 交互型页面与数据面 raw key 修复（2026-12-09，任务 task/v38-local-complete）
+
+新增 batch26 覆盖交互流程：UI46 登录（错误密码拒绝且不发 token、正确密码登录、
+失败提示双语）、UI23 DNS 诊断（真实执行并返回明确结果）、UI24 缓存清空
+（确认+成功提示）、UI39 会话列表（当前会话标记、撤销动作）、
+UI45 任务 API、UI21 会话端点；只读账号证明无清空动作。
+
+**发现并修复真实缺陷**：`/settings/dataplane` 在 status 为 undefined 时渲染
+raw i18n key `settings.dataPlane.levels.undefined`。新增 `levelLabel()` 回退到
+中英「未知/Unknown」并补齐 typing；batch25 增加"空态无 raw key"断言。
+
+batch25 同时扩到 18 页（新增 UI27 租约、UI45 数据面、UI40 系统设置）。
+套件数 33→34，browser 断言 136 + 19 全通过。
+
+认领数 **389 → 400**（新增 6 个交互页 + 3 个列表页），
+累计 PASS_LOCAL **601 → 612**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
+全绿；浏览器 34 套件全绿；契约门禁 226 样本全部通过。
