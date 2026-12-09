@@ -3,8 +3,9 @@ import localforage from 'localforage';
 /** The storage type */
 export type StorageType = 'local' | 'session';
 
-export function createStorage<T extends object>(type: StorageType, storagePrefix: string) {
+export function createStorage<T extends object>(type: StorageType, storagePrefix: string | (() => string)) {
   const stg = type === 'session' ? window.sessionStorage : window.localStorage;
+  const prefix = () => (typeof storagePrefix === 'function' ? storagePrefix() : storagePrefix);
 
   const storage = {
     /**
@@ -16,7 +17,7 @@ export function createStorage<T extends object>(type: StorageType, storagePrefix
     set<K extends keyof T>(key: K, value: T[K]) {
       const json = JSON.stringify(value);
 
-      stg.setItem(`${storagePrefix}${key as string}`, json);
+      stg.setItem(`${prefix()}${key as string}`, json);
     },
     /**
      * Get session
@@ -24,7 +25,7 @@ export function createStorage<T extends object>(type: StorageType, storagePrefix
      * @param key Session key
      */
     get<K extends keyof T>(key: K): T[K] | null {
-      const json = stg.getItem(`${storagePrefix}${key as string}`);
+      const json = stg.getItem(`${prefix()}${key as string}`);
       if (json) {
         let storageData: T[K] | null = null;
 
@@ -38,7 +39,7 @@ export function createStorage<T extends object>(type: StorageType, storagePrefix
         }
       }
 
-      stg.removeItem(`${storagePrefix}${key as string}`);
+      stg.removeItem(`${prefix()}${key as string}`);
 
       return null;
     },

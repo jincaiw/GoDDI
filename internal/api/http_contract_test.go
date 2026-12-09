@@ -9699,3 +9699,41 @@ func TestRealHTTPM6EvidenceBrowserTimestampOffset(t *testing.T) {
 			[]string{"api-utc-z", "display-explicit-offset", "real-browser"}},
 	})
 }
+
+// R11-003: UI preferences are stored under a service+account namespace. The
+// browser suite batch20 proves same-account persistence and non-inheritance by
+// a second account; this claim is tied to its real FAILs=0 log and assertions.
+func TestRealHTTPM6EvidenceBrowserStorageIsolation(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch20 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch20 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch20.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"service+account scoped key", "same account persists language after reload",
+		"other account does not inherit language", "reader scoped key exists and is account-specific",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch20 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R11-003::main", "TestRealHTTPM6EvidenceBrowserStorageIsolation",
+			"browser-run.log",
+			[]string{"service-account-scoped", "same-account-persists",
+				"other-account-not-inherited", "real-browser"}},
+	})
+}

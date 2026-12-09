@@ -4727,3 +4727,25 @@ T138：浏览器套件 batch19 证明审计 API `created_at` 仍是 UTC `Z`，�
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；浏览器 27 套件全绿；E2E 12/12 全绿；
 契约门禁 226 样本全部通过。
+
+## 1ikb. V3.8 UI 偏好按服务+账号隔离（2026-12-09，任务 task/v38-local-complete）
+
+R11-003：此前 localStorage 只带 VITE_STORAGE_PREFIX（GODDI_），不区分账号，
+同浏览器换账号会继承上一账号的语言/主题。现在 `createStorage` 支持动态前缀，
+`web-admin/src/utils/storage.ts` 从会话 JWT 的 `uname` 派生账号作用域，
+键形如 `GODDI_<account>__lang`；登出/匿名保持 anonymous。清除只移除当前作用域。
+
+新增 batch20 真实浏览器套件：
+- admin 切 en-US，键落在 admin 作用域，重载仍保持；
+- 创建 read-only 第二账号，登录后默认 zh-CN（不继承 admin）；
+- 第二账号自己的键独立，切 en-US 后同账号重载保持；
+- 回到 admin 仍是 en-US；
+- 清理临时用户/角色。
+
+`TestRealHTTPM6EvidenceBrowserStorageIsolation` 仅在真实 browser-run.log
+batch20 FAILs=0 且断言存在时认领 R11-003。套件数 27→28，STATUS.md 同步。
+
+认领数 **354 → 355**，累计 PASS_LOCAL **566 → 567**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build` 全绿；
+浏览器 28 套件全绿；E2E 12/12 全绿；契约门禁 226 样本全部通过。
