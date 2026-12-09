@@ -305,6 +305,47 @@ declare namespace App {
     };
 
     type Schema = {
+    cluster: {
+      status: {
+        title: string;
+        description: string;
+        role: string;
+        state: string;
+        epoch: string;
+        canBind: string;
+        canBindYes: string;
+        canBindNo: string;
+        localLease: string;
+        localFacts: string;
+        peerLease: string;
+        peerFacts: string;
+        noPeer: string;
+        fenceState: string;
+        configState: string;
+        observedAt: string;
+        inventoryUnavailable: string;
+        roles: {
+          solo: string;
+          primary: string;
+          secondary: string;
+        };
+        states: {
+          healthy: string;
+          degraded: string;
+          offline: string;
+        };
+        fences: {
+          not_required: string;
+          required: string;
+          active: string;
+        };
+        configs: {
+          unknown: string;
+          synced: string;
+          stale: string;
+        };
+      };
+    };
     starter: {
       layout: string;
       layoutVertical: string;
@@ -649,6 +690,7 @@ declare namespace App {
       "settings_config-versions": string;
       "settings_dataplane": string;
       tools: string;
+      tools_cluster: string;
       tools_client: string;
       tools_diagnostics: string;
     };

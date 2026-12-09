@@ -25,6 +25,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   admin_sessions: () => import("@/views/admin/sessions/index.vue"),
   admin_tokens: () => import("@/views/admin/tokens/index.vue"),
   admin_users: () => import("@/views/admin/users/index.vue"),
+  cluster_status: () => import("@/views/cluster/status/index.vue"),
   dashboard: () => import("@/views/dashboard/index.vue"),
   dhcp_ha: () => import("@/views/dhcp/ha/index.vue"),
   dhcp_leases: () => import("@/views/dhcp/leases/index.vue"),

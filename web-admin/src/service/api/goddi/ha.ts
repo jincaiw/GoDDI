@@ -1,4 +1,4 @@
-import { get } from './client'
+import { get, getRaw } from './client'
 
 /**
  * Read-only DHCP HA status, as answered by GET /api/v1/dhcp/ha.
@@ -48,4 +48,29 @@ export interface ConfigReplicationStatus {
 
 export function getConfigReplicationStatus() {
   return get<ConfigReplicationStatus>('/cluster/config-replication')
+}
+
+/**
+ * The cluster status a node reports about itself. A solo node has role solo, a
+ * null peer and its own watermark cursor; a paired node reports its peer's.
+ */
+export interface ClusterHaStatus {
+  role: string
+  state: string
+  epoch: string
+  local: { leaseSeq: string; factsSeq: string; leaseHash: string; factsHash: string }
+  peer: { leaseSeq?: string; factsSeq?: string; leaseHash?: string; factsHash?: string; address?: string } | null
+  canBind: boolean
+  observedAt: string
+  ownerProof: string
+  fenceState: string
+  configState: string
+}
+
+export function getClusterStatus() {
+  return getRaw<ClusterHaStatus>('../v2/cluster/status').then(r => r.data)
+}
+
+export function getClusterReplicationStatus() {
+  return getRaw<ClusterHaStatus>('../v2/cluster/replication-status').then(r => r.data)
 }

@@ -172,6 +172,8 @@ const routeMap: RouteMap = {
   "admin_sessions": "/admin/sessions",
   "admin_tokens": "/admin/tokens",
   "admin_users": "/admin/users",
+  "cluster": "/cluster",
+  "cluster_status": "/cluster/status",
   "dashboard": "/dashboard",
   "dhcp": "/dhcp",
   "dhcp_ha": "/dhcp/ha",

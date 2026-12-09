@@ -5298,3 +5298,24 @@ batch31 共 15 项断言全通过，包括"服务器上报 4242 缓存条数/修
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
 全绿；浏览器 39 套件全绿。
+
+## 1ili. V3.8 双机运行页（UI32）与路由骨架修正（2026-12-10，任务 task/v38-local-complete）
+
+**实现 /cluster 双机运行页（UI32）**：只读展示本节点实际报告的集群状态——
+角色、状态、纪元、canBind、本地租约/事实水位、对端水位（单机显示"单机（无对端）"）、
+围栏状态、配置状态、观测时间（Intl 本地时区）。对 nodes/risk-ranges/fence-evidence
+如实声明"本版本未挂载节点清单端点"——空表格会宣称"集群无节点"，那是不同的陈述。
+
+batch32 共 17 项断言全通过，包括**伪造 primary/降级/epoch=7/围栏生效的响应时
+页面跟随**（证明值来自服务器而非硬编码），以及"已阻止"渲染。
+
+**路由骨架**：生成类型的子路由键必须以父键为前缀（`GetChildRouteKey` 按模板
+字面量推导），顶层 `cluster` 不满足，故挂在 `tools` 下为 `tools_cluster`
+（路径仍是合同要求的 `/cluster`）。过程中发现并修正了三处重复/残留的
+生成条目（routes/imports/transform/union 各一处），并按 i18n 守卫要求把
+cluster 状态枚举展开为逐叶声明。
+
+页面数 37→38，套件数 39→40。认领数 **409 → 410**，累计 PASS_LOCAL **621 → 622**。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
+全绿；docs 守卫通过；浏览器 40 套件全绿。

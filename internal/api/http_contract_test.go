@@ -11578,3 +11578,42 @@ func TestRealHTTPM6EvidenceBrowserResolverSettings(t *testing.T) {
 				"error", "narrow", "bilingual", "real-browser"}},
 	})
 }
+
+// UI32: the cluster page reports the status the node actually serves — role,
+// watermarks, peer, fence — and states that the inventory endpoints are not
+// mounted rather than rendering empty tables that would claim "no nodes".
+func TestRealHTTPM6EvidenceBrowserClusterStatus(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch32 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch32 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch32.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"UI32 solo reported", "UI32 watermark shown",
+		"UI32 no peer on a solo node", "UI32 inventory absence stated",
+		"UI32 reports the served epoch", "UI32 error surfaces", "UI32 English renders",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch32 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getClusterStatus::UI32-browser", "TestRealHTTPM6EvidenceBrowserClusterStatus",
+			"browser-run.log",
+			[]string{"default", "solo-facts", "peer-watermark", "inventory-absence-stated",
+				"error", "narrow", "bilingual", "real-browser"}},
+	})
+}

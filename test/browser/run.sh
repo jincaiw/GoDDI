@@ -29,7 +29,7 @@ if [ "${GODDI_SKIP_RESET:-0}" != "1" ]; then
   fi
 fi
 
-suites="${GODDI_SUITES:-docs contracts i18n theme h2-report-ref keyboard route-audit batch16 batch17 batch18 batch19 batch20 batch21 batch22 batch23 batch24 batch25 batch26 batch27 batch28 batch29 batch30 batch31 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy}"
+suites="${GODDI_SUITES:-docs contracts i18n theme h2-report-ref keyboard route-audit batch16 batch17 batch18 batch19 batch20 batch21 batch22 batch23 batch24 batch25 batch26 batch27 batch28 batch29 batch30 batch31 batch32 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy}"
 
 total=0
 failed=0

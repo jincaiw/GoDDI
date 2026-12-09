@@ -134,6 +134,26 @@ export const generatedRoutes: GeneratedRoute[] = [
     ]
   },
   {
+    name: 'cluster',
+    path: '/cluster',
+    component: 'layout.base',
+    meta: {
+      title: 'cluster',
+      i18nKey: 'route.cluster'
+    },
+    children: [
+      {
+        name: 'cluster_status',
+        path: '/cluster/status',
+        component: 'view.cluster_status',
+        meta: {
+          title: 'cluster_status',
+          i18nKey: 'route.cluster_status'
+        }
+      }
+    ]
+  },
+  {
     name: 'dashboard',
     path: '/dashboard',
     component: 'layout.base$view.dashboard',
