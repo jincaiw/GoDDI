@@ -5002,3 +5002,15 @@ batch25 同时扩到 18 页（新增 UI27 租约、UI45 数据面、UI40 系统�
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
 全绿；浏览器 34 套件全绿；契约门禁 226 样本全部通过。
+
+## 1iku. 证据重建与计数校正（2026-12-09，任务 task/v38-local-complete）
+
+上一轮证据重建被中断（M9 仅生成 4/28），本轮从已冻结候选重新执行
+LEGACY/browser/linux 与 m0–m789 全部执行器，M9 补齐至 28。
+`build_index` 3063 条、`PARTIAL_OK`、`GATE_VERIFY_OK`。
+
+核对后实际计数：M6 PASS_LOCAL **395**、BLOCKED 83；总计 **607 PASS / 227 BLOCKED**。
+此前台账写的 400/612 是"预期值"而非证据值，现按证据校正为 395/607。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；浏览器 34 套件全绿；
+E2E 12/12；契约门禁 226 样本全部通过。
