@@ -5209,3 +5209,21 @@ restore/upgrade 仍需真实配对/签名/受保护门禁。
 UI45/UI44 之外的认领。
 
 认领数 **408 → 406**，累计 PASS_LOCAL **620 → 618**。
+
+## 1ile. 认领/套件/页面三方一致性核对（2026-12-10，任务 task/v38-local-complete）
+
+交叉验证证据链的三方计数，确认无漂移：
+
+| 计数项 | 值 | 来源 |
+|---|---|---|
+| 认领总数 | 406 | m6-http-evidence.json |
+| 其中 UI 认领 | 24 | 同上，`-browser` 后缀 |
+| 浏览器/静态套件 | 36 | test/browser/run.sh |
+| TDesign 页面 | 35 | web-admin/src/views 实数 |
+
+24 项 UI 认领与实际测试文件一一对应（batch25 列表页 18 页 + batch26 交互 4 +
+batch27 license + batch28 diagnostics）；每项都与 `contracts/pages.csv` 的
+targetRoute 通过真实路径或已登记别名对应。16 个无前端界面的合同页面（含
+上一轮撤销的 UI21/UI45）保持 BLOCKED，不冒充认领。
+
+`PASS_LOCAL 618 / BLOCKED 216 / 834` 为当前诚实基线。
