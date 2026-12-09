@@ -4812,3 +4812,11 @@ R11-008：真实 HTTP 走 presentation draft → validate → publish → outbox
 认领数 **360 → 361**，累计 PASS_LOCAL **572 → 573**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+补充 R11-002：batch21 进一步证明 document title、sidebar menu、zone type
+enum options、form labels、validation/error 文案随语言一起更新；用户 zone 数据
+不变，无 raw i18n key、页面无横向溢出。sidebar 默认折叠，测试先展开再采集，
+避免把空文本误判为“未翻译”。
+
+认领数 **360 → 361**（T137 + R11-002 同一真实 browser log），
+累计 PASS_LOCAL **572 → 573**。契约样本不变（226）。

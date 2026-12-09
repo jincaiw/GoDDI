@@ -9950,6 +9950,8 @@ func TestRealHTTPM6EvidenceBrowserMountedFormLanguage(t *testing.T) {
 	for _, needle := range []string{
 		"columns retranslated", "form labels retranslated",
 		"validation retranslated", "user data not translated",
+		"title retranslated", "sidebar menu retranslated",
+		"enum options retranslated", "no horizontal overflow",
 	} {
 		if !strings.Contains(string(suite), needle) {
 			t.Fatalf("batch21 lacks assertion %q", needle)
@@ -9959,6 +9961,11 @@ func TestRealHTTPM6EvidenceBrowserMountedFormLanguage(t *testing.T) {
 		{"T137::main", "TestRealHTTPM6EvidenceBrowserMountedFormLanguage",
 			"browser-run.log",
 			[]string{"columns", "enums", "validation", "user-data-preserved",
+				"real-browser"}},
+		{"R11-002::main", "TestRealHTTPM6EvidenceBrowserMountedFormLanguage",
+			"browser-run.log",
+			[]string{"title", "menu", "enum-options", "validation",
+				"user-data-preserved", "no-raw-keys", "no-overflow",
 				"real-browser"}},
 	})
 }
