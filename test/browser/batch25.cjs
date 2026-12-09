@@ -9,7 +9,18 @@ const PAGES = [
   { id: 'UI12', path: '/ipam/spaces', label: /地址空间|Address Spaces|网络空间/i, api: '/api/v1/ipam/spaces*', write: true },
   { id: 'UI18', path: '/admin/roles', label: /角色管理|Roles/i, api: '/api/v1/roles*', write: true },
   { id: 'UI48', path: '/logs/dns', label: /DNS|查询/i, api: '/api/v1/logs/dns*', write: false },
-  { id: 'UI41', path: '/settings/backup', label: /备份|Backup/i, api: '/api/v1/system/backups*', write: false }
+  { id: 'UI41', path: '/settings/backup', label: /备份|Backup/i, api: '/api/v1/system/backups*', write: false },
+  { id: 'UI01', path: '/dns/zones', label: /区域|Zones/i, api: '/api/v1/dns/zones*', write: true },
+  { id: 'UI04', path: '/dns/forwarders', label: /转发|Forwarder/i, api: '/api/v1/dns/forwarders*', write: true },
+  { id: 'UI05', path: '/dns/security', label: /客户端策略|Client Polic/i, api: '/api/v1/dns/security/policies*', write: true },
+  { id: 'UI06', path: '/dhcp/scopes', label: /作用域|Scope/i, api: '/api/v1/dhcp/scopes*', write: true },
+  { id: 'UI08', path: '/dhcp/reservations', label: /保留|Reservation/i, api: '/api/v1/dhcp/reservations*', write: true },
+  { id: 'UI09', path: '/dhcp/options', label: /选项|Option/i, api: '/api/v1/dhcp/options*', write: true },
+  { id: 'UI14', path: '/ipam/subnets', label: /子网|Subnet/i, api: '/api/v1/ipam/subnets*', write: true },
+  { id: 'UI15', path: '/ipam/addresses', label: /地址|Address/i, api: '/api/v1/ipam/addresses*', write: true },
+  { id: 'UI17', path: '/admin/users', label: /用户|Users/i, api: '/api/v1/users*', write: true },
+  { id: 'UI25', path: '/settings/config-versions', label: /配置版本|Config/i, api: '/api/v1/config/revisions*', write: false },
+  { id: 'UI38', path: '/logs/audit', label: /审计|Audit/i, api: '/api/v1/logs/audit*', write: false }
 ];
 
 (async () => {

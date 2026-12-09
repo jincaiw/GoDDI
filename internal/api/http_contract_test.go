@@ -10883,17 +10883,25 @@ func TestRealHTTPM6EvidenceBrowserListPageLifecycle(t *testing.T) {
 	}
 	common := []string{"default", "empty", "error", "loading", "permission",
 		"narrow", "bilingual", "real-browser"}
-	writeM6Evidence(t, []m6Evidence{
-		{"API:getIpamSpaces::UI12-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
-			"browser-run.log", common},
-		{"API:getSecurityRoles::UI18-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
-			"browser-run.log", common},
-		{"API:getSystemBackups::UI41-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
-			"browser-run.log", common},
-		{"API:getDnsQueryLogs::UI48-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
-			"browser-run.log", common},
-		{"API:getSecurityTokens::UI50-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
-			"browser-run.log", []string{"default", "empty", "error", "permission",
-				"narrow", "bilingual", "one-time-secret", "revoke", "real-browser"}},
-	})
+	pages := []string{
+		"API:getIpamSpaces::UI12-browser", "API:getSecurityRoles::UI18-browser",
+		"API:getSystemBackups::UI41-browser", "API:getDnsQueryLogs::UI48-browser",
+		"API:getDnsZones::UI01-browser", "API:getDnsForwarders::UI04-browser",
+		"API:getDnsPolicies::UI05-browser", "API:getDhcpScopes::UI06-browser",
+		"API:getDhcpReservations::UI08-browser", "API:getDhcpOptions::UI09-browser",
+		"API:getIpamSubnets::UI14-browser", "API:getIpamAddresses::UI15-browser",
+		"API:getSecurityUsers::UI17-browser",
+		"API:getConfigRevisions::UI25-browser", "API:getAuditEvents::UI38-browser",
+	}
+	claims := make([]m6Evidence, 0, len(pages)+1)
+	for _, page := range pages {
+		claims = append(claims, m6Evidence{page,
+			"TestRealHTTPM6EvidenceBrowserListPageLifecycle", "browser-run.log", common})
+	}
+	claims = append(claims, m6Evidence{
+		"API:getSecurityTokens::UI50-browser",
+		"TestRealHTTPM6EvidenceBrowserListPageLifecycle", "browser-run.log",
+		[]string{"default", "empty", "error", "permission", "narrow", "bilingual",
+			"one-time-secret", "revoke", "real-browser"}})
+	writeM6Evidence(t, claims)
 }
