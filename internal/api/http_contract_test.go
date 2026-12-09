@@ -10529,3 +10529,148 @@ func TestRealHTTPM6EvidenceRealSideEffectsAndNegatives(t *testing.T) {
 				"no-unauthorised-write", "no-stale-cas-write"}},
 	})
 }
+
+// T063: a 24h-old proof or an inflated expiry cannot authorise a high-risk
+// write, while a current proof does. The same test also proves a consumed MFA
+// challenge cannot be replayed for a second session.
+func TestRealHTTPM6EvidenceRecentMFABoundaryAndReplay(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	var sessionID string
+	if err := db.QueryRow(`SELECT session_id FROM security_recent_mfa
+		ORDER BY verified_at DESC LIMIT 1`).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	// Inflate the expiry while moving verification back 24h: the row is
+	// syntactically valid but outside the recent window.
+	if _, err := db.Exec(`UPDATE security_recent_mfa SET verified_at = ?, expires_at = ?
+		WHERE session_id = ?`, time.Now().Add(-24*time.Hour).UTC().Format(time.RFC3339),
+		time.Now().Add(time.Hour).UTC().Format(time.RFC3339), sessionID); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/users",
+		strings.NewReader(`{"username":"t063-boundary","displayName":"Boundary","enabled":false,"roleIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Idempotency-Key", "idem-key-t063-boundary")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("24h-old proof status = %d, body = %s", resp.StatusCode, body)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = 't063-boundary'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("24h-old proof wrote a row: %d (%v)", n, err)
+	}
+	// A current proof succeeds.
+	var userID string
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'it-user'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := v2handler.RecordRecentMFA(db, sessionID, userID, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	req, err = http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/users",
+		strings.NewReader(`{"username":"t063-current","displayName":"Current","enabled":false,"roleIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Idempotency-Key", "idem-key-t063-current")
+	resp, err = srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("current proof status = %d, body = %s", resp.StatusCode, body)
+	}
+
+	// Replay: a consumed enroll challenge must not produce a second session.
+	hash := mustHashPassword(t, "T063Replay-123")
+	mfaUser := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled)
+		VALUES (?, 't063-replay', ?, 'Replay', 1)`, mfaUser, hash); err != nil {
+		t.Fatal(err)
+	}
+	loginBody, _ := json.Marshal(map[string]string{
+		"username": "t063-replay", "password": "T063Replay-123"})
+	loginReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/auth/login",
+		strings.NewReader(string(loginBody)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginResp, err := srv.Client().Do(loginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginData, _ := io.ReadAll(io.LimitReader(loginResp.Body, 1<<20))
+	loginResp.Body.Close()
+	var challenge struct {
+		ChallengeID *string `json:"challengeId"`
+	}
+	if err := json.Unmarshal(loginData, &challenge); err != nil || challenge.ChallengeID == nil {
+		t.Fatalf("login = %s", loginData)
+	}
+	post := func(path, payload string) (int, []byte, http.Header) {
+		r, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		r2, err := srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r2.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(r2.Body, 1<<20))
+		return r2.StatusCode, b, r2.Header
+	}
+	st, enroll, _ := post("/api/v2/auth/mfa/enroll",
+		`{"challengeId":"`+*challenge.ChallengeID+`"}`)
+	if st != http.StatusOK {
+		t.Fatalf("enroll = %s", enroll)
+	}
+	var enrollment struct {
+		OTPAuthURI string `json:"otpauthUri"`
+	}
+	if err := json.Unmarshal(enroll, &enrollment); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := secretFromOTPAuth(enrollment.OTPAuthURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := `{"challengeId":"` + *challenge.ChallengeID + `","code":"` + code + `"}`
+	st, first, hdr := post("/api/v2/auth/mfa/confirm", confirm)
+	if st != http.StatusOK || hdr.Get("X-Session-Token") == "" {
+		t.Fatalf("first confirm = %s", first)
+	}
+	st, second, hdr2 := post("/api/v2/auth/mfa/confirm", confirm)
+	if st != http.StatusConflict || hdr2.Get("X-Session-Token") != "" {
+		t.Fatalf("replayed confirm = %d %s", st, second)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T063::main", "TestRealHTTPM6EvidenceRecentMFABoundaryAndReplay",
+			"m6-http-proof.log",
+			[]string{"24h-boundary", "recent-mfa-window", "replay-refused",
+				"no-side-effect"}},
+	})
+}

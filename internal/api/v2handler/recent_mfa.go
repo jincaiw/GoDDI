@@ -24,16 +24,23 @@ func RecentMFA(db *sql.DB, window time.Duration) func(http.Handler) http.Handler
 					"a browser session with recent MFA is required")
 				return
 			}
-			var expires string
-			if err := db.QueryRow(`SELECT expires_at FROM security_recent_mfa
+			var verified, expires string
+			if err := db.QueryRow(`SELECT verified_at, expires_at FROM security_recent_mfa
 				WHERE session_id = ? AND user_id = ?`, sessionID, userID).
-				Scan(&expires); err != nil {
+				Scan(&verified, &expires); err != nil {
 				writeV2Error(w, http.StatusForbidden, "recent MFA proof is required")
 				return
 			}
-			when, err := time.Parse(time.RFC3339, expires)
-			if err != nil || !time.Now().Before(when) {
-				writeV2Error(w, http.StatusForbidden, "the MFA proof has expired")
+			verifiedAt, verifiedErr := time.Parse(time.RFC3339, verified)
+			expiresAt, expiresErr := time.Parse(time.RFC3339, expires)
+			now := time.Now()
+			if verifiedErr != nil || expiresErr != nil || !now.Before(expiresAt) ||
+				verifiedAt.After(now.Add(window)) || now.Sub(verifiedAt) > window ||
+				expiresAt.Sub(verifiedAt) > window {
+				// T063: the proof is bounded by both its observation time and
+				// its stored expiry. A row with a 24h-old verification or an
+				// inflated expiry cannot become a high-risk authorisation.
+				writeV2Error(w, http.StatusForbidden, "the MFA proof is outside the recent window")
 				return
 			}
 			next.ServeHTTP(w, r)
