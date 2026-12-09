@@ -4788,3 +4788,16 @@ B 仍是 in_use 且保留 MAC；两边 allocation 状态都保持 DHCP，free �
 认领数 **358 → 359**，累计 PASS_LOCAL **570 → 571**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ikf. V3.8 已挂载表格/表单语言切换（2026-12-09，任务 task/v38-local-complete）
+
+T137：新增 batch21，真实浏览器在 `/dns/zones` 已挂载页面切换中英，证明：
+表头（Zone Name/Zone Type 等）更新、创建表单标签更新、空名称校验文案更新，
+`demo.test` 用户数据不变、无 raw i18n key、document language 更新且无重挂载。
+测试需在 modal 打开前/后分别采集，避免 modal 遮挡 header switcher。
+
+套件数 28→29，STATUS.md 同步。认领数 **359 → 360**，
+累计 PASS_LOCAL **571 → 572**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；浏览器 29 套件全绿；
+契约门禁 226 样本全部通过。

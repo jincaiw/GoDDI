@@ -9924,3 +9924,41 @@ func TestRealHTTPM6EvidenceObservationsStayPerSpace(t *testing.T) {
 				"no-cross-space-release"}},
 	})
 }
+
+// T137: a mounted table/form updates columns, enum labels and validation text
+// together when the language changes. The claim requires batch21's real log
+// and checks that the suite contains those assertions.
+func TestRealHTTPM6EvidenceBrowserMountedFormLanguage(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch21 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch21 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch21.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"columns retranslated", "form labels retranslated",
+		"validation retranslated", "user data not translated",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch21 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T137::main", "TestRealHTTPM6EvidenceBrowserMountedFormLanguage",
+			"browser-run.log",
+			[]string{"columns", "enums", "validation", "user-data-preserved",
+				"real-browser"}},
+	})
+}
