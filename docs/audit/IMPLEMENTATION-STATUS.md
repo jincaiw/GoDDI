@@ -4696,3 +4696,21 @@ zone manager 只在首次初始化时绑定 DB，后续测试第二个 DB 被关
 认领数 **351 → 352**，累计 PASS_LOCAL **563 → 564**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ij9. V3.8 语言切换不重挂载（2026-12-09，任务 task/v38-local-complete）
+
+T003：新增真实浏览器套件 `batch18`，在 dashboard 已挂载页面切换
+zh-CN → en-US → zh-CN，证明：
+- 同一 document marker 保留，无导航/重挂载；
+- 文本实时切换，无 raw i18n key、无 `[object Object]`/undefined；
+- 文本未被截断为空壳；`<html lang>` 随语言更新；
+- 切换回中文后恢复。
+
+`TestRealHTTPM6EvidenceBrowserLanguageSwitch` 读取真实 `browser-run.log` 中
+batch18 的 `FAILs=0`，并检查套件确实包含这些断言，避免只凭文件名认领。
+25 套件同步更新为 26，docs/STATUS.md 计数同步。
+
+认领数 **352 → 353**，累计 PASS_LOCAL **564 → 565**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；浏览器 26 套件全绿；E2E 12/12 全绿；
+契约门禁 226 样本全部通过。

@@ -57,6 +57,8 @@ import (
 
 const integrationJWTSecret = "integration-test-secret-key-0123456789abcdef"
 
+const browserRunLogPath = "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/evidence/browser-run.log"
+
 // integrationServer builds the real router over a migrated database with one
 // user holding every permission the tests need.
 func integrationServer(t *testing.T) (*httptest.Server, *sql.DB, string) {
@@ -9620,5 +9622,44 @@ func TestRealHTTPM6EvidenceV1AndV2Contracts(t *testing.T) {
 	writeM6Evidence(t, []m6Evidence{
 		{"T074::main", "TestRealHTTPM6EvidenceV1AndV2Contracts", "m6-http-proof.log",
 			[]string{"v1-envelope", "v2-envelope", "shared-auth", "no-leak"}},
+	})
+}
+
+// T003: the real browser suite batch18 switches zh-CN -> en-US -> zh-CN in
+// the mounted dashboard, checks that the same document survives, that no raw
+// i18n keys or broken labels appear, and that the text is not truncated.
+func TestRealHTTPM6EvidenceBrowserLanguageSwitch(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	found := false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "batch18 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch18 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch18.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"no remount / no navigation", "language changed in place",
+		"no raw i18n keys after switch", "no broken object label",
+		"text not truncated to empty shell",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch18 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T003::main", "TestRealHTTPM6EvidenceBrowserLanguageSwitch",
+			"browser-run.log",
+			[]string{"real-browser", "in-place-switch", "no-raw-keys", "no-truncation"}},
 	})
 }
