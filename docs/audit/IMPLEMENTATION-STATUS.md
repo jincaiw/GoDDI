@@ -4866,3 +4866,15 @@ T068：把真实 `middleware.LicenseGate` 以 expired decision 包在真实 rout
 认领数 **365 → 366**，累计 PASS_LOCAL **577 → 578**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ikl. V3.8 过期许可保留恢复通道（2026-12-09，任务 task/v38-local-complete）
+
+T129：发现 `LicenseGate` 把 backup restore 也当作普通写操作拒绝，违反
+「必要恢复/复制继续」。现对 backup、system/backups 与 IPAM space/subnet 的
+`/restore` 路径做窄白名单豁免；其余控制面写仍拒绝。真实 HTTP 证明过期时
+DNS/DHCP、复制状态、备份列表继续可读，恢复请求到达 handler（缺失备份返回
+404 而非 gate 的 403），新建 zone 仍无副作用。
+
+认领数 **366 → 367**，累计 PASS_LOCAL **578 → 579**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。

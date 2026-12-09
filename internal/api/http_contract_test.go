@@ -10387,6 +10387,7 @@ func TestRealHTTPM6EvidenceExpiredLicenseKeepsDataPlane(t *testing.T) {
 	t.Cleanup(gated.Close)
 	for _, path := range []string{
 		"/api/v1/dns/zones", "/api/v1/dhcp/leases", "/api/v1/system/license",
+		"/api/v1/cluster/config-replication", "/api/v1/system/backups",
 	} {
 		status, body := integrationGet(t, gated, token, path)
 		if status != http.StatusOK {
@@ -10414,10 +10415,33 @@ func TestRealHTTPM6EvidenceExpiredLicenseKeepsDataPlane(t *testing.T) {
 	if err := db.QueryRow(`SELECT COUNT(*) FROM dns_zones WHERE name = 'expired.test.'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("expired licence write created a zone: %d (%v)", n, err)
 	}
+	// Recovery stays reachable: the gate must pass a restore path through to
+	// its handler. A missing backup therefore answers 404, not the gate's 403.
+	restoreReq, err := http.NewRequest(http.MethodPost,
+		gated.URL+"/api/v1/system/backups/"+uuid.New().String()+"/restore", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreReq.Header.Set("Authorization", "Bearer "+token)
+	restoreReq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+	restoreResp, err := gated.Client().Do(restoreReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoreBody, _ := io.ReadAll(io.LimitReader(restoreResp.Body, 1<<20))
+	restoreResp.Body.Close()
+	if restoreResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expired licence blocked recovery: status=%d body=%s",
+			restoreResp.StatusCode, restoreBody)
+	}
 	writeM6Evidence(t, []m6Evidence{
 		{"T068::main", "TestRealHTTPM6EvidenceExpiredLicenseKeepsDataPlane",
 			"m6-http-proof.log",
 			[]string{"expired-license", "writes-refused", "dns-dhcp-continue",
 				"no-new-side-effect"}},
+		{"T129::main", "TestRealHTTPM6EvidenceExpiredLicenseKeepsDataPlane",
+			"m6-http-proof.log",
+			[]string{"dns-dhcp-continue", "replication-read",
+				"recovery-reachable", "expired-license"}},
 	})
 }

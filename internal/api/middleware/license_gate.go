@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/license"
@@ -55,6 +56,15 @@ func isControlPlaneWrite(r *http.Request) bool {
 // session, and read or replace the licence. Refusing them would mean an expired
 // installation could only be fixed by editing the database by hand.
 func isLicenseExemptPath(path string) bool {
+	// Necessary recovery must remain possible while expired: a backup restore
+	// is how an operator recovers data, not a new commercial feature. The
+	// whitelist is deliberately narrow and only admits restore endpoints.
+	if strings.HasSuffix(path, "/restore") && (strings.HasPrefix(path, "/api/v1/backup/") ||
+		strings.HasPrefix(path, "/api/v1/system/backups/") ||
+		strings.HasPrefix(path, "/api/v1/ipam/spaces/") ||
+		strings.HasPrefix(path, "/api/v1/ipam/subnets/")) {
+		return true
+	}
 	switch {
 	case path == "/api/v1/auth/login",
 		path == "/api/v1/auth/init",
