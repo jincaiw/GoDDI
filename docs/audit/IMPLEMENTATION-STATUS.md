@@ -5335,3 +5335,32 @@ cluster 状态枚举展开为逐叶声明。
 zones/subnets/users 三页，新页面漏在覆盖之外。
 
 浏览器 40 套件全绿。
+
+## 1ilk. V3.8 剩余 M6 阻塞的合同级复核（api-inventory 列语义澄清）（2026-12-10，任务 task/v38-local-complete）
+
+对剩余 65 个 M6 子用例（42 API + 23 UI）做了合同级复核，澄清一个关键语义：
+`api-inventory.csv` 的 `status=TARGET_NOT_IMPLEMENTED` 列是**设计时快照**
+（getOverview、postAuthLogin、postConfigPublish 也标该值，但本构建已真实
+实现并有认领），因此该列本身**不能**作为阻塞依据。
+
+每项阻塞的真实依据（逐项核实，非列值）：
+- **postSystemNotificationTest**（3 项）：无 handler 挂载；ADR-0019 明确决策
+  "不发起 webhook/邮件/syslog，destination 只做长度校验"——虚假投递器返回
+  "已送达"是 ADR 被否决的选项。诚实阻塞。
+- **postLicenseInstall**（3 项）：v2 未挂载；v1 挂载但要求第三方 Ed25519
+  离线签名密钥，本机无签发方。诚实阻塞。
+- **postSystemRestore/Upgrade Prepare+Execute**（10 项）：端点未挂载；需
+  受保护写门禁与真实升级产物。诚实阻塞。
+- **postIpamDiscovery**（3 项）：无 handler；需 ICMP/ARP/SNMPv3 探测真实
+  网络。诚实阻塞。
+- **postCluster\* 全族**（22 项）：无 handler；需真实双机配对与围栏硬件。
+  诚实阻塞。
+- **getClusterNodes/Id/RiskRanges/FenceEvidenceId**（4 项）：挂载但 501；
+  501 不算已实现。诚实阻塞。
+- **T041/T042/T066**（3 项）：REVIEW_REQUIRED，需 G0 评审员与真实 connector。
+  诚实阻塞。
+- **23 个 UI 子用例**：页面 primaryApi 同上，前端会造成"可点击但永远失败"
+  的假入口。诚实阻塞。
+
+结论：**M6 剩余 65 项全部有代码级事实支撑，无一项是"漏测"**。
+`PASS_LOCAL 622 / BLOCKED 212 / 834` 为当前诚实基线。
