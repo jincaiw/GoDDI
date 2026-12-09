@@ -4667,3 +4667,17 @@ OpenAPI spec validator。新增 `tools/v38/verify_openapi.py`，用 venv 中的
 
 **复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过，
 独立 spec validator 先于响应样本执行。
+
+## 1ij7. V3.8 CSV 公式注入防护（2026-12-09，任务 task/v38-local-complete）
+
+R11-009 的 CSV 防护部分：真实 HTTP 导出 DNS 查询日志时，把以 `=` 开头的
+恶意 query name 作为数据写入隔离数据库，再通过 `/api/v1/logs/dns/export`
+下载。断言导出 CSV 的 `query_name` 字段为带单引号的转义值、不是裸公式，
+且 `csvsafe.Unfield` 可以逆转为原值（不破坏合法 round-trip）。
+
+测试中我先写成字符串包含判断，被 CSV 的引号加倍规则误导；改为用标准
+`encoding/csv` 解析字段后断言，测试通过。
+
+认领数 **350 → 351**，累计 PASS_LOCAL **562 → 563**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet` 干净，`go test ./...` 全绿；契约门禁 226 样本全部通过。

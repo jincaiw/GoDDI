@@ -19,6 +19,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -51,6 +52,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 	"github.com/jincaiw/GoDDI/internal/system"
+	"github.com/jincaiw/GoDDI/pkg/csvsafe"
 )
 
 const integrationJWTSecret = "integration-test-secret-key-0123456789abcdef"
@@ -9484,5 +9486,67 @@ func TestRealHTTPM6EvidenceIndependentOpenAPIValidation(t *testing.T) {
 		{"R10-018::main", "TestRealHTTPM6EvidenceIndependentOpenAPIValidation",
 			"m6-http-proof.log",
 			[]string{"independent-validator", "spec-valid", "invalid-rejected-nonzero"}},
+	})
+}
+
+// R11-009: a download is data, not a spreadsheet program. A query name that
+// starts with a formula prefix must leave the CSV export escaped, and the
+// importer must reverse only that export escaping on round-trip.
+func TestRealHTTPM6EvidenceCSVFormulaInjectionSafety(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	malicious := `=HYPERLINK("http://attacker.invalid","click")`
+	if _, err := db.Exec(`INSERT INTO dns_query_logs
+		(id,client_ip,client_port,protocol,query_name,query_type,response_code,created_at)
+		VALUES (?, '192.0.2.77', 5353, 'udp', ?, 'A', 'NOERROR', datetime('now'))`,
+		uuid.New().String(), malicious); err != nil {
+		t.Fatal(err)
+	}
+	var logCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dns_query_logs`).Scan(&logCount); err != nil {
+		t.Fatal(err)
+	}
+	if logCount != 1 {
+		t.Fatalf("query log rows = %d, want 1", logCount)
+	}
+	listStatus, listBody := integrationGet(t, srv, token, "/api/v1/logs/dns")
+	if listStatus != http.StatusOK || !strings.Contains(string(listBody), "HYPERLINK") {
+		t.Fatalf("query log list status = %d, body = %s", listStatus, listBody)
+	}
+	req, err := http.NewRequest(http.MethodGet,
+		srv.URL+"/api/v1/logs/dns/export?redact=false", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("export status = %d, body = %s", resp.StatusCode, body)
+	}
+	rows, err := csv.NewReader(strings.NewReader(string(body))).ReadAll()
+	if err != nil {
+		t.Fatalf("parsing export CSV: %v; body = %s", err, body)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("CSV rows = %d, want header + one row: %s", len(rows), body)
+	}
+	if rows[1][4] != "'"+malicious {
+		t.Fatalf("CSV query_name = %q, want escaped formula", rows[1][4])
+	}
+	if strings.HasPrefix(rows[1][4], "=") {
+		t.Fatalf("a raw formula was exported: %q", rows[1][4])
+	}
+	// The exported field must round-trip through the importer's unescape path.
+	if got := csvsafe.Unfield(rows[1][4]); got != malicious {
+		t.Fatalf("round-trip = %q, want %q", got, malicious)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R11-009::main", "TestRealHTTPM6EvidenceCSVFormulaInjectionSafety",
+			"m6-http-proof.log",
+			[]string{"utc-facts", "csv-formula-escape", "round-trip-reversible"}},
 	})
 }
