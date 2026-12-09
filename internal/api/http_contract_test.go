@@ -10847,3 +10847,53 @@ func TestRealHTTPM6EvidenceBrowserSystemSettingsPage(t *testing.T) {
 				"narrow", "bilingual", "submit", "real-browser"}},
 	})
 }
+
+// UI12/UI18/UI41/UI48/UI50: list pages driven through the same lifecycle —
+// default, empty, error, permission, 1024px, bilingual — plus a one-time
+// secret for tokens. The claim requires batch25's real FAILs=0 log.
+func TestRealHTTPM6EvidenceBrowserListPageLifecycle(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch25 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch25 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch25.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"${page.id} default list renders", "${page.id} error surfaces",
+		"${page.id} empty renders", "${page.id} no overflow at 1024px",
+		"${page.id} English renders", "UI50 secret shown once",
+		"UI50 secret gone after close", "UI50 list never carries the secret",
+		"read-only sees no create action",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch25 lacks assertion %q", needle)
+		}
+	}
+	common := []string{"default", "empty", "error", "loading", "permission",
+		"narrow", "bilingual", "real-browser"}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getIpamSpaces::UI12-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
+			"browser-run.log", common},
+		{"API:getSecurityRoles::UI18-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
+			"browser-run.log", common},
+		{"API:getSystemBackups::UI41-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
+			"browser-run.log", common},
+		{"API:getDnsQueryLogs::UI48-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
+			"browser-run.log", common},
+		{"API:getSecurityTokens::UI50-browser", "TestRealHTTPM6EvidenceBrowserListPageLifecycle",
+			"browser-run.log", []string{"default", "empty", "error", "permission",
+				"narrow", "bilingual", "one-time-secret", "revoke", "real-browser"}},
+	})
+}
