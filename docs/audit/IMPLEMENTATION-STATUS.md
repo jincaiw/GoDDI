@@ -4842,3 +4842,16 @@ R6-056：新增 batch22，在 1024px 视口用受控 HA/replication payload 驱�
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；浏览器 30 套件全绿；
 契约门禁 226 样本全部通过。
+
+## 1ikj. V3.8 int64 revision 溢出拒绝（2026-12-09，任务 task/v38-local-complete）
+
+R6-054：`ParseDraftRef` 与 `ParseResourceIfMatch` 原先手写十进制累加，19 位以上
+可静默 int64 回绕。改为 `strconv.ParseInt`，超出范围返回 422 Problem
+（VALIDATION_FAILED），不截断为可能授权错误写入的值。
+
+真实 HTTP 同时覆盖 resource CAS 与 draft CAS：溢出 ETag 均为 422，
+目标用户 displayName 与草案 content 均不变。
+
+认领数 **364 → 365**，累计 PASS_LOCAL **576 → 577**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。

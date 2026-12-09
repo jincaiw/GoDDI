@@ -10250,3 +10250,110 @@ func TestRealHTTPM6EvidenceBrowserNarrowHAStates(t *testing.T) {
 				"no-overflow", "no-destructive-action", "bilingual"}},
 	})
 }
+
+// R6-054: an int64 revision overflow is refused with 422, never truncated
+// into a value that could authorise the wrong write. Both resource CAS and
+// draft CAS are exercised, and neither changes the stored object.
+func TestRealHTTPM6EvidenceRevisionOverflow(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	userID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled,revision)
+		VALUES (?, 'overflow-user', 'h', 'Original', 0, 1)`, userID); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPatch,
+		srv.URL+"/api/v2/security/users/"+userID,
+		strings.NewReader(`{"displayName":"Changed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("If-Match", `"r:9223372036854775808"`)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("resource overflow status = %d, body = %s", resp.StatusCode, body)
+	}
+	var problem struct {
+		Status int    `json:"status"`
+		Code   string `json:"code"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil || problem.Status !=
+		http.StatusUnprocessableEntity || problem.Code != "VALIDATION_FAILED" {
+		t.Fatalf("resource overflow problem = %s", body)
+	}
+	var display string
+	if err := db.QueryRow(`SELECT display_name FROM users WHERE id = ?`, userID).
+		Scan(&display); err != nil || display != "Original" {
+		t.Fatalf("overflow changed the resource: %q (%v)", display, err)
+	}
+
+	draftReq, err := http.NewRequest(http.MethodPost, srv.URL+
+		"/api/v2/config/drafts?resourceType=dns_records&resourceId="+uuid.New().String(),
+		strings.NewReader(`{"baseRevision":"0","label":"overflow"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftReq.Header.Set("Authorization", "Bearer "+token)
+	draftReq.Header.Set("Content-Type", "application/json")
+	draftReq.Header.Set("X-CSRF-Token", csrf)
+	draftReq.Header.Set("Idempotency-Key", "idem-key-r6-overflow-draft")
+	dresp, err := srv.Client().Do(draftReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbody, _ := io.ReadAll(io.LimitReader(dresp.Body, 1<<20))
+	dresp.Body.Close()
+	if dresp.StatusCode != http.StatusCreated {
+		t.Fatalf("draft = %s", dbody)
+	}
+	var draft struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(dbody, &draft); err != nil {
+		t.Fatal(err)
+	}
+	var before string
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	recordReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/dns/records",
+		strings.NewReader(`{"zoneId":"`+uuid.New().String()+`","name":"x.test.","rrtype":"A","ttl":300,"rdata":"192.0.2.1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordReq.Header.Set("Authorization", "Bearer "+token)
+	recordReq.Header.Set("Content-Type", "application/json")
+	recordReq.Header.Set("X-CSRF-Token", csrf)
+	recordReq.Header.Set("Idempotency-Key", "idem-key-r6-overflow-record")
+	recordReq.Header.Set("X-Draft-Id", draft.ID)
+	recordReq.Header.Set("X-Draft-If-Match", `"d:`+draft.ID+`:9223372036854775808"`)
+	rresp, err := srv.Client().Do(recordReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rbody, _ := io.ReadAll(io.LimitReader(rresp.Body, 1<<20))
+	rresp.Body.Close()
+	if rresp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("draft overflow status = %d, body = %s", rresp.StatusCode, rbody)
+	}
+	var after string
+	if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+		draft.ID).Scan(&after); err != nil || after != before {
+		t.Fatalf("overflow changed the draft: %v", err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-054::main", "TestRealHTTPM6EvidenceRevisionOverflow",
+			"m6-http-proof.log",
+			[]string{"int64-overflow-422", "no-truncation", "no-side-effect"}},
+	})
+}

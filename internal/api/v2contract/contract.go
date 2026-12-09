@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -175,15 +176,26 @@ func ParseDraftRef(r *http.Request) (DraftRef, error) {
 		return DraftRef{}, &FieldError{Type: TypeCASFailed, Code: "CAS_FAILED", Status: http.StatusPreconditionFailed,
 			Field: "X-Draft-If-Match", Detail: "the token names a different draft"}
 	}
-	var version int64
-	for _, ch := range parts[2] {
-		if ch < '0' || ch > '9' {
-			return DraftRef{}, &FieldError{Type: TypeCASRequired, Code: "CAS_REQUIRED", Status: http.StatusPreconditionRequired,
-				Field: "X-Draft-If-Match", Detail: "the draft version is not a decimal integer"}
-		}
-		version = version*10 + int64(ch-'0')
+	version, err := parseRevision(parts[2], "X-Draft-If-Match")
+	if err != nil {
+		return DraftRef{}, err
 	}
 	return DraftRef{ID: id, Version: version, ETag: etag}, nil
+}
+
+// parseRevision refuses an int64 overflow instead of silently wrapping it.
+// R6-054: a value such as 9223372036854775808 must be a 422, never a
+// truncated revision that could authorise the wrong write.
+func parseRevision(raw, field string) (int64, error) {
+	version, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, &FieldError{
+			Type: "about:blank", Code: "VALIDATION_FAILED",
+			Status: http.StatusUnprocessableEntity, Field: field,
+			Detail: "the revision exceeds the supported int64 range",
+		}
+	}
+	return version, nil
 }
 
 // FieldError is a problem tied to one request field.
@@ -254,16 +266,9 @@ func ParseResourceIfMatch(r *http.Request) (int64, error) {
 		}
 	}
 	inner := strings.TrimSuffix(strings.TrimPrefix(raw, `"`), `"`)
-	var v int64
-	for _, ch := range strings.TrimPrefix(inner, "r:") {
-		if ch < '0' || ch > '9' {
-			return 0, &FieldError{
-				Type: TypeCASRequired, Code: "PRECONDITION_REQUIRED",
-				Status: http.StatusPreconditionRequired, Field: "If-Match",
-				Detail: "the revision is not a decimal integer",
-			}
-		}
-		v = v*10 + int64(ch-'0')
+	v, err := parseRevision(strings.TrimPrefix(inner, "r:"), "If-Match")
+	if err != nil {
+		return 0, err
 	}
 	return v, nil
 }
