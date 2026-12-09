@@ -34,9 +34,11 @@ const USERNAME = process.env.GODDI_TEST_USERNAME || 'admin'
 const PASSWORD = process.env.GODDI_TEST_PASSWORD || 'Admin@123456'
 
 async function login(page: Page) {
-  await page.addInitScript(() => {
+  await page.addInitScript((name) => {
     if (!localStorage.getItem('GODDI_anonymous__lang')) localStorage.setItem('GODDI_anonymous__lang', '"en-US"')
-  })
+    const scoped = `GODDI_${name}__lang`
+    if (!localStorage.getItem(scoped)) localStorage.setItem(scoped, '"en-US"')
+  }, USERNAME)
   await page.goto('/login')
   await page.getByRole('textbox').nth(0).fill(USERNAME)
   await page.getByRole('textbox').nth(1).fill(PASSWORD)
