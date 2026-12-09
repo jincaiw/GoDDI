@@ -634,6 +634,7 @@ declare namespace App {
       logs_dns: string;
       settings: string;
       settings_system: string;
+      settings_license: string;
       settings_backup: string;
       "settings_config-versions": string;
       "settings_dataplane": string;
@@ -1596,6 +1597,31 @@ declare namespace App {
         backup_retention: {
           label: string;
           desc: string;
+        };
+      };
+      license: {
+        title: string;
+        description: string;
+        install: string;
+        enforcement: string;
+        enabled: string;
+        disabled: string;
+        status: string;
+        edition: string;
+        expiresAt: string;
+        boundNodes: string;
+        writes: string;
+        writesAllowed: string;
+        writesRefused: string;
+        installSuccess: string;
+        installHint: string;
+        pasteDocument: string;
+        statusValues: {
+          valid: string;
+          grace: string;
+          expired: string;
+          invalid: string;
+          unlicensed: string;
         };
       };
       dataPlane: {

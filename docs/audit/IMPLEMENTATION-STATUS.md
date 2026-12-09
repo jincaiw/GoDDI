@@ -5035,3 +5035,28 @@ E2E 12/12；契约门禁 226 样本全部通过。
 
 **当前实测**：607 PASS_LOCAL / 227 BLOCKED / 834 总计，0 FAIL。
 `PARTIAL_OK`、`GATE_VERIFY_OK`，候选 `7e2465cbc9a7ad6c`。
+
+## 1ikw. V3.8 设计合同页面缺口与 UI40 授权页（2026-12-09，任务 task/v38-local-complete）
+
+**核实到的真实缺口**：`contracts/pages.csv` 声明 51 个 UI 页面，前端路由 44 条。
+剔除路径别名（如设计 `/security/users` ↔ 实际 `/admin/users`、`/overview` ↔
+`/dashboard`、`/dns/query-logs` ↔ `/logs/dns` 等已覆盖页）后，仍有 **16 个页面
+在前端无任何界面**：/setup、/search、/dhcp/diagnostics、/ipam/discovery、
+/cluster、/cluster/pair、/cluster/takeover、/cluster/recovery、/cluster/nodes、
+/security/mfa、/system/license、/system/restore、/system/upgrade、
+/system/diagnostics、/dns/resolver、/cluster/fence-evidence。
+这解释了为何此前这些 UI 子用例一直是 BLOCKED——不是未测试，而是页面不存在。
+
+**本轮实现 UI40**：新增 `/settings/license` 页面（设计路径 /system/license 的
+前端映射），复用既有 `GET /system/license` 与 `POST /system/license/install`：
+状态/强制/版本/到期/绑定节点/写入许可全部来自服务器事实；未知状态回退为原始值
+而非 raw i18n key；只读账号无安装入口。新增 batch27 共 12 项断言全通过。
+STATUS 页面数 33→34，浏览器套件 34→35。
+
+**修复两处实现错误**：en-US 描述未转义单引号；license typing 插入到错误位置
+且缺少闭合括号（均为本轮新代码，非产品回归）。
+
+认领数 **395 → 396**，累计 PASS_LOCAL **607 → 608**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
+全绿；浏览器 35 套件全绿；契约门禁 226 样本全部通过。

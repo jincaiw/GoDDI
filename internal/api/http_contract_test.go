@@ -10957,3 +10957,45 @@ func TestRealHTTPM6EvidenceBrowserInteractiveFlows(t *testing.T) {
 				"correct-password-signs-in", "bilingual-message"}},
 	})
 }
+
+// UI40: the licence page reports the facts the server verified — enforcement,
+// status, edition, expiry, bound nodes and whether writes are allowed — and
+// never renders an unknown status as a raw i18n key. The install action is
+// gated on permission, and a read-only principal sees none.
+func TestRealHTTPM6EvidenceBrowserLicensePage(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch27 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch27 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch27.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"UI40 page renders with server facts", "UI40 reason from the server is shown",
+		"UI40 install offered to a writer", "UI40 no raw i18n keys",
+		"UI40 error surfaces", "UI40 unknown status shows raw value, not a raw key",
+		"UI40 no overflow at 1024px", "UI40 English renders",
+		"UI40 read-only sees no install action",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch27 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getLicenseStatus::UI40-browser", "TestRealHTTPM6EvidenceBrowserLicensePage",
+			"browser-run.log",
+			[]string{"default", "empty", "error", "loading", "permission",
+				"narrow", "bilingual", "unknown-status-fallback", "real-browser"}},
+	})
+}

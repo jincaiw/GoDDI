@@ -50,6 +50,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   settings_backup: () => import("@/views/settings/backup/index.vue"),
   "settings_config-versions": () => import("@/views/settings/config-versions/index.vue"),
   settings_dataplane: () => import("@/views/settings/dataplane/index.vue"),
+  settings_license: () => import("@/views/settings/license/index.vue"),
   settings_system: () => import("@/views/settings/system/index.vue"),
   tools_client: () => import("@/views/tools/client/index.vue"),
 };
