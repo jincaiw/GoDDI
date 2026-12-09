@@ -151,15 +151,25 @@ async function searchIpam(query: string) {
   ipamSearching.value = true;
   try {
     // The v1 list endpoint filters by an exact `ip`, not a fuzzy `q`, so the
-    // associated search asks for the first page and filters locally by the
-    // query. It never claims a server-side search it cannot perform.
-    const result = await listIPAMAddresses({ page_size: 50 });
-    if (seq !== ipamSearchSeq) return; // a newer query superseded this one
+    // associated search pages through the space and filters locally by the
+    // query, stopping early once five hits are found. It never claims a
+    // server-side search it cannot perform.
     const needle = query.toLowerCase();
-    const items = (Array.isArray(result?.data) ? result.data : []).filter((a: any) =>
-      String(a.ip_address ?? '').toLowerCase().includes(needle) ||
-      String(a.hostname ?? '').toLowerCase().includes(needle) ||
-      String(a.cidr ?? '').toLowerCase().includes(needle)).slice(0, 5);
+    const items: Array<{ id: string; ip_address?: string; cidr?: string; kind?: string; name?: string; hostname?: string }> = [];
+    for (let pageNum = 1; pageNum <= 5 && items.length < 5; pageNum += 1) {
+      const result = await listIPAMAddresses({ page: pageNum, page_size: 50 });
+      if (seq !== ipamSearchSeq) return; // a newer query superseded this one
+      const rows = Array.isArray(result?.data) ? result.data : [];
+      if (!rows.length) break; // the space is exhausted
+      for (const a of rows as Array<{ id: string; ip_address?: string; cidr?: string; kind?: string; name?: string; hostname?: string }>) {
+        if (items.length >= 5) break;
+        if (String(a.ip_address ?? '').toLowerCase().includes(needle) ||
+            String(a.hostname ?? '').toLowerCase().includes(needle) ||
+            String(a.cidr ?? '').toLowerCase().includes(needle)) {
+          items.push(a);
+        }
+      }
+    }
     ipamHits.value = items.map((a: { id: string; ip_address?: string; cidr?: string; kind?: string; name?: string }) => {
       const isSubnet = a.kind === 'SUBNET' || Boolean(a.cidr);
       return {
