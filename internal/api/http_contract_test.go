@@ -9663,3 +9663,39 @@ func TestRealHTTPM6EvidenceBrowserLanguageSwitch(t *testing.T) {
 			[]string{"real-browser", "in-place-switch", "no-raw-keys", "no-truncation"}},
 	})
 }
+
+// T138: the API/DB fact stays a UTC instant, while the browser shows an
+// explicit zone offset. The claim is accepted only when the real batch19 suite
+// reports FAILs=0 and contains both assertions.
+func TestRealHTTPM6EvidenceBrowserTimestampOffset(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch19 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch19 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch19.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"API timestamp is UTC Z", "displayed timestamp has explicit offset",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch19 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T138::main", "TestRealHTTPM6EvidenceBrowserTimestampOffset",
+			"browser-run.log",
+			[]string{"api-utc-z", "display-explicit-offset", "real-browser"}},
+	})
+}

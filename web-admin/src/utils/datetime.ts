@@ -10,5 +10,19 @@ export function formatAPITime(value: string | null | undefined, empty = "-"): st
   if (text.startsWith("0001-01-01") || text === "0000-00-00 00:00:00") return empty
   const date = new Date(text)
   if (Number.isNaN(date.getTime())) return empty
-  return date.toLocaleString()
+  // T138: an operator must be able to tell which zone a displayed time is in.
+  // A bare local string hides that; append the runtime's explicit offset while
+  // leaving the API/DB fact untouched in UTC. timeZoneName: shortOffset yields
+  // e.g. "GMT+8" (or "UTC" where the runtime has no offset).
+  const locale = typeof document === 'undefined' ? undefined : document.documentElement.lang || undefined
+  return new Intl.DateTimeFormat(locale, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZoneName: 'shortOffset'
+  }).format(date)
 }

@@ -71,7 +71,7 @@ func NewAuditManager(db *sql.DB) *AuditManager {
 // wrote would otherwise fork the chain and silently lose one entry.
 func (am *AuditManager) Log(entry LogEntry) error {
 	id := uuid.New().String()
-	created := time.Now().Format(time.RFC3339)
+	created := time.Now().UTC().Format(time.RFC3339)
 
 	tx, err := am.db.Begin()
 	if err != nil {
@@ -151,11 +151,11 @@ func (am *AuditManager) QueryLogs(filter AuditFilter) ([]AuditLog, int64, error)
 	}
 	if filter.StartTime != nil {
 		where += " AND created_at >= ?"
-		args = append(args, filter.StartTime.Format(time.RFC3339))
+		args = append(args, filter.StartTime.UTC().Format(time.RFC3339))
 	}
 	if filter.EndTime != nil {
 		where += " AND created_at <= ?"
-		args = append(args, filter.EndTime.Format(time.RFC3339))
+		args = append(args, filter.EndTime.UTC().Format(time.RFC3339))
 	}
 
 	// Count total
@@ -211,6 +211,7 @@ func (am *AuditManager) QueryLogs(filter AuditFilter) ([]AuditLog, int64, error)
 			l.UserAgent = userAgent.String
 		}
 		createdAtTime, err := time.Parse(time.RFC3339, createdAt)
+		createdAtTime = createdAtTime.UTC()
 		if err != nil {
 			// Schema guarantees RFC3339, but a corrupted row should not
 			// silently disappear from the result set. Log and zero the
@@ -240,7 +241,7 @@ func (am *AuditManager) LogLogin(userID, username, authType, sourceIP, userAgent
 		INSERT INTO login_history (id, user_id, username, auth_type, source_ip, user_agent, success, reason, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, nullableUserID, username, authType, sourceIP, userAgent, success, reason,
-		time.Now().Format(time.RFC3339),
+		time.Now().UTC().Format(time.RFC3339),
 	)
 	if err != nil {
 		return fmt.Errorf("inserting login history: %w", err)

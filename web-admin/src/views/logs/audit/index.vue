@@ -26,7 +26,7 @@ const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'resource_id', title: t('logs.audit.resourceId'), width: 160, ellipsis: true },
   { colKey: 'detail', title: t('logs.audit.details'), ellipsis: true },
   { colKey: 'source_ip', title: t('logs.audit.ip'), width: 140 },
-  { colKey: 'created_at', title: t('common.createdAt'), width: 180, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
+  { colKey: 'created_at', title: t('common.createdAt'), width: 220, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
 ]);
 </script>
 
