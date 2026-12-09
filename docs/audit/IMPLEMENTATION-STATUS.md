@@ -5128,3 +5128,21 @@ solo 事实后，本轮补上其正向声明：新测试
 
 认领数 **397 → 400**，累计 PASS_LOCAL **609 → 612**。
 契约门禁 229 样本 / 111 捕获测试全部通过。
+
+## 1ila. V3.8 publish 与 ipam/import terminal 声明（2026-12-09，任务 task/v38-local-complete）
+
+补上两个 terminal 子用例——"不能仅检查 202"：
+
+- **postConfigPublish::terminal**：并入既有 `TestRealHTTPM6EvidencePublish`
+  完整流程（草稿→ddi 填充→validate→publish）。202 后回读 `/jobs/{id}` 证明
+  终态字段持久存在（status/commitState 非空），同 key 重放必须返回同一 job id
+  （幂等键在 configver 与 v2 两层都生效），修订已落库。
+- **postIpamImport::terminal**：新子测试走 preview→import 链（import 强制要求
+  同一草稿切的 preview）。合同规定 import job 为 `reconciling/unknown`——草稿
+  变更已落库但无节点确认，声称 committed 就是撒谎；terminal 在此意为"job 可在
+  其记录状态被持久回读"+ 草稿权威行含导入主机 + 同 key 重放同一 job。
+
+过程中澄清一处合同语义：`succeeded/committed` 不适用于 draft 变更 job；
+它们的状态由合同按"变更是否已到数据面"区分。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。

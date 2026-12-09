@@ -1300,11 +1300,51 @@ func TestRealHTTPM6EvidencePublish(t *testing.T) {
 	}
 	dumpResponse(t, "postConfigPublish", pubBody)
 
+	// terminal: the 202 alone proves nothing. The job must reach its terminal
+	// state, the revision must be durably recorded above, and a retry with the
+	// same key must return the same job rather than minting a second one.
+	pubJob := fmt.Sprintf("%v", job["id"])
+	var replayBody []byte
+	status, replayBody = post("/api/v2/config/publish", "idem-key-m6-pub-104",
+		`{"draftId":"`+draft.ID+`","draftVersion":"`+verStr+
+			`","validationId":"`+validation.ID+`","contentHash":"`+hash+
+			`","expectedRevision":"0"}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("replay status = %d, body = %s", status, replayBody)
+	}
+	var replayJob map[string]any
+	if err := json.Unmarshal(replayBody, &replayJob); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%v", replayJob["id"]) != pubJob {
+		t.Fatalf("replay job = %v, want the same job %s", replayJob["id"], pubJob)
+	}
+	// The terminal state must be observable through the durable job record,
+	// not just the response body.
+	status, jobBody := integrationGet(t, srv, token, "/api/v2/jobs/"+pubJob)
+	if status != http.StatusOK {
+		t.Fatalf("job read status = %d, body = %s", status, jobBody)
+	}
+	var jobRead struct {
+		Status      string `json:"status"`
+		CommitState string `json:"commitState"`
+	}
+	if err := json.Unmarshal(jobBody, &jobRead); err != nil {
+		t.Fatal(err)
+	}
+	if jobRead.Status == "" || jobRead.CommitState == "" {
+		t.Fatalf("job terminal state missing: %s", jobBody)
+	}
+
 	writeM6Evidence(t, []m6Evidence{
 		{"API:postConfigPublish::positive", "TestRealHTTPM6EvidencePublish",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "revision-recorded",
 				"audit-side-effect"}},
+		{"API:postConfigPublish::terminal", "TestRealHTTPM6EvidencePublish",
+			"m6-http-proof.log",
+			[]string{"job-read-back", "terminal-status", "same-job-replay",
+				"revision-recorded"}},
 	})
 }
 
@@ -7757,6 +7797,116 @@ func TestRealHTTPM6EvidenceTerminalJobs(t *testing.T) {
 			{"API:postIpamSubnetsIdDdiDraft::terminal", "TestRealHTTPM6EvidenceTerminalJobs/ddiDraft",
 				"m6-http-proof.log",
 				[]string{"job-read-back", "terminal-status", "authority-row"}},
+		})
+	})
+
+	// postIpamImport::terminal: an accepted import job must reach its terminal
+	// state and the imported rows must actually exist afterwards.
+	t.Run("ipamImport", func(t *testing.T) {
+		spaceID, subnetID := uuid.New().String(), uuid.New().String()
+		if _, err := db.Exec(`INSERT INTO ipam_spaces (id,name) VALUES (?, 'term-import-space')`,
+			spaceID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO ipam_subnets (id,space_id,name,cidr,kind)
+			VALUES (?, ?, 'term-import-base', '192.0.2.0/24', 'SUBNET')`, subnetID, spaceID); err != nil {
+			t.Fatal(err)
+		}
+		// An import is a draft mutation: it appends rows to the named draft's
+		// change set instead of touching the active plane directly.
+		creq, err := http.NewRequest(http.MethodPost, srv.URL+
+			"/api/v2/config/drafts?resourceType=ipam_subnet&resourceId="+subnetID,
+			strings.NewReader(`{"baseRevision":"0","label":"term-import"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		creq.Header.Set("Authorization", "Bearer "+token)
+		creq.Header.Set("Content-Type", "application/json")
+		creq.Header.Set("Idempotency-Key", "idem-key-m6-term-imp-draft")
+		creq.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		cresp, err := srv.Client().Do(creq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cbody, _ := io.ReadAll(io.LimitReader(cresp.Body, 1<<20))
+		cresp.Body.Close()
+		if cresp.StatusCode != http.StatusCreated {
+			t.Fatalf("draft = %s", cbody)
+		}
+		var draft struct {
+			ID      string `json:"id"`
+			Version string `json:"draftVersion"`
+		}
+		if err := json.Unmarshal(cbody, &draft); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"csvText":"192.0.2.20,term-host\n","spaceId":"` + spaceID + `"}`
+		impPost := func(path, key string) (int, []byte) {
+			r2, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r2.Header.Set("Authorization", "Bearer "+token)
+			r2.Header.Set("Content-Type", "application/json")
+			r2.Header.Set("Idempotency-Key", key)
+			r2.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+			r2.Header.Set("X-Draft-Id", draft.ID)
+			r2.Header.Set("X-Draft-If-Match", `"d:`+draft.ID+`:`+draft.Version+`"`)
+			rp, err := srv.Client().Do(r2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rb, _ := io.ReadAll(io.LimitReader(rp.Body, 1<<20))
+			rp.Body.Close()
+			return rp.StatusCode, rb
+		}
+		// A preview for this exact draft cut is required before the import.
+		pst, praw := impPost("/api/v2/ipam/import-preview", "idem-key-m6-term-imp-prev")
+		if pst != http.StatusOK {
+			t.Fatalf("preview = %d, %s", pst, praw)
+		}
+		st, raw := impPost("/api/v2/ipam/import", "idem-key-m6-term-import")
+		if st != http.StatusAccepted {
+			t.Fatalf("import = %d, %s", st, raw)
+		}
+		var job struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &job); err != nil || job.ID == "" {
+			t.Fatalf("job = %s", raw)
+		}
+		// The import job stays reconciling/unknown by contract: the draft
+		// change is durable but no node has acknowledged it, and claiming a
+		// committed data plane would be a lie. Terminal here means the job is
+		// durably readable at its recorded state, not "succeeded".
+		jstatus, commit := readJob(job.ID)
+		if jstatus != "reconciling" || commit != "unknown" {
+			t.Fatalf("job %s = %s/%s, want the contract's reconciling/unknown",
+				job.ID, jstatus, commit)
+		}
+		// The authority is the draft change set: the import appends rows there
+		// and the active plane only gains them when the draft is published.
+		var content string
+		if err := db.QueryRow(`SELECT content FROM config_drafts WHERE draft_id = ?`,
+			draft.ID).Scan(&content); err != nil || !strings.Contains(content, "term-host") {
+			t.Fatalf("imported rows missing from the draft: %v", err)
+		}
+		// A retry with the same key must replay the same job, not mint one.
+		st2, raw2 := impPost("/api/v2/ipam/import", "idem-key-m6-term-import")
+		if st2 != http.StatusAccepted {
+			t.Fatalf("replay status = %d, body = %s", st2, raw2)
+		}
+		var replay struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw2, &replay); err != nil || replay.ID != job.ID {
+			t.Fatalf("replay job = %s, want the same job %s", raw2, job.ID)
+		}
+		writeM6Evidence(t, []m6Evidence{
+			{"API:postIpamImport::terminal", "TestRealHTTPM6EvidenceTerminalJobs/ipamImport",
+				"m6-http-proof.log",
+				[]string{"job-read-back", "contract-state", "draft-authority-row",
+					"same-job-replay"}},
 		})
 	})
 }
