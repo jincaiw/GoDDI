@@ -5014,3 +5014,24 @@ LEGACY/browser/linux 与 m0–m789 全部执行器，M9 补齐至 28。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；浏览器 34 套件全绿；
 E2E 12/12；契约门禁 226 样本全部通过。
+
+## 1ikv. 剩余 227 项阻塞的逐类核实（2026-12-09，任务 task/v38-local-complete）
+
+对全部 BLOCKED 子用例按原因归类，并核实到具体代码事实：
+
+| 类别 | 数量 | 事实依据 |
+|---|---|---|
+| 集群配对/接管/恢复/围栏 | 31 | `/api/v2/cluster/*` 仅挂载只读 GET（nodes/status/replication-status/risk-ranges/fence-evidence/{id}）；pair-prepare、takeover-execute、recovery-execute 等写端点未挂载 |
+| 升级/恢复写门禁 | 12 | restore-prepare/execute、upgrade-prepare/execute 未挂载；需受保护写门禁与真实产物 |
+| 许可安装 | 3 | license/install 需第三方签名密钥，本机无签发方 |
+| 外部 connector / 独立 R3 gate | 7 | T041/T042/T066 需 ICMP/ARP/SNMPv3 只读 connector 与独立 R3 评审 |
+| M3/M4/M5 硬件相关 | 43 | 需双机、二层链路、丢包/乱序注入 |
+| M7 Linux 运行时 | 46 | 需 Linux 安装/升级/恢复与 guest |
+| M8 长稳 | 25 | 需 72/168 小时浸泡 |
+| M9 外部复核 | 28 | 需第三方签名、法务与独立评审 |
+
+结论：这些不是"未测试"，而是**在当前 macOS + OrbStack 单机环境下无法真实执行**。
+不伪造证据、不降标准，故保持 BLOCKED。
+
+**当前实测**：607 PASS_LOCAL / 227 BLOCKED / 834 总计，0 FAIL。
+`PARTIAL_OK`、`GATE_VERIFY_OK`，候选 `7e2465cbc9a7ad6c`。
