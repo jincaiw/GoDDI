@@ -81,6 +81,11 @@ const local: App.I18n.Schema = {
     noNotifications: 'No notifications',
     loadedRows: 'Loaded {total} records',
     searchNoResult: 'No matching pages',
+    globalSearchSources: {
+      page: 'Page',
+      address: 'IPAM address',
+      subnet: 'IPAM subnet',
+    },
     disabled: 'Disabled',
     experimental: 'Experimental',
     actions: 'Actions',
@@ -282,6 +287,9 @@ const local: App.I18n.Schema = {
         visible: 'Display multilingual button'
       },
       globalSearch: {
+        pageSource: 'Page',
+        addressSource: 'IPAM address',
+        subnetSource: 'IPAM subnet',
         title: 'Global Search Settings',
         visible: 'Display GlobalSearch button'
       }

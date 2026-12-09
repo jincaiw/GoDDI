@@ -387,6 +387,11 @@ declare namespace App {
       noNotifications: string;
       loadedRows: string;
       searchNoResult: string;
+      globalSearchSources: {
+        page: string;
+        address: string;
+        subnet: string;
+      };
       disabled: string;
       experimental: string;
       actions: string;
@@ -585,7 +590,10 @@ declare namespace App {
         globalSearch: {
           title: string;
           visible: string;
-        };
+
+          pageSource: string;
+          addressSource: string;
+          subnetSource: string;        };
       };
       configOperation: {
         copyConfig: string;

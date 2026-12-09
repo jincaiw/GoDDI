@@ -81,6 +81,11 @@ const local: App.I18n.Schema = {
     noNotifications: '暂无通知',
     loadedRows: '已加载 {total} 条记录',
     searchNoResult: '没有匹配的页面',
+    globalSearchSources: {
+      page: '页面',
+      address: 'IPAM 地址',
+      subnet: 'IPAM 子网',
+    },
     disabled: '已禁用',
     experimental: '实验功能',
     actions: '操作',
@@ -278,6 +283,9 @@ const local: App.I18n.Schema = {
         visible: '显示多语言按钮'
       },
       globalSearch: {
+        pageSource: '页面',
+        addressSource: 'IPAM 地址',
+        subnetSource: 'IPAM 子网',
         title: '全局搜索设置',
         visible: '显示全局搜索按钮'
       }

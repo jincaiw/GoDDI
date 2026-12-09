@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t, getLocale } from '@/locales';
 import { useAppStore } from '@/store/modules/app';
 import { useThemeStore } from '@/store/modules/theme';
 import { accessibleNav, NAV, navParent, PATHS } from '@/components/starter/nav';
+import { listIPAMAddresses } from '@/service/api/goddi/ipam';
 import { getConfigReplicationStatus } from '@/service/api/goddi/ha';
 import { getHAStatus } from '@/service/api/goddi/ha';
 import NodeModeBadge from '@/components/NodeModeBadge.vue';
@@ -83,7 +84,6 @@ const breadcrumbs = computed<BreadcrumbCrumb[]>(() => {
 });
 
 const navItems = computed(() => accessibleNav(NAV, (resource, action) => authStore.hasPermission(resource, action)));
-const quickSearch = ref('');
 const searchItems = computed(() => {
   const flatten = (items: typeof NAV): Array<{ key: string; label: string }> =>
     items.flatMap(item => [
@@ -96,27 +96,107 @@ const searchItems = computed(() => {
 /**
  * Starter-style quick search: results appear as you type instead of requiring
  * Enter, and an empty result set is reported rather than silently ignored.
+ *
+ * PL04 (UI22) extends the menu search into an associated search: an address or
+ * subnet query also hits the real IPAM API, and each hit carries its source so
+ * an operator can tell a page they can navigate to from an object the IPAM
+ * space holds.
  */
 const searchOpen = ref(false);
-const searchResults = computed(() => {
+
+interface SearchHit {
+  kind: 'page' | 'address' | 'subnet';
+  key: string;
+  label: string;
+  detail: string;
+  to?: string;
+  query?: string;
+}
+
+const ipamHits = ref<SearchHit[]>([]);
+const ipamSearching = ref(false);
+let ipamSearchSeq = 0;
+
+const quickSearchText = ref('');
+const quickSearch = computed({
+  get: () => quickSearchText.value,
+  set: (v: string) => { quickSearchText.value = v; }
+});
+// A watcher on the bound model catches every change, including those TDesign
+// emits without a native input event. The query is captured per result so a
+// stale lookup cannot leak into a newer panel.
+watch(quickSearchText, (v) => {
+  const q = v.trim();
+  if (!q) {
+    ipamSearchSeq += 1;
+    ipamHits.value = [];
+    return;
+  }
+  void searchIpam(q);
+});
+const searchResults = computed<SearchHit[]>(() => {
   const query = quickSearch.value.trim().toLowerCase();
   if (!query) return [];
-  return searchItems.value
+  const pages: SearchHit[] = searchItems.value
     .filter(item => item.label.toLowerCase().includes(query) || item.key.toLowerCase().includes(query))
-    .slice(0, 8);
+    .slice(0, 8)
+    .map(item => ({ kind: 'page', key: item.key, label: item.label, detail: $t('common.globalSearchSources.page') }));
+  // IPAM hits come from the API, not the menu, and land after the page hits.
+  const ipam = ipamHits.value.filter(hit => hit.query === query);
+  return [...pages, ...ipam].slice(0, 12);
 });
 
-function goToResult(key: string) {
-  const path = PATHS[key];
-  if (!path) return;
+async function searchIpam(query: string) {
+  const seq = ++ipamSearchSeq;
+  ipamSearching.value = true;
+  try {
+    // The v1 list endpoint filters by an exact `ip`, not a fuzzy `q`, so the
+    // associated search asks for the first page and filters locally by the
+    // query. It never claims a server-side search it cannot perform.
+    const result = await listIPAMAddresses({ page_size: 50 });
+    if (seq !== ipamSearchSeq) return; // a newer query superseded this one
+    const needle = query.toLowerCase();
+    const items = (Array.isArray(result?.data) ? result.data : []).filter((a: any) =>
+      String(a.ip_address ?? '').toLowerCase().includes(needle) ||
+      String(a.hostname ?? '').toLowerCase().includes(needle) ||
+      String(a.cidr ?? '').toLowerCase().includes(needle)).slice(0, 5);
+    ipamHits.value = items.map((a: { id: string; ip_address?: string; cidr?: string; kind?: string; name?: string }) => {
+      const isSubnet = a.kind === 'SUBNET' || Boolean(a.cidr);
+      return {
+        kind: isSubnet ? 'subnet' : 'address',
+        key: a.id,
+        label: isSubnet ? String(a.cidr ?? a.name ?? a.id) : String(a.ip_address ?? a.id),
+        detail: isSubnet ? $t('common.globalSearchSources.subnet') : $t('common.globalSearchSources.address'),
+        to: '/ipam/addresses',
+        query
+      };
+    });
+  } catch {
+    // A failed associated search must not break the menu search: the panel
+    // simply shows pages only, and the error is visible in the network layer.
+    if (seq === ipamSearchSeq) ipamHits.value = [];
+  } finally {
+    if (seq === ipamSearchSeq) ipamSearching.value = false;
+  }
+}
+
+
+function goToResult(hit: SearchHit) {
   searchOpen.value = false;
-  quickSearch.value = '';
+  quickSearchText.value = '';
+  ipamHits.value = [];
+  if (hit.to) {
+    void router.push(hit.to);
+    return;
+  }
+  const path = PATHS[hit.key];
+  if (!path) return;
   void router.push(path);
 }
 
 function handleQuickSearch() {
   const first = searchResults.value[0];
-  if (first) goToResult(first.key);
+  if (first) goToResult(first);
 }
 
 function onSearchFocus() {
@@ -240,15 +320,16 @@ function menuChange(value: string) { emit('menuChange', value); }
       <div v-if="searchOpen" class="td-search-panel" role="listbox" :aria-label="$t('common.search')">
         <button
           v-for="item in searchResults"
-          :key="item.key"
+          :key="item.kind + '-' + item.key"
           type="button"
           role="option"
           :aria-selected="false"
           class="td-search-item"
-          @mousedown.prevent="goToResult(item.key)"
+          @mousedown.prevent="goToResult(item)"
         >
           <TIcon name="search" />
           <span>{{ item.label }}</span>
+          <span class="td-search-source">{{ item.detail }}</span>
         </button>
         <p v-if="!searchResults.length" class="td-search-empty" role="status">
           {{ $t('common.searchNoResult') }}
@@ -334,6 +415,12 @@ function menuChange(value: string) { emit('menuChange', value); }
 </template>
 
 <style scoped>
+.td-search-source {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
 .td-quick-search {
   width: 240px;
   max-width: 32vw;

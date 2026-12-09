@@ -11497,3 +11497,44 @@ func TestRealHTTPM6EvidenceBrowserJobCentre(t *testing.T) {
 				"real-job-listed", "unknown-enum-fallback", "real-browser"}},
 	})
 }
+
+// UI22: the header associated search hits the real IPAM API as well as the
+// menu, each hit carries its source, an IPAM hit navigates to the addresses
+// page, an empty query reports no result, and a failed IPAM lookup does not
+// break the menu search.
+func TestRealHTTPM6EvidenceBrowserAssociatedSearch(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch30 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch30 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch30.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"UI22 seeded a real IPAM address", "UI22 IPAM source labelled",
+		"UI22 hit carries a real address", "UI22 IPAM hit navigates to addresses",
+		"UI22 empty result is reported",
+		"UI22 IPAM failure keeps page search working",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch30 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getIpamAddresses::UI22-browser", "TestRealHTTPM6EvidenceBrowserAssociatedSearch",
+			"browser-run.log",
+			[]string{"query", "source-labelled", "navigation", "empty-result",
+				"degraded-menu-search", "real-browser"}},
+	})
+}
