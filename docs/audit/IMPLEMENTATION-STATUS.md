@@ -4820,3 +4820,12 @@ enum options、form labels、validation/error 文案随语言一起更新；用�
 
 认领数 **360 → 361**（T137 + R11-002 同一真实 browser log），
 累计 PASS_LOCAL **572 → 573**。契约样本不变（226）。
+
+## 1ikh. V3.8 搜索命中与权限隔离（2026-12-09，任务 task/v38-local-complete）
+
+T004：真实 HTTP 分别按 IP、MAC、FQDN、lease hostname 搜索隔离数据，断言
+命中对应记录；另建无任何 read 权限的账号，四个搜索均 403 且响应不泄漏命中值。
+
+认领数 **362 → 363**，累计 PASS_LOCAL **574 → 575**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。

@@ -50,6 +50,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
+	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
@@ -10105,5 +10106,107 @@ func TestRealHTTPM6EvidenceDisplayZoneKeepsDeadlines(t *testing.T) {
 			"m6-http-proof.log",
 			[]string{"absolute-deadline-unchanged", "generation-unchanged",
 				"no-renewal", "no-takeover"}},
+	})
+}
+
+// T004: search by IP, MAC, FQDN and lease hostname returns the matching row,
+// and a principal without the read grant sees a refusal with no data.
+func TestRealHTTPM6EvidenceSearchAndPermissionIsolation(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	prevDHCP, prevIPAM := handler.DHCPServices, handler.IPAMServices
+	handler.DHCPServices = &handler.DHCPServiceContainer{
+		DB: db, LeaseMgr: lease.NewManager(db),
+	}
+	handler.IPAMServices = &handler.IPAMServiceContainer{
+		DB: db, AddressMgr: address.NewManager(db),
+	}
+	t.Cleanup(func() {
+		handler.DHCPServices = prevDHCP
+		handler.IPAMServices = prevIPAM
+	})
+	handler.ResetCachedManagersForTest(db)
+
+	spaceID, subnetID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO ipam_spaces (id,name) VALUES (?, 'search-space')`, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_subnets (id,space_id,name,cidr)
+		VALUES (?, ?, 'search-subnet', '192.0.2.0/24')`, subnetID, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ipam_addresses
+		(id,subnet_id,space_id,ip_address,status,observed_state,mac_address,hostname)
+		VALUES (?, ?, ?, '192.0.2.10', 'static', 'unknown', '02:00:00:00:00:10', 'search-host')`,
+		uuid.New().String(), subnetID, spaceID); err != nil {
+		t.Fatal(err)
+	}
+	scopeID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dhcp_scopes
+		(id,name,subnet,start_ip,end_ip) VALUES (?, 'search-scope',
+		'192.0.2.0/24','192.0.2.20','192.0.2.30')`, scopeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO dhcp_leases
+		(id,scope_id,ip_address,mac_address,hostname,lease_start,lease_end,status,last_seen)
+		VALUES (?, ?, '192.0.2.21', '02:00:00:00:00:21', 'lease-search-host',
+		datetime('now'), datetime('now','+1 hour'), 'active', datetime('now'))`,
+		uuid.New().String(), scopeID); err != nil {
+		t.Fatal(err)
+	}
+	zoneID := uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO dns_zones
+		(id,name,type,soa_mname,soa_rname,serial)
+		VALUES (?, 'search.test.', 'primary', 'ns.test.', 'host.test.', 1)`, zoneID); err != nil {
+		t.Fatal(err)
+	}
+
+	checks := []struct{ name, path, needle string }{
+		{"ip", "/api/v1/ipam/addresses?search=192.0.2.10", "192.0.2.10"},
+		{"mac", "/api/v1/ipam/addresses?search=02:00:00:00:00:10", "search-host"},
+		{"fqdn", "/api/v1/dns/zones?name=search.test", "search.test"},
+		{"lease", "/api/v1/dhcp/leases?search=lease-search-host", "lease-search-host"},
+	}
+	for _, tc := range checks {
+		status, body := integrationGet(t, srv, token, tc.path)
+		if status != http.StatusOK || !strings.Contains(string(body), tc.needle) {
+			t.Fatalf("%s search status=%d body=%s", tc.name, status, body)
+		}
+	}
+
+	// A role with no read grant must not see any search result.
+	roleID, userID := uuid.New().String(), uuid.New().String()
+	if _, err := db.Exec(`INSERT INTO roles (id,name) VALUES (?, 'search-none')`, roleID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users
+		(id,username,password_hash,display_name,enabled)
+		VALUES (?, 'search-none-user', 'h', 'No Search', 1)`, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO user_roles (user_id,role_id) VALUES (?, ?)`, userID, roleID); err != nil {
+		t.Fatal(err)
+	}
+	jwtMgr, err := auth.NewJWTManager(integrationJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowToken, err := jwtMgr.GenerateToken(userID, "search-none-user", []string{roleID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range checks {
+		status, body := integrationGet(t, srv, lowToken, tc.path)
+		if status != http.StatusForbidden {
+			t.Fatalf("%s unprivileged status=%d body=%s", tc.name, status, body)
+		}
+		if strings.Contains(string(body), tc.needle) {
+			t.Fatalf("%s unprivileged search leaked %q: %s", tc.name, tc.needle, body)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T004::main", "TestRealHTTPM6EvidenceSearchAndPermissionIsolation",
+			"m6-http-proof.log",
+			[]string{"ip-search", "mac-search", "fqdn-search", "lease-search",
+				"permission-isolation"}},
 	})
 }
