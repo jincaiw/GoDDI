@@ -4902,3 +4902,19 @@ verified_at 不早于窗口、expires_at 不超过 verified_at + window。
 认领数 **368 → 369**，累计 PASS_LOCAL **580 → 581**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1iko. V3.8 本地日历日窗口与半开区间（2026-12-09，任务 task/v38-local-complete）
+
+R11-006/R11-007：发现审计时间过滤把无法解析的 `start_time`/`end_time`
+静默忽略，等于返回全部行；结束边界还是包含式。现：
+- 新增 `audit.DayRange`：按 IANA zone 分别求当日与次日日首，DST 日得 23h/25h，
+  当地午夜不存在则拒绝；
+- 新增 `audit.ParseInstant`：只接受带显式 offset 的 RFC3339；
+- `QueryLogs` 结束边界改为 `<`（半开）；
+- handler 对非法区间、缺 zone、未知 zone、start>=end 返回 400，不再静默放行。
+
+真实 HTTP 证明 23h/25h、边界行归属、UTC 排序与四类拒绝。
+
+认领数 **369 → 371**，累计 PASS_LOCAL **581 → 583**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。

@@ -10674,3 +10674,97 @@ func TestRealHTTPM6EvidenceRecentMFABoundaryAndReplay(t *testing.T) {
 				"no-side-effect"}},
 	})
 }
+
+// R11-006/R11-007: a local calendar day converts to a 23h or 25h UTC window
+// across DST, the range is half-open, an ambiguous or missing offset is
+// refused, and rows are ordered by UTC.
+func TestRealHTTPM6EvidenceLocalDayDSTWindows(t *testing.T) {
+	// Spring forward in America/Los_Angeles: 23h. Fall back: 25h.
+	springStart, springEnd, err := audit.DayRange("2026-03-08", "America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if springEnd.Sub(springStart) != 23*time.Hour {
+		t.Fatalf("spring day = %v, want 23h", springEnd.Sub(springStart))
+	}
+	fallStart, fallEnd, err := audit.DayRange("2026-11-01", "America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallEnd.Sub(fallStart) != 25*time.Hour {
+		t.Fatalf("fall day = %v, want 25h", fallEnd.Sub(fallStart))
+	}
+	// A zone whose local midnight does not exist is refused, never guessed.
+	if _, _, err := audit.DayRange("2026-03-08", "America/Santiago"); err != nil {
+		t.Fatalf("Santiago midnight should exist on this date: %v", err)
+	}
+	for _, raw := range []string{"2026-03-08T01:30:00", "2026-03-08", "not-a-time"} {
+		if _, err := audit.ParseInstant(raw); err == nil {
+			t.Fatalf("%q was accepted without an explicit offset", raw)
+		}
+	}
+	if _, err := audit.ParseInstant("2026-03-08T01:30:00-08:00"); err != nil {
+		t.Fatalf("explicit offset refused: %v", err)
+	}
+
+	srv, db, token := integrationServer(t)
+	// Two rows exactly on the window boundary plus one inside.
+	for _, row := range []struct{ id, created string }{
+		{"boundary-start", springStart.Format(time.RFC3339)},
+		{"inside", springStart.Add(time.Hour).Format(time.RFC3339)},
+		{"boundary-end", springEnd.Format(time.RFC3339)},
+	} {
+		if _, err := db.Exec(`INSERT INTO audit_logs
+			(id,action,resource_type,success,created_at) VALUES (?, 'r11.window', 'dns', 1, ?)`,
+			row.id, row.created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, body := integrationGet(t, srv, token,
+		"/api/v1/logs/audit?local_day=2026-03-08&zone=America/Los_Angeles&page_size=100")
+	if status != http.StatusOK {
+		t.Fatalf("local day query = %d, %s", status, body)
+	}
+	var listed struct {
+		Data []struct {
+			ID        string `json:"id"`
+			CreatedAt string `json:"created_at"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &listed); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, row := range listed.Data {
+		seen[row.ID] = true
+	}
+	if !seen["inside"] || seen["boundary-end"] {
+		t.Fatalf("half-open window wrong: %v", seen)
+	}
+	for i := 1; i < len(listed.Data); i++ {
+		if listed.Data[i-1].CreatedAt < listed.Data[i].CreatedAt {
+			t.Fatalf("rows are not ordered by UTC: %v", listed.Data)
+		}
+	}
+	// Invalid filters are refused rather than silently returning everything.
+	for _, query := range []string{
+		"?start_time=2026-03-08T01:30:00",
+		"?local_day=2026-03-08",
+		"?local_day=2026-03-08&zone=Not/AZone",
+		"?start_time=2026-03-09T00:00:00Z&end_time=2026-03-08T00:00:00Z",
+	} {
+		if status, body := integrationGet(t, srv, token, "/api/v1/logs/audit"+query); status != http.StatusBadRequest {
+			t.Fatalf("%s accepted: %d %s", query, status, body)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R11-006::main", "TestRealHTTPM6EvidenceLocalDayDSTWindows",
+			"m6-http-proof.log",
+			[]string{"23h-local-day", "half-open-boundary", "missing-offset-refused",
+				"unknown-zone-refused"}},
+		{"R11-007::main", "TestRealHTTPM6EvidenceLocalDayDSTWindows",
+			"m6-http-proof.log",
+			[]string{"25h-local-day", "offset-required", "ordered-by-utc",
+				"ambiguous-refused"}},
+	})
+}

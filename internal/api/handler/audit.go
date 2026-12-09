@@ -2,7 +2,6 @@ package handler
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/audit"
@@ -20,18 +19,37 @@ func (h *Handlers) ListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		PageSize:     pageSize,
 	}
 
-	if startTime := r.URL.Query().Get("start_time"); startTime != "" {
-		t, err := time.Parse(time.RFC3339, startTime)
-		if err == nil {
-			filter.StartTime = &t
+	// R11-006/R11-007: a time filter the server cannot interpret is refused.
+	// Silently dropping it would answer with every row, which reads as "this
+	// window contains everything" instead of "your window is invalid".
+	if day := r.URL.Query().Get("local_day"); day != "" {
+		start, end, err := audit.DayRange(day, r.URL.Query().Get("zone"))
+		if err != nil {
+			response.BadRequest(w, err.Error())
+			return
 		}
+		filter.StartTime, filter.EndTime = &start, &end
 	}
-
-	if endTime := r.URL.Query().Get("end_time"); endTime != "" {
-		t, err := time.Parse(time.RFC3339, endTime)
-		if err == nil {
-			filter.EndTime = &t
+	if raw := r.URL.Query().Get("start_time"); raw != "" {
+		t, err := audit.ParseInstant(raw)
+		if err != nil {
+			response.BadRequest(w, err.Error())
+			return
 		}
+		filter.StartTime = &t
+	}
+	if raw := r.URL.Query().Get("end_time"); raw != "" {
+		t, err := audit.ParseInstant(raw)
+		if err != nil {
+			response.BadRequest(w, err.Error())
+			return
+		}
+		filter.EndTime = &t
+	}
+	if filter.StartTime != nil && filter.EndTime != nil &&
+		!filter.StartTime.Before(*filter.EndTime) {
+		response.BadRequest(w, "the range must start before it ends")
+		return
 	}
 
 	logs, total, err := h.auditMgr.QueryLogs(filter)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -154,7 +155,9 @@ func (am *AuditManager) QueryLogs(filter AuditFilter) ([]AuditLog, int64, error)
 		args = append(args, filter.StartTime.UTC().Format(time.RFC3339))
 	}
 	if filter.EndTime != nil {
-		where += " AND created_at <= ?"
+		// Half-open [start, end): a row exactly at the boundary belongs to the
+		// next window, not to both.
+		where += " AND created_at < ?"
 		args = append(args, filter.EndTime.UTC().Format(time.RFC3339))
 	}
 
@@ -407,4 +410,51 @@ func VerifyExternalAnchor(rows []ChainRow, anchor string) error {
 		return fmt.Errorf("audit: external anchor mismatch")
 	}
 	return nil
+}
+
+// ErrTimeRange marks a time filter the caller must refuse. R11-006/R11-007:
+// a range the server cannot interpret must be an error, never a silent
+// "no filter" that returns every row.
+var ErrTimeRange = errors.New("audit: invalid time range")
+
+// DayRange converts a local calendar day in an IANA zone into the half-open
+// UTC range [start, end). The length is 23h or 25h across a DST boundary,
+// because both midnights are resolved in the zone rather than by adding 24h.
+func DayRange(day, zone string) (time.Time, time.Time, error) {
+	if strings.TrimSpace(zone) == "" {
+		return time.Time{}, time.Time{}, fmt.Errorf(
+			"%w: a local day needs an explicit IANA zone", ErrTimeRange)
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: unknown zone %q", ErrTimeRange, zone)
+	}
+	parsed, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("%w: day must be YYYY-MM-DD", ErrTimeRange)
+	}
+	start := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, loc)
+	if start.Day() != parsed.Day() {
+		// The local midnight does not exist: a DST gap swallowed it.
+		return time.Time{}, time.Time{}, fmt.Errorf(
+			"%w: %s has no local midnight in %s", ErrTimeRange, day, zone)
+	}
+	end := time.Date(parsed.Year(), parsed.Month(), parsed.Day()+1, 0, 0, 0, 0, loc)
+	return start.UTC(), end.UTC(), nil
+}
+
+// ParseInstant accepts an RFC3339 instant only when it carries an explicit
+// offset. A bare local time is refused: the server cannot know its zone, and
+// guessing would silently shift a security window.
+func ParseInstant(raw string) (time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, fmt.Errorf("%w: empty instant", ErrTimeRange)
+	}
+	t, err := time.Parse(time.RFC3339, trimmed)
+	if err != nil {
+		return time.Time{}, fmt.Errorf(
+			"%w: %q is not RFC3339 with an explicit offset", ErrTimeRange, raw)
+	}
+	return t.UTC(), nil
 }
