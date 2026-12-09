@@ -1430,6 +1430,7 @@ declare namespace App {
         resourceId: string;
         details: string;
         ip: string;
+        utcNote: string;
         actionValues: {
           create: string;
           update: string;

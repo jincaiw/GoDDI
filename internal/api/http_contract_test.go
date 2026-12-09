@@ -10768,3 +10768,42 @@ func TestRealHTTPM6EvidenceLocalDayDSTWindows(t *testing.T) {
 				"ambiguous-refused"}},
 	})
 }
+
+// R12-012: the audit list shows the authoritative UTC value beside the
+// browser-rendered time, in both languages, so a browser tzdb that differs
+// from the server's can never be the only thing an operator can read.
+func TestRealHTTPM6EvidenceBrowserUTCSideBySide(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch23 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch23 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch23.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"Chinese UTC warning rendered", "authoritative UTC shown beside local time",
+		"English UTC warning rendered", "UTC value survives language switch",
+		"language complete in both directions",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch23 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R12-012::main", "TestRealHTTPM6EvidenceBrowserUTCSideBySide",
+			"browser-run.log",
+			[]string{"server-utc-authoritative", "explicit-utc-warning",
+				"bilingual-complete", "real-browser"}},
+	})
+}

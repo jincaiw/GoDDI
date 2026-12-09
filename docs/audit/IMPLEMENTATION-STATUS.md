@@ -4918,3 +4918,18 @@ R11-006/R11-007：发现审计时间过滤把无法解析的 `start_time`/`end_t
 认领数 **369 → 371**，累计 PASS_LOCAL **581 → 583**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ikp. V3.8 权威 UTC 与浏览器 tzdb 警告（2026-12-09，任务 task/v38-local-complete）
+
+R12-012：审计列表此前只渲染浏览器本地时间，浏览器 tzdb 与服务器不一致时
+操作员看不到权威时刻。现 `formatAPITimeWithUTC` 在本地渲染旁并排给出经 Intl
+以 UTC 渲染的权威值（显式 offset，非原始 ISO——route-audit 禁止 ISO），
+页面顶部加中英双语警告说明权威值以 UTC 为准。
+
+新增 batch23 真实浏览器套件证明：中英双语警告齐全、UTC 值与本地值并排、
+切换语言后 UTC 不丢、无 raw i18n key。套件数 30→31。
+
+认领数 **371 → 372**，累计 PASS_LOCAL **583 → 584**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
+全绿；浏览器 31 套件全绿；契约门禁 226 样本全部通过。

@@ -1082,6 +1082,7 @@ const local: App.I18n.Schema = {
   },
   logs: {
     audit: {
+      utcNote: '显示时间使用浏览器时区库；权威时刻以右侧 UTC 为准。',
       title: '审计日志',
       user: '用户',
       action: '操作',

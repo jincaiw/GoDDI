@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
-import { formatAPITime } from '@/utils/datetime';
+import { formatAPITimeWithUTC } from '@/utils/datetime';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { listAuditLogs, type AuditLog } from '@/service/api/goddi/logs';
 
@@ -26,7 +26,7 @@ const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'resource_id', title: t('logs.audit.resourceId'), width: 160, ellipsis: true },
   { colKey: 'detail', title: t('logs.audit.details'), ellipsis: true },
   { colKey: 'source_ip', title: t('logs.audit.ip'), width: 140 },
-  { colKey: 'created_at', title: t('common.createdAt'), width: 220, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
+  { colKey: 'created_at', title: t('common.createdAt'), width: 220, cell: (_h, { row }) => formatAPITimeWithUTC((row as any).created_at) }
 ]);
 </script>
 
@@ -35,6 +35,7 @@ const columns = computed<PrimaryTableCol[]>(() => [
     <TCard :bordered="false" class="td-page-header">
       <div class="td-page-title">
         <h2>{{ t('logs.audit.title') }}</h2>
+        <p class="utc-note">{{ t('logs.audit.utcNote') }}</p>
       </div>
     </TCard>
     <RemoteTable :columns="columns" :fetcher="listAuditLogs" />
@@ -42,6 +43,11 @@ const columns = computed<PrimaryTableCol[]>(() => [
 </template>
 
 <style scoped>
+.utc-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
 .td-page {
   display: flex;
   flex-direction: column;

@@ -26,3 +26,31 @@ export function formatAPITime(value: string | null | undefined, empty = "-"): st
     timeZoneName: 'shortOffset'
   }).format(date)
 }
+
+/**
+ * R12-012: the browser's tzdb is not the authority. Return the server's UTC
+ * fact next to the locally rendered value so an operator can always read the
+ * authoritative instant, whatever tzdb version the browser ships.
+ */
+export function formatAPITimeWithUTC(value: string | null | undefined, empty = "-"): string {
+  if (!value) return empty
+  const text = String(value).trim()
+  if (!text) return empty
+  const date = new Date(text)
+  if (Number.isNaN(date.getTime())) return empty
+  // Rendered through Intl in UTC so the page shows a readable instant with an
+  // explicit "UTC" offset, never a raw ISO string (route-audit forbids those).
+  const locale = typeof document === 'undefined' ? undefined : document.documentElement.lang || undefined
+  const utc = new Intl.DateTimeFormat(locale, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: 'UTC',
+    timeZoneName: 'shortOffset'
+  }).format(date)
+  return `${formatAPITime(value)} · ${utc}`
+}

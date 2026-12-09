@@ -1087,6 +1087,7 @@ const local: App.I18n.Schema = {
   },
   logs: {
     audit: {
+      utcNote: 'The displayed time uses the browser tzdb; the UTC value beside it is authoritative.',
       title: 'Audit Logs',
       user: 'User',
       action: 'Action',
