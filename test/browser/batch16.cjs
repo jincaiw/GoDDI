@@ -101,6 +101,23 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('admin users renders, create absent for reader',
     (await p.locator('.t-table').count()) > 0 && userCreate === 0, `create=${userCreate}`);
 
+  // 6. The newer pages this round added are read-only by construction: a
+  //    reader must see them render and must find no write control at all.
+  for (const [path, label, pattern] of [
+    ['/settings/jobs', 'job centre', /新建|创建|Create|运行|Run|重试|Retry/],
+    ['/dns/resolver', 'resolver', /保存|Save|应用|Apply|编辑|Edit/],
+    ['/cluster', 'cluster', /配对|Pair|接管|Takeover|恢复|Recover|升级|Upgrade/],
+    ['/settings/dataplane', 'dataplane', /保存|Save|应用|Apply|刷新配置|Reload/]
+  ]) {
+    await p.goto(BASE + path, { waitUntil: 'networkidle' });
+    await p.waitForTimeout(1100);
+    const body = await p.locator('body').innerText();
+    const rendered = !/404|not found/i.test(body) && body.length > 40;
+    const writeControls = await p.locator('button').filter({ hasText: pattern }).count();
+    step(`${label} renders for reader`, rendered, body.slice(0, 80).replace(/\n/g, '|'));
+    step(`${label} exposes no write control to reader`, writeControls === 0, `count=${writeControls}`);
+  }
+
   await p.screenshot({ path: shot('ui-batch16-readonly.png'), fullPage: true });
 
   // 6. Cleanup: the reader cannot delete; the admin session does it.
