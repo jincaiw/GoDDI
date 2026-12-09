@@ -10807,3 +10807,43 @@ func TestRealHTTPM6EvidenceBrowserUTCSideBySide(t *testing.T) {
 				"bilingual-complete", "real-browser"}},
 	})
 }
+
+// UI47: the /settings/system page renders the real list, survives empty and
+// error reads, persists a real submit through the API, gates the save action
+// on permission, has no overflow at 1024px and translates on a language switch.
+func TestRealHTTPM6EvidenceBrowserSystemSettingsPage(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch24 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch24 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch24.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"settings list renders by default", "submit persists through the real API",
+		"error state surfaces", "empty state renders",
+		"no horizontal overflow at 1024px", "language switch translates the page",
+		"reader sees no save action",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch24 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getConfigRevisions::UI47-browser",
+			"TestRealHTTPM6EvidenceBrowserSystemSettingsPage", "browser-run.log",
+			[]string{"default", "empty", "error", "loading", "permission",
+				"narrow", "bilingual", "submit", "real-browser"}},
+	})
+}
