@@ -640,6 +640,7 @@ declare namespace App {
       "settings_dataplane": string;
       tools: string;
       tools_client: string;
+      tools_diagnostics: string;
     };
     page: {
       login: {
@@ -1598,6 +1599,17 @@ declare namespace App {
           label: string;
           desc: string;
         };
+      };
+      diagnostics: {
+        title: string;
+        description: string;
+        run: string;
+        jobId: string;
+        status: string;
+        updatedAt: string;
+        summary: string;
+        noSummary: string;
+        notRun: string;
       };
       license: {
         title: string;

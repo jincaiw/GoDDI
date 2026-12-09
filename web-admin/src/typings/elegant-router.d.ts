@@ -62,6 +62,7 @@ declare module "@elegant-router/types" {
     "settings_system": "/settings/system";
     "tools": "/tools";
     "tools_client": "/tools/client";
+    "tools_diagnostics": "/tools/diagnostics";
   };
 
   /**
@@ -160,6 +161,7 @@ declare module "@elegant-router/types" {
     | "settings_license"
     | "settings_system"
     | "tools_client"
+    | "tools_diagnostics"
   >;
 
   /**

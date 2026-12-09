@@ -1,4 +1,4 @@
-import { get, getList, postRaw, put } from './client'
+import { get, getList, post, postRaw, put } from './client'
 
 // The optional `type` field is produced by the backend so the UI can pick the
 // right input control (switch / number-input / text) without relying on
@@ -51,4 +51,33 @@ export function installLicense(document: string) {
   return postRaw<unknown>('/system/license/install', document, {
     headers: { 'Content-Type': 'application/json' }
   })
+}
+
+/**
+ * A diagnostics job, as answered by POST /api/v2/system/diagnostics.
+ *
+ * The JobResult contract forbids additional properties, so the observed facts
+ * travel in the single free-form `summary` string rather than a details field.
+ */
+export interface DiagnosticsJob {
+  id: string
+  status: 'succeeded' | 'failed' | 'running'
+  requestID: string
+  createdAt: string
+  updatedAt: string
+  commitState: 'committed' | 'staged' | 'aborted'
+  result?: { summary?: string }
+}
+
+export function postSystemDiagnostics() {
+  // v2 mutations require an idempotency key. A fresh key per user action keeps
+  // a retry from starting a second job while still allowing a new run.
+  const key = `diag-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return postRaw<DiagnosticsJob>('../v2/system/diagnostics', undefined, {
+    headers: { 'Idempotency-Key': key }
+  }).then((r) => r.data)
+}
+
+export function getJob(id: string) {
+  return get<DiagnosticsJob>(`../v2/jobs/${id}`)
 }

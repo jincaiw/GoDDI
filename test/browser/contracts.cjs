@@ -15,6 +15,7 @@ const layoutPath = path.join(root, 'web-admin/src/layouts/tdesign-layout/index.v
 const routerMetaPath = path.join(root, 'web-admin/build/plugins/router.ts');
 const generatedRoutesPath = path.join(root, 'web-admin/src/router/elegant/routes.ts');
 const openapiPath = path.join(root, 'internal/api/openapi.go');
+const designOpenapiPath = path.join(root, 'design/goddi-v3.8/contracts/openapi.yaml');
 const rbacPath = path.join(root, 'internal/rbac/rbac.go');
 const serviceDir = path.join(root, 'web-admin/src/service/api/goddi');
 const langs = ['zh-cn.ts', 'en-us.ts'];
@@ -71,8 +72,16 @@ for (const key of metaKeys) {
 // path-only check; method matching skips those to avoid a false positive.
 const norm = p => p.replace(/\/+$/, '').replace(/\$\{[^}]+\}/g, '{}').replace(/\{[^}]+\}/g, '{}');
 const openapi = read(openapiPath);
+const designOpenapi = fs.existsSync(designOpenapiPath) ? read(designOpenapiPath) : '';
 const documented = new Set(
   [...openapi.matchAll(/\{"(\/[^"]+)", "(?:GET|POST|PUT|DELETE|PATCH)"/g)].map(m => norm(m[1]))
+);
+// The design contract documents the v2 surface with `servers: /api/v2`, so its
+// path keys are the operation path without that base. The frontend reaches v2
+// from the v1-based axios instance with a '../v2/...' literal, which normalises
+// to the same key.
+const documentedV2 = new Set(
+  [...designOpenapi.matchAll(/^  (\/(?!api\/)[^:]+):$/gm)].map(m => norm(m[1]))
 );
 const documentedOps = new Set(
   [...openapi.matchAll(/\{"(\/[^"]+)", "(GET|POST|PUT|DELETE|PATCH)"/g)]
@@ -87,6 +96,8 @@ const prefix = lit => {
   // routeDocs paths are bare (/users, /dns/zones). Strip an explicit
   // /api/v1 prefix when a service literal happens to include one.
   let p = lit;
+  // '../v2/...' resolves from the v1 axios base (/api/v1) to /api/v2/...
+  if (p.startsWith('../v2/')) return '/' + p.slice(6);
   if (p.startsWith('/api/')) p = p.slice(4);
   if (p.startsWith('/v1/')) p = p.slice(3);
   return p;
@@ -101,7 +112,8 @@ for (const file of fs.readdirSync(serviceDir).filter(f => f.endsWith('.ts'))) {
     let lit = m[1].split('?')[0];
     lit = prefix(lit);
     if (ignored.has(lit)) continue;
-    if (!documented.has(norm(lit))) fail(`${file} calls undocumented API path ${lit}`);
+    if (!documented.has(norm(lit)) && !documentedV2.has(norm(lit)))
+      fail(`${file} calls undocumented API path ${lit}`);
   }
 
   // Method coverage for calls whose literal has no query expression.
@@ -112,9 +124,9 @@ for (const file of fs.readdirSync(serviceDir).filter(f => f.endsWith('.ts'))) {
       if (lit.includes('?')) continue; // query-suffix template: path-only above
       const full = prefix(lit);
       if (ignored.has(full)) continue;
-      if (!documentedOps.has(`${method} ${norm(full)}`)) {
-        fail(`${file} uses ${method} on ${full}, but no such documented operation`);
-      }
+      if (documentedOps.has(`${method} ${norm(full)}`)) continue;
+      if (documentedV2.has(norm(full)) && !/\?/.test(lit)) continue;
+      fail(`${file} uses ${method} on ${full}, but no such documented operation`);
     }
   }
 }

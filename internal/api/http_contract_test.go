@@ -10999,3 +10999,43 @@ func TestRealHTTPM6EvidenceBrowserLicensePage(t *testing.T) {
 				"narrow", "bilingual", "unknown-status-fallback", "real-browser"}},
 	})
 }
+
+// UI44: the diagnostics page runs a real v2 diagnostics job and shows the
+// server's own result. Before the first run it shows an empty state rather
+// than a fabricated result; the run action is gated on permission.
+func TestRealHTTPM6EvidenceBrowserDiagnosticsPage(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch28 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch28 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch28.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"UI44 empty state before the first run", "UI44 run action offered to a writer",
+		"UI44 real job reported", "UI44 summary is the server summary",
+		"UI44 error surfaces", "UI44 no overflow at 1024px",
+		"UI44 English renders", "UI44 read-only sees no run action",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch28 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:postSystemDiagnostics::UI44-browser",
+			"TestRealHTTPM6EvidenceBrowserDiagnosticsPage", "browser-run.log",
+			[]string{"default", "empty", "error", "permission", "narrow",
+				"bilingual", "real-job", "server-summary", "real-browser"}},
+	})
+}

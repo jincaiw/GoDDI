@@ -674,6 +674,15 @@ export const generatedRoutes: GeneratedRoute[] = [
           },
           keepAlive: true
         }
+      },
+      {
+        name: 'tools_diagnostics',
+        path: '/tools/diagnostics',
+        component: 'view.tools_diagnostics',
+        meta: {
+          title: 'tools_diagnostics',
+          i18nKey: 'route.tools_diagnostics'
+        }
       }
     ]
   }

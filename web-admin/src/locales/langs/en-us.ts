@@ -339,6 +339,7 @@ const local: App.I18n.Schema = {
     'settings_dataplane': 'Data Plane',
     'tools': 'Tools',
     'tools_client': 'DNS Query Tool',
+'tools_diagnostics': 'Diagnostics',
   },  page: {
     login: {
       common: {
@@ -1130,6 +1131,17 @@ const local: App.I18n.Schema = {
     },
   },
   settings: {
+    diagnostics: {
+      title: 'Diagnostics',
+      description: 'Ask the server to run its local diagnostics and show the job and result. The page never invents a fact.',
+      run: 'Run diagnostics',
+      jobId: 'Job ID',
+      status: 'Commit state',
+      updatedAt: 'Updated',
+      summary: 'Summary',
+      noSummary: 'The server returned no summary',
+      notRun: 'Diagnostics have not been run',
+    },
     license: {
       title: 'License',
       description: "Inspect this node's licence status and scope. Installation is verified server-side, never decided in the browser.",

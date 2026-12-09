@@ -335,6 +335,7 @@ const local: App.I18n.Schema = {
     'settings_dataplane': '数据面状态',
     'tools': '工具',
     'tools_client': 'DNS 查询工具',
+'tools_diagnostics': '诊断包',
   },  page: {
     login: {
       common: {
@@ -1125,6 +1126,17 @@ const local: App.I18n.Schema = {
     },
   },
   settings: {
+    diagnostics: {
+      title: '诊断包',
+      description: '向服务器请求本地诊断并在下方展示任务与结果；页面不自行生成任何事实。',
+      run: '运行诊断',
+      jobId: '任务 ID',
+      status: '提交状态',
+      updatedAt: '更新时间',
+      summary: '结果摘要',
+      noSummary: '服务器未返回摘要',
+      notRun: '尚未运行诊断',
+    },
     license: {
       title: '授权管理',
       description: '查看本节点许可证状态与生效范围；安装由服务器验证签名，不在前端判定。',

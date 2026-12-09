@@ -207,7 +207,8 @@ const routeMap: RouteMap = {
   "settings_license": "/settings/license",
   "settings_system": "/settings/system",
   "tools": "/tools",
-  "tools_client": "/tools/client"
+  "tools_client": "/tools/client",
+  "tools_diagnostics": "/tools/diagnostics"
 };
 
 /**

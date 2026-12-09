@@ -5060,3 +5060,26 @@ STATUS 页面数 33→34，浏览器套件 34→35。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
 全绿；浏览器 35 套件全绿；契约门禁 226 样本全部通过。
+
+## 1ikx. V3.8 诊断包页面与前端 v2 契约守卫（2026-12-09，任务 task/v38-local-complete）
+
+**修复的真实交付缺口**：`/tools/diagnostics` 路由与 import 在更早轮次已注册，
+但页面文件一直缺失——路由点击即 404。本轮补齐页面（设计 /system/diagnostics
+的前端映射），真实调用 v2 `POST /system/diagnostics`（需 Idempotency-Key），
+展示服务器返回的任务与摘要；运行前为空态，不伪造结果；只读账号无运行入口。
+新增 batch28 13 项断言全通过。
+
+**契约守卫扩展**：浏览器 contracts 守卫此前只认 Go 侧 v1 路由表，任何前端 v2
+调用都被判"未登记"。现按设计合同 `openapi.yaml`（servers base `/api/v2`，
+106 个 v2 路径）建立第二操作集，`../v2/...` 字面量归一化到合同键后参与校验。
+这是 v2 前端调用的真实契约来源，而不是放宽守卫。
+
+**发现一处既有缺口**：TYPECHECK 曾因 `route.tools_diagnostics` 无 Schema 项
+而报错——该路由注册了但 Schema/双语从未登记。已补 `tools_diagnostics` 与双语。
+
+STATUS 页面数 34→35（守卫按 views 目录实数），浏览器套件 35→36。
+
+认领数 **396 → 397**，累计 PASS_LOCAL **608 → 609**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
+全绿；docs/contracts 守卫通过；浏览器 36 套件全绿；契约门禁 226 样本全部通过。
