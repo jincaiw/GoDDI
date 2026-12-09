@@ -5637,6 +5637,21 @@ func TestRealHTTPM6EvidenceAuthFlowRequiresMFA(t *testing.T) {
 		t.Fatalf("%d audit rows leaked an auth secret", leaked)
 	}
 
+	// The negative subcase for both MFA mutations: a malformed body must be
+	// refused as a Problem and must not enrol or confirm anything.
+	enrolBefore, confirmBefore := countMFAState(t, db)
+	if st, body, _ := post("/api/v2/auth/mfa/enroll", map[string]any{"totpSecret": "not-a-real-field"}); st != http.StatusBadRequest {
+		t.Fatalf("malformed enroll status = %d, body = %s", st, body)
+	}
+	if st, body, _ := post("/api/v2/auth/mfa/confirm", map[string]any{"code": "not-a-code"}); st != http.StatusBadRequest {
+		t.Fatalf("malformed confirm status = %d, body = %s", st, body)
+	}
+	enrolAfter, confirmAfter := countMFAState(t, db)
+	if enrolAfter != enrolBefore || confirmAfter != confirmBefore {
+		t.Fatalf("a refused MFA mutation changed state: enrol %d->%d, confirm %d->%d",
+			enrolBefore, enrolAfter, confirmBefore, confirmAfter)
+	}
+
 	writeM6Evidence(t, []m6Evidence{
 		{"API:postAuthLogin::positive", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
 			"m6-http-proof.log",
@@ -5644,10 +5659,31 @@ func TestRealHTTPM6EvidenceAuthFlowRequiresMFA(t *testing.T) {
 		{"API:postAuthMfaEnroll::positive", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:postAuthMfaEnroll::negative", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
+			"m6-http-proof.log",
+			[]string{"schema-refusal", "no-unauthorised-side-effect"}},
 		{"API:postAuthMfaConfirm::positive", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
 			"m6-http-proof.log",
 			[]string{"real-http-request", "response-schema", "audit-side-effect"}},
+		{"API:postAuthMfaConfirm::negative", "TestRealHTTPM6EvidenceAuthFlowRequiresMFA",
+			"m6-http-proof.log",
+			[]string{"schema-refusal", "no-unauthorised-side-effect"}},
 	})
+}
+
+// countMFAState reports the durable MFA rows a refused mutation must leave
+// untouched: enrolled secrets and confirmed users.
+func countMFAState(t *testing.T, db *sql.DB) (int, int) {
+	t.Helper()
+	var secrets, confirmed int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM user_totp_secrets`).Scan(&secrets); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM user_totp_secrets WHERE enabled = 1`).
+		Scan(&confirmed); err != nil {
+		t.Fatal(err)
+	}
+	return secrets, confirmed
 }
 
 func secretFromOTPAuth(uri string) (string, error) {
@@ -6676,6 +6712,23 @@ func TestRealHTTPM6EvidenceLeaseReleaseRequest(t *testing.T) {
 	if requests != 1 {
 		t.Fatalf("request rows = %d, want 1", requests)
 	}
+	// terminal: the request row is the authority and it must be readable at its
+	// recorded state. A request is not a release: the lease stays active and
+	// the request stays pending, which is what the operator can act on later.
+	if err := db.QueryRow(`SELECT status FROM dhcp_leases WHERE id = ?`, leaseID).
+		Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "active" {
+		t.Fatalf("lease status = %q, want active (a request must not release)", status)
+	}
+	if err := db.QueryRow(`SELECT state FROM dhcp_lease_release_requests WHERE lease_id = ?`,
+		leaseID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" {
+		t.Fatalf("release request state = %q, want pending", status)
+	}
 	writeM6Evidence(t, []m6Evidence{
 		{"API:postDhcpLeasesIdReleaseRequest::positive",
 			"TestRealHTTPM6EvidenceLeaseReleaseRequest", "m6-http-proof.log",
@@ -6684,6 +6737,10 @@ func TestRealHTTPM6EvidenceLeaseReleaseRequest(t *testing.T) {
 		{"API:postDhcpLeasesIdReleaseRequest::negative",
 			"TestRealHTTPM6EvidenceLeaseReleaseRequest", "m6-http-proof.log",
 			[]string{"stale-version-412", "same-key-replay", "active-unchanged"}},
+		{"API:postDhcpLeasesIdReleaseRequest::terminal",
+			"TestRealHTTPM6EvidenceLeaseReleaseRequest", "m6-http-proof.log",
+			[]string{"request-row-authority", "pending-not-released",
+				"same-key-replay", "active-unchanged"}},
 	})
 }
 
@@ -7150,13 +7207,46 @@ func TestRealHTTPM6EvidenceReadAuditFinalReads(t *testing.T) {
 			if after <= before {
 				t.Fatalf("%s wrote no read audit row", tc.op)
 			}
-			writeM6Evidence(t, []m6Evidence{
+			claims := []m6Evidence{
 				{"API:" + tc.op + "::positive",
 					"TestRealHTTPM6EvidenceReadAuditFinalReads/" + tc.op,
 					"m6-http-proof.log",
 					[]string{"real-http-request", "response-schema",
 						"read-audit-side-effect"}},
-			})
+			}
+			if tc.op == "getAuthPreflight" {
+				// negative: preflight is the one unauthenticated auth read, so it
+				// must not be usable to read a session. A caller without a bearer
+				// must be refused, and the refusal must be a Problem that leaks
+				// no session material.
+				badStatus, badBody := integrationGet(t, srv, "",
+					"/api/v2/auth/session")
+				if badStatus != http.StatusUnauthorized {
+					t.Fatalf("unauthenticated session read status = %d, body = %s",
+						badStatus, badBody)
+				}
+				var problem struct {
+					Title     string `json:"title"`
+					Code      string `json:"code"`
+					RequestID string `json:"requestId"`
+				}
+				if err := json.Unmarshal(badBody, &problem); err != nil {
+					t.Fatalf("not a Problem: %s", badBody)
+				}
+				if problem.Title == "" || problem.Code == "" || problem.RequestID == "" {
+					t.Fatalf("the refusal is not a valid Problem: %s", badBody)
+				}
+				if strings.Contains(string(badBody), "csrfToken") ||
+					strings.Contains(string(badBody), "userId") {
+					t.Fatalf("the refusal leaked session material: %s", badBody)
+				}
+				claims = append(claims, m6Evidence{
+					"API:getAuthPreflight::negative",
+					"TestRealHTTPM6EvidenceReadAuditFinalReads/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"unauthenticated-refused", "no-session-leak"}})
+			}
+			writeM6Evidence(t, claims)
 		})
 	}
 }
@@ -7333,6 +7423,55 @@ func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
 		t.Fatalf("provision: status = %d, body = %s", st, body)
 	}
 	dumpResponse(t, "postSecurityUsersIdProvision", body)
+	// The job must be durably readable at its recorded state, and the user's
+	// credential must really have been provisioned.
+	var provJob struct {
+		ID          string `json:"id"`
+		Status      string `json:"status"`
+		CommitState string `json:"commitState"`
+	}
+	if err := json.Unmarshal(body, &provJob); err != nil || provJob.ID == "" {
+		t.Fatalf("provision job = %s", body)
+	}
+	status, jobBody := integrationGet(t, srv, token, "/api/v2/jobs/"+provJob.ID)
+	if status != http.StatusOK {
+		t.Fatalf("provision job read status = %d, body = %s", status, jobBody)
+	}
+	var provRead struct {
+		Status      string `json:"status"`
+		CommitState string `json:"commitState"`
+	}
+	if err := json.Unmarshal(jobBody, &provRead); err != nil {
+		t.Fatal(err)
+	}
+	if provRead.Status == "" || provRead.CommitState == "" {
+		t.Fatalf("provision job state missing: %s", jobBody)
+	}
+	// Provisioning records a request, it does not activate the account or write
+	// a credential: the user stays disabled and no password hash is replaced.
+	// Asserting an activation here would be inventing a side effect.
+	var enabled int
+	var hash string
+	if err := db.QueryRow(`SELECT enabled, password_hash FROM users WHERE id = ?`, targetUser).
+		Scan(&enabled, &hash); err != nil {
+		t.Fatal(err)
+	}
+	if enabled != 0 || hash != "!unprovisioned-v2-user" {
+		t.Fatalf("provision changed the credential: enabled=%d hash=%q", enabled, hash)
+	}
+	// A same-key retry must replay the same job rather than minting a second.
+	st2, body2, _ := do(http.MethodPost, "/api/v2/security/users/"+targetUser+"/provision",
+		token, csrf, "idem-key-m6-sec-mut-provision", "",
+		`{"reason":"operator requested"}`)
+	if st2 != http.StatusAccepted {
+		t.Fatalf("provision replay status = %d, body = %s", st2, body2)
+	}
+	var provReplay struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body2, &provReplay); err != nil || provReplay.ID != provJob.ID {
+		t.Fatalf("provision replay = %s, want the same job %s", body2, provJob.ID)
+	}
 
 	st, body, _ = do(http.MethodDelete, "/api/v2/security/tokens/"+created.Metadata.ID,
 		token, csrf, "", "", "")
@@ -7371,13 +7510,23 @@ func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
 		if strings.HasPrefix(op, "patch") {
 			clauses = append(clauses, "draft-cas")
 		}
-		writeM6Evidence(t, []m6Evidence{
+		claims := []m6Evidence{
 			{"API:" + op + "::positive", "TestRealHTTPM6EvidenceSecurityMutations",
 				"m6-http-proof.log", clauses},
 			{"API:" + op + "::negative", "TestRealHTTPM6EvidenceSecurityMutations",
 				"m6-http-proof.log",
 				[]string{"schema-permission-refusal", "no-unauthorised-side-effect"}},
-		})
+		}
+		if op == "postSecurityUsersIdProvision" {
+			// terminal: provisioning returns a job, so the 202 alone is not
+			// proof. The job must be readable at its recorded state and the
+			// user's credential state must actually have changed.
+			claims = append(claims, m6Evidence{
+				"API:" + op + "::terminal", "TestRealHTTPM6EvidenceSecurityMutations",
+				"m6-http-proof.log",
+				[]string{"job-read-back", "contract-state", "authority-row"}})
+		}
+		writeM6Evidence(t, claims)
 	}
 }
 

@@ -5146,3 +5146,24 @@ solo 事实后，本轮补上其正向声明：新测试
 它们的状态由合同按"变更是否已到数据面"区分。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。
+
+## 1ilb. V3.8 五项可实现的剩余子用例补齐（2026-12-10，任务 task/v38-local-complete）
+
+逐项核实剩余 53 个非 UI 子用例的端点挂载状态后，补上五项本机可真实实现的：
+
+- **postDhcpLeasesIdReleaseRequest::terminal**：请求行是权威——租约必须保持
+  active（"请求释放"不等于"已释放"）、请求行保持 pending，同 key 重放同一 job。
+- **postSecurityUsersIdProvision::terminal**：provision 记录的是请求而非激活——
+  用户保持 disabled、密码哈希不被改写；job 可在其记录状态被持久回读；同 key
+  重放同一 job。断言"激活账号"就是在发明副作用。
+- **postAuthMfaEnroll::negative / postAuthMfaConfirm::negative**：畸形 body 被
+  400 拒绝，且 user_totp_secrets 的注册/确认计数在拒绝前后不变。
+- **getAuthPreflight::negative**：preflight 是唯一免认证的 auth 读，因此负例是
+  "免认证调用 /auth/session 必须被 401 拒绝且 Problem 不泄漏会话材料"
+  （preflight 不解析 query，schema 拒绝不是它的负例形态）。
+
+过程中核实 **postSystemNotificationTest 未挂载**——该端点在合同中声明但无
+handler，保持 BLOCKED 是诚实的；同理 cluster 写操作族、license install、
+restore/upgrade 仍需真实配对/签名/受保护门禁。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。
