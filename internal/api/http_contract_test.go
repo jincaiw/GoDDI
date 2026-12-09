@@ -7341,10 +7341,12 @@ func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
 	}
 }
 
-// The six cluster GET endpoints are mounted with a read grant but this build
-// has no authoritative peer inventory. A granted caller must get 501, never
-// invented data; a caller without the grant must get a schema-valid 403
-// Problem, which is what their negative subcases require.
+// The cluster GET endpoints are mounted with a read grant. Status and
+// replication-status now report the real solo facts (role solo, no peer, the
+// local watermark), so a granted caller gets 200; the inventory endpoints that
+// would need a real pair stay 501 rather than inventing data. A caller without
+// the grant must get a schema-valid 403 Problem, which is what the negative
+// subcases require.
 func TestRealHTTPM6EvidenceClusterReadNegatives(t *testing.T) {
 	srv, db, token := integrationServer(t)
 	cases := []struct{ op, path string }{
@@ -7354,9 +7356,31 @@ func TestRealHTTPM6EvidenceClusterReadNegatives(t *testing.T) {
 		{"getClusterRiskRanges", "/api/v2/cluster/risk-ranges"},
 		{"getClusterFenceEvidenceId", "/api/v2/cluster/fence-evidence/" + uuid.New().String()},
 	}
-	// First prove the route exists: a granted caller gets 501, not 404.
+	// First prove the route exists and answers with the right shape: the solo
+	// endpoints report facts, the pair-only inventory stays 501.
 	for _, tc := range cases {
 		status, body := integrationGet(t, srv, token, tc.path)
+		if tc.op == "getClusterStatus" || tc.op == "getClusterReplicationStatus" {
+			if status != http.StatusOK {
+				t.Fatalf("%s granted status = %d, want 200; body = %s", tc.op, status, body)
+			}
+			var ha struct {
+				Role       string          `json:"role"`
+				State      string          `json:"state"`
+				Peer       *map[string]any `json:"peer"`
+				CanBind    bool            `json:"canBind"`
+				FenceState string          `json:"fenceState"`
+				ObservedAt string          `json:"observedAt"`
+			}
+			if err := json.Unmarshal(body, &ha); err != nil {
+				t.Fatalf("%s: not a HaStatus: %s", tc.op, err)
+			}
+			if ha.Role != "solo" || ha.Peer != nil || !ha.CanBind || ha.ObservedAt == "" {
+				t.Fatalf("%s: not real solo facts: %s", tc.op, body)
+			}
+			dumpResponse(t, tc.op, body)
+			continue
+		}
 		if status != http.StatusNotImplemented {
 			t.Fatalf("%s granted status = %d, want 501; body = %s", tc.op, status, body)
 		}

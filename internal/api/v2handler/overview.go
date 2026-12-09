@@ -61,6 +61,21 @@ func SetOverviewHAProvider(fn func() HaStatus) {
 	overviewHAProvider = fn
 }
 
+// SetOverviewHAProviderForTest installs a provider and returns a restore
+// function, so a test can prove the pair snapshot wins without leaking into
+// other tests in the package.
+func SetOverviewHAProviderForTest(fn func() HaStatus) func() {
+	overviewHAMu.Lock()
+	prev := overviewHAProvider
+	overviewHAProvider = fn
+	overviewHAMu.Unlock()
+	return func() {
+		overviewHAMu.Lock()
+		overviewHAProvider = prev
+		overviewHAMu.Unlock()
+	}
+}
+
 // overviewDiskFree reports the free bytes of the filesystem holding the given
 // path. It returns nil when the platform cannot answer, because the contract's
 // field is nullable and a zero would read as "the disk is full".

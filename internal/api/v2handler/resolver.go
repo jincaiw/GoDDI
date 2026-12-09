@@ -1,10 +1,14 @@
 package v2handler
 
 import (
+	"context"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/facts"
 )
 
 // ResolverSettings is the v2 resolver view.
@@ -92,18 +96,75 @@ func GetClusterNodes(w http.ResponseWriter, r *http.Request) {
 		"this build does not serve a cluster node inventory")
 }
 
-// The cluster inventory endpoints are declared by the contract but this
-// single-node build has no authoritative peer facts behind them. Each route
-// is mounted with its read permission so RBAC can refuse it before the
-// handler, but a granted caller gets an explicit 501 rather than invented
-// nodes, replication cursors or fence evidence.
+// soloHaStatus reports the facts this build can actually observe about its own
+// HA position: it is a solo node, so there is no peer, no fence and no
+// potentially-acked sequence. The cursor fields come from the facts chain tip
+// store when a store is wired, and are the empty-chain values otherwise — the
+// same rule /api/v2/overview already applies. When the process installs an HA
+// provider (a real pair), that provider's snapshot wins, so this endpoint can
+// never disagree with the dashboard about the same instant.
+func soloHaStatus() HaStatus {
+	overviewHAMu.RLock()
+	provider := overviewHAProvider
+	overviewHAMu.RUnlock()
+	if provider != nil {
+		return provider()
+	}
+	local := Cursor{LeaseSeq: "0", FactsSeq: "0", LeaseHash: emptySHA256, FactsHash: emptySHA256}
+	if handler.DNSServices != nil && handler.DNSServices.DB != nil {
+		store := facts.NewChainTipStore(handler.DNSServices.DB)
+		// The watermark pair mirrors the two fact consumers this build runs:
+		// DNS facts and IPAM facts. A domain whose chain has not advanced yet
+		// keeps the empty-chain values rather than pretending to a cursor it
+		// has never written.
+		for _, dom := range []string{"dns:hash_chain", "ipam:hash_chain"} {
+			tip, err := store.Load(context.Background(), dom)
+			if err != nil || tip.Tip == "" {
+				continue
+			}
+			if dom == "dns:hash_chain" {
+				local.FactsSeq = strconv.FormatInt(tip.Epoch, 10)
+				local.FactsHash = tip.Tip
+			} else {
+				local.LeaseSeq = strconv.FormatInt(tip.Epoch, 10)
+				local.LeaseHash = tip.Tip
+			}
+		}
+	}
+	return HaStatus{
+		Role: "solo", State: "healthy", Epoch: "0",
+		Local:      local,
+		Peer:       nil,
+		CanBind:    true,
+		ObservedAt: time.Now().UTC().Format(time.RFC3339),
+		OwnerProof: "unknown", FenceState: "not_required", ConfigState: "unknown",
+	}
+}
+
+// GetClusterStatus handles GET /api/v2/cluster/status.
+//
+// A solo node has real facts to report: its role, its own watermark cursor and
+// the absence of a peer. Reporting 501 here would hide a healthy solo
+// deployment behind "not implemented", which is a different statement.
+func GetClusterStatus(w http.ResponseWriter, r *http.Request) {
+	writeV2JSON(w, http.StatusOK, soloHaStatus())
+}
+
+// GetClusterReplication handles GET /api/v2/cluster/replication-status. A solo
+// node has nothing to replicate and reports the same solo facts; the peer
+// cursor stays null so a client can tell "solo" from "paired but stale".
+func GetClusterReplication(w http.ResponseWriter, r *http.Request) {
+	writeV2JSON(w, http.StatusOK, soloHaStatus())
+}
+
+// The remaining inventory endpoints stay 501: a node list, risk ranges and
+// fence evidence all describe a pair this build does not have, and an empty
+// list would claim "the cluster has no nodes" rather than "no inventory".
 func clusterNotServed(w http.ResponseWriter, r *http.Request) {
 	writeV2Error(w, http.StatusNotImplemented,
 		"this build does not serve authoritative cluster inventory")
 }
 
 func GetClusterNode(w http.ResponseWriter, r *http.Request)          { clusterNotServed(w, r) }
-func GetClusterStatus(w http.ResponseWriter, r *http.Request)        { clusterNotServed(w, r) }
-func GetClusterReplication(w http.ResponseWriter, r *http.Request)   { clusterNotServed(w, r) }
 func GetClusterRiskRanges(w http.ResponseWriter, r *http.Request)    { clusterNotServed(w, r) }
 func GetClusterFenceEvidence(w http.ResponseWriter, r *http.Request) { clusterNotServed(w, r) }

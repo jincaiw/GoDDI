@@ -5088,3 +5088,26 @@ STATUS 页面数 34→35（守卫按 views 目录实数），浏览器套件 35�
 转发），`scripts/e2e_local.sh` 固定端口导致 fixture 无法启动。改为启动前探测
 lsof，占用时回退到 18093；E2E 恢复 4/4 + 8/8。这不是测试放宽，而是运行时
 资源探测，避免无关监听者阻断验证。
+
+## 1iky. V3.8 集群状态从 501 占位改为如实上报 solo 事实（2026-12-09，任务 task/v38-local-complete）
+
+`/api/v2/cluster/status` 与 `/cluster/replication-status` 此前是 501 占位，而
+`/api/v2/overview` 已经在同一进程内如实报告 solo 事实（role=solo、peer=null、
+本地水位、observedAt）。两个端点对同一问题给出矛盾答案不是"实现边界"，而是
+不一致。本轮让它们复用 overview 的事实源：
+
+- 无 HA provider 时上报真实 solo 事实；本地水位从 facts_chain_tip 读取
+  （dns:hash_chain → factsSeq/factsHash，ipam:hash_chain → leaseSeq/leaseHash），
+  链未推进的域保留空链值
+- 进程安装了 HA provider（真实配对）时，provider 快照优先——两个端点永远
+  不会与仪表盘对同一时刻给出不同答案；fenced/write_blocked 时 canBind=false
+- 节点清单、风险区间、围栏证据仍 501：空列表会宣称"集群无节点"，与
+  "无清单"是不同陈述，合同明确 501 不算已实现
+
+新增 4 个 v2handler 测试（solo 事实、复制状态、nodes 501、provider 优先），
+并真实捕获 getClusterStatus / getClusterReplicationStatus / problem-501 三个
+响应样本——契约门禁 **226 → 229 样本**（110 个捕获测试）。
+`TestRealHTTPM6EvidenceClusterReadNegatives` 按新事实更新：solo 端点 200 且
+校验 HaStatus 形状，其余仍 501。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。
