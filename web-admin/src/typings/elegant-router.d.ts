@@ -40,6 +40,7 @@ declare module "@elegant-router/types" {
     "dns_cache": "/dns/cache";
     "dns_dnssec": "/dns/dnssec";
     "dns_forwarders": "/dns/forwarders";
+    "dns_resolver": "/dns/resolver";
     "dns_security": "/dns/security";
     "dns_zone-detail": "/dns/zone-detail/:id";
     "dns_zones": "/dns/zones";
@@ -146,6 +147,7 @@ declare module "@elegant-router/types" {
     | "dns_cache"
     | "dns_dnssec"
     | "dns_forwarders"
+    | "dns_resolver"
     | "dns_security"
     | "dns_zone-detail"
     | "dns_zones"

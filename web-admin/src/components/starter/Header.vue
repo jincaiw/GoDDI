@@ -6,7 +6,7 @@ import { $t, getLocale } from '@/locales';
 import { useAppStore } from '@/store/modules/app';
 import { useThemeStore } from '@/store/modules/theme';
 import { accessibleNav, NAV, navParent, PATHS } from '@/components/starter/nav';
-import { listIPAMAddresses } from '@/service/api/goddi/ipam';
+import { listIPAMAddresses, listIPAMSubnets } from '@/service/api/goddi/ipam';
 import { getConfigReplicationStatus } from '@/service/api/goddi/ha';
 import { getHAStatus } from '@/service/api/goddi/ha';
 import NodeModeBadge from '@/components/NodeModeBadge.vue';
@@ -150,14 +150,34 @@ async function searchIpam(query: string) {
   const seq = ++ipamSearchSeq;
   ipamSearching.value = true;
   try {
-    // The v1 list endpoint filters by an exact `ip`, not a fuzzy `q`, so the
-    // associated search pages through the space and filters locally by the
-    // query, stopping early once five hits are found. It never claims a
-    // server-side search it cannot perform.
+    // The v1 list endpoint filters by an exact `ip` and by `subnet_id`, not by
+    // a fuzzy `q`, so the associated search narrows the space first: an IP-ish
+    // query targets the subnet whose CIDR the query falls inside, then pages
+    // through that subnet filtering locally. It never claims a server-side
+    // text search it cannot perform.
     const needle = query.toLowerCase();
     const items: Array<{ id: string; ip_address?: string; cidr?: string; kind?: string; name?: string; hostname?: string }> = [];
-    for (let pageNum = 1; pageNum <= 5 && items.length < 5; pageNum += 1) {
-      const result = await listIPAMAddresses({ page: pageNum, page_size: 50 });
+    const subnetsResult = await listIPAMSubnets({ page: 1, page_size: 100 });
+    if (seq !== ipamSearchSeq) return;
+    const allSubnets = (Array.isArray(subnetsResult?.data) ? subnetsResult.data : []) as Array<{ id: string; cidr?: string }>;
+    const qIsIpish = /^\d{1,3}(\.\d{1,3}){0,3}$/.test(query);
+    const target = qIsIpish
+      ? allSubnets.find(sn => {
+          const [net, bitsStr] = String(sn.cidr ?? '').split('/');
+          const bits = Number(bitsStr);
+          if (!net || Number.isNaN(bits)) return false;
+          const qParts = query.split('.').map(Number);
+          const nParts = net.split('.').map(Number);
+          if (qParts.length !== 4 || nParts.length !== 4) return false;
+          const toInt = (o: number[]) => ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
+          const mask = bits === 0 ? 0 : (0xFFFFFFFF << (32 - bits)) >>> 0;
+          return (toInt(qParts) & mask) === (toInt(nParts) & mask);
+        })
+      : undefined;
+    for (let pageNum = 1; pageNum <= 6 && items.length < 5; pageNum += 1) {
+      const result = await listIPAMAddresses(
+        target ? { subnet_id: target.id, page: pageNum, page_size: 50 } : { page: pageNum, page_size: 50 }
+      );
       if (seq !== ipamSearchSeq) return; // a newer query superseded this one
       const rows = Array.isArray(result?.data) ? result.data : [];
       if (!rows.length) break; // the space is exhausted

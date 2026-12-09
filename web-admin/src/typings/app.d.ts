@@ -621,6 +621,7 @@ declare namespace App {
       dhcp_ha: string;
       dns: string;
       dns_allowed: string;
+      dns_resolver: string;
       dns_apps: string;
       dns_blocked: string;
       dns_cache: string;
@@ -1141,6 +1142,19 @@ declare namespace App {
         response: string;
         queryTime: string;
         server: string;
+      };
+      resolver: {
+        title: string;
+        description: string;
+        enabled: string;
+        dnssec: string;
+        dnssecOn: string;
+        dnssecOff: string;
+        cacheEntries: string;
+        serveStale: string;
+        allowedCidrs: string;
+        aclNotPersisted: string;
+        revision: string;
       };
     };
     dhcp: {

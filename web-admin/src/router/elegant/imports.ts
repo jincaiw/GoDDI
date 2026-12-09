@@ -37,6 +37,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   dns_cache: () => import("@/views/dns/cache/index.vue"),
   dns_dnssec: () => import("@/views/dns/dnssec/index.vue"),
   dns_forwarders: () => import("@/views/dns/forwarders/index.vue"),
+  dns_resolver: () => import("@/views/dns/resolver/index.vue"),
   dns_security: () => import("@/views/dns/security/index.vue"),
   "dns_zone-detail": () => import("@/views/dns/zone-detail/[id].vue"),
   dns_zones: () => import("@/views/dns/zones/index.vue"),

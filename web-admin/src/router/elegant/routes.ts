@@ -347,6 +347,17 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'dns_resolver',
+        path: '/dns/resolver',
+        component: 'view.dns_resolver',
+        meta: {
+          title: 'dns_resolver',
+          i18nKey: 'route.dns_resolver',
+          icon: 'mdi:transit-connection-variant',
+          keepAlive: true
+        }
+      },
+      {
         name: 'dns_security',
         path: '/dns/security',
         component: 'view.dns_security',

@@ -186,6 +186,7 @@ const routeMap: RouteMap = {
   "dns_cache": "/dns/cache",
   "dns_dnssec": "/dns/dnssec",
   "dns_forwarders": "/dns/forwarders",
+  "dns_resolver": "/dns/resolver",
   "dns_security": "/dns/security",
   "dns_zone-detail": "/dns/zone-detail/:id",
   "dns_zones": "/dns/zones",

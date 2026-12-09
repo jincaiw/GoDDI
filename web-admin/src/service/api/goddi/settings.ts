@@ -110,3 +110,21 @@ export async function listJobs(page = 1, pageSize = 20): Promise<JobPage> {
   const response = await getRaw<JobPage>('../v2/jobs', { params: { page, pageSize } })
   return response.data
 }
+
+/**
+ * The recursive resolver's effective settings. `allowedCidrs` is empty because
+ * this release does not persist a resolver ACL: the field reports that fact
+ * rather than inventing a list.
+ */
+export interface ResolverSettings {
+  enabled: boolean
+  allowedCidrs: string[]
+  dnssecValidation: boolean
+  cacheEntries: number
+  serveStale: boolean
+  revision: string
+}
+
+export function getResolverSettings() {
+  return getRaw<ResolverSettings>('../v2/dns/resolver').then(r => r.data)
+}

@@ -320,6 +320,7 @@ const local: App.I18n.Schema = {
     'dhcp_ha': 'HA Status',
     'dns': 'DNS',
     'dns_allowed': 'Allowed',
+    'dns_resolver': 'Resolver',
     'dns_apps': 'Apps',
     'dns_blocked': 'Blocked',
     'dns_cache': 'Cache',
@@ -814,6 +815,20 @@ const local: App.I18n.Schema = {
       response: 'Response',
       queryTime: 'Query Time',
       server: 'Server',
+    },
+
+    resolver: {
+      title: 'Resolver',
+      description: 'The recursive resolver settings in effect: recursion, DNSSEC validation, the live cache size and serve-stale.',
+      enabled: 'Recursion',
+      dnssec: 'DNSSEC validation',
+      dnssecOn: 'Enabled',
+      dnssecOff: 'Not enabled',
+      cacheEntries: 'Cache entries',
+      serveStale: 'Serve stale',
+      allowedCidrs: 'Allowed client networks',
+      aclNotPersisted: 'This release does not persist a resolver ACL, so there is no network list to show.',
+      revision: 'Revision',
     },
   },
   dhcp: {

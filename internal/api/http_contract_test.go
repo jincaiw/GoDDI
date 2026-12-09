@@ -11538,3 +11538,43 @@ func TestRealHTTPM6EvidenceBrowserAssociatedSearch(t *testing.T) {
 				"degraded-menu-search", "real-browser"}},
 	})
 }
+
+// UI49: the resolver page reports the settings the server actually serves —
+// recursion, DNSSEC validation in effect, the live cache size, serve-stale —
+// and states that no resolver ACL is persisted rather than inventing a list.
+func TestRealHTTPM6EvidenceBrowserResolverSettings(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch31 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch31 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch31.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"UI49 recursion shown", "UI49 DNSSEC validation shown",
+		"UI49 cache entries shown", "UI49 serve-stale shown",
+		"UI49 ACL absence stated", "UI49 reports the served cache size",
+		"UI49 error surfaces", "UI49 English renders",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch31 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getDnsResolver::UI49-browser", "TestRealHTTPM6EvidenceBrowserResolverSettings",
+			"browser-run.log",
+			[]string{"default", "server-reported-values", "acl-absence-stated",
+				"error", "narrow", "bilingual", "real-browser"}},
+	})
+}

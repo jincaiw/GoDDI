@@ -316,6 +316,7 @@ const local: App.I18n.Schema = {
     'dhcp_ha': 'HA 状态',
     'dns': 'DNS',
     'dns_allowed': '允许区域',
+    'dns_resolver': '递归配置',
     'dns_apps': '应用',
     'dns_blocked': '阻断区域',
     'dns_cache': '缓存管理',
@@ -810,6 +811,20 @@ const local: App.I18n.Schema = {
       response: '查询结果',
       queryTime: '查询耗时',
       server: '服务器',
+    },
+
+    resolver: {
+      title: '递归配置',
+      description: '递归解析器的实际生效设置：递归开关、DNSSEC 校验、实时缓存条数与 serve-stale。',
+      enabled: '递归解析',
+      dnssec: 'DNSSEC 校验',
+      dnssecOn: '已启用',
+      dnssecOff: '未启用',
+      cacheEntries: '缓存条数',
+      serveStale: 'serve-stale',
+      allowedCidrs: '允许的客户端网段',
+      aclNotPersisted: '本版本未持久化解析器 ACL，因此没有可展示的网段列表。',
+      revision: '修订',
     },
   },
   dhcp: {

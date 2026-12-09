@@ -46,7 +46,11 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
       subnet = text ? (JSON.parse(text).data) : null;
     }
     if (!subnet || !subnet.id) return { ok: false, reason: 'no subnet' };
-    const ip = '203.0.113.' + (10 + (Date.now() % 200));
+    // The address must fall inside the subnet that was picked: a seeded
+    // environment already has subnets, and allocating outside one is refused.
+    const cidr = String(subnet.cidr || '203.0.113.0/24');
+    const base = cidr.split('/')[0].split('.').slice(0, 3).join('.');
+    const ip = base + '.' + (10 + (Date.now() % 200));
     const r = await fetch('/api/v1/ipam/addresses/allocate', {
       method: 'POST', headers: h,
       body: JSON.stringify({ subnet_id: subnet.id, ip_address: ip, hostname: 'ui22-host' })
@@ -57,7 +61,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('UI22 seeded a real IPAM address', seeded.ok, JSON.stringify(seeded));
 
   // A query that matches both a menu page and the real IPAM address.
-  const needle = seeded.ok ? seeded.ip.slice(0, 12) : 'demo';
+  const needle = seeded.ok ? seeded.ip : 'demo';
   const box = p.locator('.td-quick-search-wrap input').first();
   step('UI22 search box present', (await box.count()) > 0);
   await box.click();
