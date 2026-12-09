@@ -5111,3 +5111,20 @@ lsof，占用时回退到 18093；E2E 恢复 4/4 + 8/8。这不是测试放宽�
 校验 HaStatus 形状，其余仍 501。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。
+
+## 1ikz. V3.8 集群 solo 状态正向声明与 UI27 补认领（2026-12-09，任务 task/v38-local-complete）
+
+上一轮把 `/api/v2/cluster/status` 与 `/cluster/replication-status` 改为如实上报
+solo 事实后，本轮补上其正向声明：新测试
+`TestRealHTTPM6EvidenceReadAuditClusterSoloStatus` 证明 200 + HaStatus 形状
+（role=solo、peer=null、本地水位含哈希、observedAt 非空）+ 读取审计行递增，
+并真实捕获两个响应样本。
+
+**发现既有守卫约定**：`read-audit-side-effect` 子句只允许来自
+`TestRealHTTPM6EvidenceReadAudit*` 系列测试（防"声明了副作用却没证明"）。
+新测试按此归入该系列，而不是放宽守卫。
+
+另把 UI27（/dhcp/leases，batch25 已覆盖 8 项断言）补入列表页认领。
+
+认领数 **397 → 400**，累计 PASS_LOCAL **609 → 612**。
+契约门禁 229 样本 / 111 捕获测试全部通过。

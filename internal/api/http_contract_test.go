@@ -7347,6 +7347,74 @@ func TestRealHTTPM6EvidenceSecurityMutations(t *testing.T) {
 // would need a real pair stay 501 rather than inventing data. A caller without
 // the grant must get a schema-valid 403 Problem, which is what the negative
 // subcases require.
+// The two cluster endpoints that report real solo facts also have to satisfy
+// their positive subcase: a schema-valid 200 and a read-audit row, which is
+// what "校验响应 schema、对象及审计副作用" asks for. The inventory endpoints
+// stay 501 and are not claimed here.
+func TestRealHTTPM6EvidenceReadAuditClusterSoloStatus(t *testing.T) {
+	srv, db, token := integrationServer(t)
+	for _, tc := range []struct{ op, path string }{
+		{"getClusterStatus", "/api/v2/cluster/status"},
+		{"getClusterReplicationStatus", "/api/v2/cluster/replication-status"},
+	} {
+		t.Run(tc.op, func(t *testing.T) {
+			var before int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			status, body := integrationGet(t, srv, token, tc.path)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", status, body)
+			}
+			var ha struct {
+				Role        string          `json:"role"`
+				State       string          `json:"state"`
+				Epoch       string          `json:"epoch"`
+				Local       map[string]any  `json:"local"`
+				Peer        *map[string]any `json:"peer"`
+				CanBind     bool            `json:"canBind"`
+				FenceState  string          `json:"fenceState"`
+				ConfigState string          `json:"configState"`
+				OwnerProof  string          `json:"ownerProof"`
+				ObservedAt  string          `json:"observedAt"`
+			}
+			if err := json.Unmarshal(body, &ha); err != nil {
+				t.Fatalf("not a HaStatus: %v (%s)", err, body)
+			}
+			// A solo node must not claim a peer, a fence or a bind it cannot
+			// prove; every required field must be present.
+			if ha.Role != "solo" {
+				t.Fatalf("role = %q, want solo", ha.Role)
+			}
+			if ha.Peer != nil {
+				t.Fatalf("peer = %v, want null on a solo node", ha.Peer)
+			}
+			if ha.State == "" || ha.Epoch == "" || ha.ObservedAt == "" ||
+				ha.FenceState == "" || ha.ConfigState == "" || ha.OwnerProof == "" {
+				t.Fatalf("a required HaStatus field is empty: %s", body)
+			}
+			if _, ok := ha.Local["leaseHash"]; !ok {
+				t.Fatalf("local cursor is missing its hashes: %s", body)
+			}
+			dumpResponse(t, tc.op, body)
+			var after int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after <= before {
+				t.Fatalf("%s added no read-audit row", tc.op)
+			}
+			writeM6Evidence(t, []m6Evidence{
+				{"API:" + tc.op + "::positive",
+					"TestRealHTTPM6EvidenceReadAuditClusterSoloStatus/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"real-http-request", "response-schema", "solo-facts-only",
+						"read-audit-side-effect"}},
+			})
+		})
+	}
+}
+
 func TestRealHTTPM6EvidenceClusterReadNegatives(t *testing.T) {
 	srv, db, token := integrationServer(t)
 	cases := []struct{ op, path string }{
@@ -10916,6 +10984,7 @@ func TestRealHTTPM6EvidenceBrowserListPageLifecycle(t *testing.T) {
 		"API:getIpamSubnets::UI14-browser", "API:getIpamAddresses::UI15-browser",
 		"API:getSecurityUsers::UI17-browser",
 		"API:getConfigRevisions::UI25-browser", "API:getAuditEvents::UI38-browser",
+		"API:getDhcpLeases::UI27-browser",
 	}
 	claims := make([]m6Evidence, 0, len(pages)+1)
 	for _, page := range pages {
