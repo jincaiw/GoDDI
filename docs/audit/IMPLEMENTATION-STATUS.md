@@ -5189,3 +5189,23 @@ restore/upgrade 仍需真实配对/签名/受保护门禁。
   核对范围与真实 ICMP/ARP/SNMPv3 connector。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。
+
+## 1ild. 撤销两处不成立的 UI 认领（2026-12-10，任务 task/v38-local-complete）
+
+对全部 26 项 UI 认领逐项比对 `contracts/pages.csv` 的 targetRoute 后，发现
+**两处认领不成立**，本轮撤销：
+
+- **UI21**：合同页面是 `/setup` 首次部署（TLS/MFA/初始化），前端无此路由；
+  此前用"`/api/v2/auth/session` 端点可访问"认领，但端点可访问不等于页面存在。
+- **UI45**：合同页面是 `/system/jobs` 任务中心（状态/错误/证据），前端无此
+  路由；此前用"`/api/v2/jobs` API 可访问"认领，同样不成立。且此前 batch25 把
+  UI45 标签错挂在 `/settings/dataplane` 页上。
+
+其余 24 项 UI 认领经核对与合同页面一一对应（含设计路径到前端路径的别名映射，
+如 `/security/users`↔`/admin/users`、`/dns/query-logs`↔`/logs/dns`）。
+
+`/settings/dataplane` 与 `/tools/diagnostics` 本身是真实页面，但合同未把它们
+列为独立 UI 页；它们的证据仍作为数据面/诊断包的实现依据保留，只是不再冒充
+UI45/UI44 之外的认领。
+
+认领数 **408 → 406**，累计 PASS_LOCAL **620 → 618**。

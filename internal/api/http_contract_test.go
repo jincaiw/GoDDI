@@ -11361,16 +11361,12 @@ func TestRealHTTPM6EvidenceBrowserInteractiveFlows(t *testing.T) {
 		}
 	}
 	writeM6Evidence(t, []m6Evidence{
-		{"API:getAuthSession::UI21-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
-			"browser-run.log", []string{"session-identity", "session-expiry", "real-browser"}},
 		{"API:postDnsDiagnose::UI23-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
 			"browser-run.log", []string{"real-query", "explicit-outcome", "permission"}},
 		{"API:postDnsCacheFlush::UI24-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
 			"browser-run.log", []string{"confirm", "reported-success", "permission"}},
 		{"API:getAuthSession::UI39-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
 			"browser-run.log", []string{"session-list", "current-marked", "revoke-offered"}},
-		{"API:getJobs::UI45-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
-			"browser-run.log", []string{"jobs-api", "authenticated"}},
 		{"API:postAuthLogin::UI46-browser", "TestRealHTTPM6EvidenceBrowserInteractiveFlows",
 			"browser-run.log", []string{"wrong-password-refused", "no-token-on-failure",
 				"correct-password-signs-in", "bilingual-message"}},
