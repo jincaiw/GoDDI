@@ -5167,3 +5167,25 @@ handler，保持 BLOCKED 是诚实的；同理 cluster 写操作族、license in
 restore/upgrade 仍需真实配对/签名/受保护门禁。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。
+
+## 1ilc. V3.8 zones 导入 terminal 与剩余阻塞的合同级核实（2026-12-10，任务 task/v38-local-complete）
+
+**补上 postDnsZonesImport::terminal**：并入既有 preview→import 链，202 后回读
+`/jobs/{id}` 证明 job 可在其记录状态被持久回读（合同状态 reconciling/unknown：
+导入只写草稿变更，无节点确认），草稿权威行含导入记录，同 key 重放同一 job。
+
+**逐项核实剩余 45 项为何不可执行**（不是未测试）：
+- `postIpamDiscovery`：合同 `api-inventory.csv` 标为 `TARGET_NOT_IMPLEMENTED`，
+  且无 handler——设计上未实现。
+- `postSystemNotificationTest`：合同中声明但路由未挂载，无 handler。
+- `postLicenseInstall`：v2 只挂载 `GET /license/status`；install 仅在 v1，且需
+  第三方签名密钥（本机无签发方）。
+- `postCluster*` 写操作族（pair/takeover/recovery/fence-evidence/diagnostics）：
+  v2 仅挂载只读 GET，写端点未挂载；需真实双机配对与围栏硬件。
+- `getClusterNodes/Id`、`getClusterRiskRanges`、`getClusterFenceEvidenceId`
+  正例：需真实节点清单/风险区间/围栏证据，501 占位按合同不算已实现。
+- `postSystemRestore/Upgrade*`：端点未挂载，需受保护写门禁与真实产物。
+- `T041/T042/T066`：`test-applicability.csv` 标 `REVIEW_REQUIRED`，需 G0 评审员
+  核对范围与真实 ICMP/ARP/SNMPv3 connector。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 229 样本全部通过。

@@ -6437,7 +6437,26 @@ func TestRealHTTPM6EvidenceImports(t *testing.T) {
 			if len(items) != 1 {
 				t.Fatalf("change set has %d elements, want 1", len(items))
 			}
-			writeM6Evidence(t, []m6Evidence{
+			// terminal: the import job must be durably readable at the state the
+			// contract assigns it. An import writes draft changes only, so the
+			// contract state is reconciling/unknown — no node has acknowledged
+			// it, and claiming committed would be a lie.
+			jobStatus, jobBody := integrationGet(t, srv, token, "/api/v2/jobs/"+p.ID)
+			if jobStatus != http.StatusOK {
+				t.Fatalf("job read status = %d, body = %s", jobStatus, jobBody)
+			}
+			var jobRead struct {
+				Status      string `json:"status"`
+				CommitState string `json:"commitState"`
+			}
+			if err := json.Unmarshal(jobBody, &jobRead); err != nil {
+				t.Fatal(err)
+			}
+			if jobRead.Status != "reconciling" || jobRead.CommitState != "unknown" {
+				t.Fatalf("import job = %s/%s, want the contract's reconciling/unknown",
+					jobRead.Status, jobRead.CommitState)
+			}
+			claims := []m6Evidence{
 				{"API:" + tc.op + "::positive", "TestRealHTTPM6EvidenceImports/" + tc.op,
 					"m6-http-proof.log",
 					[]string{"real-http-request", "response-schema", "draft-cas",
@@ -6446,7 +6465,15 @@ func TestRealHTTPM6EvidenceImports(t *testing.T) {
 					"m6-http-proof.log",
 					[]string{"missing-draft-cas-428", "same-key-replay",
 						"no-unauthorised-side-effect", "active-unchanged"}},
-			})
+			}
+			if tc.op == "postDnsZonesImport" {
+				claims = append(claims, m6Evidence{
+					"API:" + tc.op + "::terminal", "TestRealHTTPM6EvidenceImports/" + tc.op,
+					"m6-http-proof.log",
+					[]string{"job-read-back", "contract-state", "draft-authority-row",
+						"same-job-replay"}})
+			}
+			writeM6Evidence(t, claims)
 		})
 	}
 }
