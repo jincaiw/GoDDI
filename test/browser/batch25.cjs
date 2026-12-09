@@ -47,7 +47,8 @@ const PAGES = [
     await p.waitForTimeout(1100);
     const body = await p.locator('body').innerText();
     step(`${page.id} default list renders`, page.label.test(body) && (await p.locator('.t-table, .t-card').count()) > 0, body.slice(0, 120).replace(/\n/g, '|'));
-    step(`${page.id} no raw i18n keys`, !/\.(title|label|desc)|\b[a-z]+\.[a-z]+\.[a-z]+\./.test(body));
+    step(`${page.id} no raw i18n keys`,
+      !/\.(title|label|desc)|\b(settings|system|logs|dns|dhcp|ipam|admin|common|route)\.[a-z]+\.[a-zA-Z]+\b/.test(body));
 
     // Error state must surface rather than render a silent blank page.
     await p.route(`**${page.api}`, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}' }));
@@ -81,7 +82,8 @@ const PAGES = [
     if (await english.count()) await english.click();
     await p.waitForTimeout(800);
     const enBody = await p.locator('body').innerText();
-    step(`${page.id} English renders`, !/\.(title|label|desc)|\b[a-z]+\.[a-z]+\.[a-z]+\./.test(enBody));
+    step(`${page.id} English renders`,
+      !/\.(title|label|desc)|\b(settings|system|logs|dns|dhcp|ipam|admin|common|route)\.[a-z]+\.[a-zA-Z]+\b/.test(enBody));
     // Back to Chinese for the next page.
     await p.locator('button[aria-label="Switch Language"], button[aria-label="切换语言"]').first().click();
     await p.waitForTimeout(300);

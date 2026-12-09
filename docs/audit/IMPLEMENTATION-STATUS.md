@@ -5227,3 +5227,29 @@ targetRoute 通过真实路径或已登记别名对应。16 个无前端界面�
 上一轮撤销的 UI21/UI45）保持 BLOCKED，不冒充认领。
 
 `PASS_LOCAL 618 / BLOCKED 216 / 834` 为当前诚实基线。
+
+## 1ilf. V3.8 任务中心页面（UI45，上一轮撤销后的真实实现）（2026-12-10，任务 task/v38-local-complete）
+
+上一轮撤销了不成立的 UI45 认领（合同页面 `/system/jobs` 前端不存在）。本轮
+**真实实现该页面**：新增 `/settings/jobs`（任务中心，/system/jobs 的前端映射），
+复用既有 v2 `GET /jobs`：
+
+- 生命周期状态与提交状态分列展示（协调中/成功/失败 × 已提交/未知/已中止），
+  提交状态未知明确表示"变更尚未到达数据面"
+- 失败原因从 job 的 problem.detail 中呈现，操作员无需读原始载荷
+- 未知枚举回退为原始值，不渲染 raw i18n key
+- 空态/错误态/1024px/中英切换/分页控件齐全
+- **发现并修复真实缺陷**：v2 jobs 响应是合同对象（items/nextCursor）而非 v1
+  的 {code,data} 包裹，前端 `get()` 会二次解包得到 undefined——页面显示
+  "Cannot read properties of undefined"。改用 `getRaw` 直读合同对象。
+
+**修一处测试误报**：batch25 的 raw-i18n-key 正则把种子数据里的域名
+`www.demo.test` 误判为 key（域名形态恰好是三段小写点分）；收紧为只匹配真实
+i18n 根（settings/system/logs/dns/...）。这是测试问题，不是页面缺陷。
+
+新增 batch29 共 14 项断言全通过。套件数 36→37，页面数 35→36。
+
+认领数 **406 → 407**（UI45 恢复为真实认领），累计 PASS_LOCAL **618 → 619**。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
+全绿；docs 守卫通过；浏览器 37 套件全绿；契约门禁 229 样本全部通过。

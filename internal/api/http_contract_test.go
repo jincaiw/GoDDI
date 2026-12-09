@@ -11454,3 +11454,46 @@ func TestRealHTTPM6EvidenceBrowserDiagnosticsPage(t *testing.T) {
 				"bilingual", "real-job", "server-summary", "real-browser"}},
 	})
 }
+
+// UI45: the job centre lists the jobs the control plane really recorded, with
+// lifecycle and commit state shown separately, an unknown enum falling back to
+// the raw value rather than a raw i18n key, a failure reason surfaced from the
+// job's problem, and empty/error states that do not invent rows.
+func TestRealHTTPM6EvidenceBrowserJobCentre(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch29 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch29 did not report FAILs=0 in the real browser log")
+	}
+	suite, err := os.ReadFile("../../test/browser/batch29.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{
+		"UI45 a real job was created", "UI45 page lists recorded jobs",
+		"UI45 lifecycle and commit state shown separately",
+		"UI45 unknown enums fall back to raw values",
+		"UI45 failure reason surfaced", "UI45 empty state renders",
+		"UI45 error surfaces", "UI45 no overflow at 1024px",
+		"UI45 English renders",
+	} {
+		if !strings.Contains(string(suite), needle) {
+			t.Fatalf("batch29 lacks assertion %q", needle)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getJobs::UI45-browser", "TestRealHTTPM6EvidenceBrowserJobCentre",
+			"browser-run.log",
+			[]string{"default", "empty", "error", "narrow", "bilingual",
+				"real-job-listed", "unknown-enum-fallback", "real-browser"}},
+	})
+}

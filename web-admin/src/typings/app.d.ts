@@ -635,6 +635,7 @@ declare namespace App {
       settings: string;
       settings_system: string;
       settings_license: string;
+      settings_jobs: string;
       settings_backup: string;
       "settings_config-versions": string;
       "settings_dataplane": string;
@@ -1610,6 +1611,33 @@ declare namespace App {
         summary: string;
         noSummary: string;
         notRun: string;
+      };
+      jobs: {
+        title: string;
+        description: string;
+        jobId: string;
+        status: string;
+        commitState: string;
+        requestId: string;
+        updatedAt: string;
+        problem: string;
+        empty: string;
+        previous: string;
+        next: string;
+        page: string;
+        statusValues: {
+          succeeded: string;
+          reconciling: string;
+          running: string;
+          failed: string;
+          pending: string;
+        };
+        commitValues: {
+          committed: string;
+          staged: string;
+          aborted: string;
+          unknown: string;
+        };
       };
       license: {
         title: string;

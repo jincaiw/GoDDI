@@ -1,4 +1,4 @@
-import { get, getList, post, postRaw, put } from './client'
+import { get, getList, getRaw, postRaw, put } from './client'
 
 // The optional `type` field is produced by the backend so the UI can pick the
 // right input control (switch / number-input / text) without relying on
@@ -80,4 +80,33 @@ export function postSystemDiagnostics() {
 
 export function getJob(id: string) {
   return get<DiagnosticsJob>(`../v2/jobs/${id}`)
+}
+
+/**
+ * A job, as the v2 job surface reports it. `status` is the lifecycle and
+ * `commitState` says whether the change reached the data plane: a reconciling
+ * job with commitState unknown has a durable request but no acknowledgement.
+ */
+export interface JobRecord {
+  id: string
+  status: string
+  requestId: string
+  createdAt: string
+  updatedAt: string
+  commitState: string
+  result?: unknown
+  problem?: unknown
+}
+
+export interface JobPage {
+  items: JobRecord[]
+  nextCursor: string | null
+}
+
+export async function listJobs(page = 1, pageSize = 20): Promise<JobPage> {
+  // The v2 job surface answers the contract object directly (items/nextCursor),
+  // not the v1 {code,data} envelope, so the body is read raw rather than through
+  // the v1 unwrapper.
+  const response = await getRaw<JobPage>('../v2/jobs', { params: { page, pageSize } })
+  return response.data
 }

@@ -204,6 +204,7 @@ const routeMap: RouteMap = {
   "settings_backup": "/settings/backup",
   "settings_config-versions": "/settings/config-versions",
   "settings_dataplane": "/settings/dataplane",
+  "settings_jobs": "/settings/jobs",
   "settings_license": "/settings/license",
   "settings_system": "/settings/system",
   "tools": "/tools",

@@ -626,6 +626,16 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'settings_jobs',
+        path: '/settings/jobs',
+        component: 'view.settings_jobs',
+        meta: {
+          title: 'settings_jobs',
+          i18nKey: 'route.settings_jobs',
+          keepAlive: true
+        }
+      },
+      {
         name: 'settings_license',
         path: '/settings/license',
         component: 'view.settings_license',
