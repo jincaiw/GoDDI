@@ -106,7 +106,7 @@ function ipRow(page: Page, ip: string): Locator {
 
 async function login(page: Page) {
   await page.addInitScript(() => {
-    if (!localStorage.getItem('GODDI_lang')) localStorage.setItem('GODDI_lang', '"en-US"')
+    if (!localStorage.getItem('GODDI_anonymous__lang')) localStorage.setItem('GODDI_anonymous__lang', '"en-US"')
   })
   await page.goto('/login')
   await page.getByRole('textbox').nth(0).fill(process.env.GODDI_TEST_USERNAME || 'admin')

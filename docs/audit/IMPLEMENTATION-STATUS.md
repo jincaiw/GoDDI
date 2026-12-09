@@ -4749,3 +4749,7 @@ batch20 FAILs=0 且断言存在时认领 R11-003。套件数 27→28，STATUS.md
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build` 全绿；
 浏览器 28 套件全绿；E2E 12/12 全绿；契约门禁 226 样本全部通过。
+
+补充：账号作用域存储落地后，E2E fixture 仍用旧全局键 `GODDI_lang` 预置英文，
+登录页因此保持中文、按钮名不再是 `Login`。这是测试夹具的陈旧键，不是产品回归；
+已把 fixture 改为 `GODDI_anonymous__lang`（登录前匿名作用域），不跳过任何断言。
