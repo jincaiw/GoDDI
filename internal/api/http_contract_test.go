@@ -9737,3 +9737,56 @@ func TestRealHTTPM6EvidenceBrowserStorageIsolation(t *testing.T) {
 				"other-account-not-inherited", "real-browser"}},
 	})
 }
+
+// T005: API/DB facts stay UTC, and display resolves the US DST boundaries to
+// the correct offsets. The DST check runs the real frontend formatter under a
+// Los Angeles TZ; the UTC fact comes from the real batch19 browser/API suite.
+func TestRealHTTPM6EvidenceDSTDisplay(t *testing.T) {
+	raw, err := os.ReadFile(browserRunLogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "batch19 ") && strings.Contains(line, "FAILs=0") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("batch19 did not prove the UTC API fact")
+	}
+	cmd := exec.Command("pnpm", "exec", "tsx", "scripts/datetime_dst_check.ts")
+	cmd.Dir = "../../web-admin"
+	cmd.Env = append(os.Environ(), "TZ=America/Los_Angeles")
+	cmd.Stderr = io.Discard
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("DST formatter check failed: %v", err)
+	}
+	var result struct {
+		Timezone string `json:"timezone"`
+		Cases    []struct {
+			Name       string `json:"name"`
+			Rendered   string `json:"rendered"`
+			WantOffset string `json:"wantOffset"`
+			OK         bool   `json:"ok"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(out, &result); err != nil {
+		t.Fatalf("DST result = %s: %v", out, err)
+	}
+	if result.Timezone != "America/Los_Angeles" || len(result.Cases) != 4 {
+		t.Fatalf("DST result = %s", out)
+	}
+	for _, entry := range result.Cases {
+		if !entry.OK || !strings.Contains(entry.Rendered, entry.WantOffset) {
+			t.Fatalf("DST case %s = %q, want %s", entry.Name, entry.Rendered, entry.WantOffset)
+		}
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"T005::main", "TestRealHTTPM6EvidenceDSTDisplay", "browser-run.log",
+			[]string{"api-utc-z", "spring-forward-offset", "fall-back-offset",
+				"real-frontend-formatter"}},
+	})
+}

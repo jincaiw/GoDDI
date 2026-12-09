@@ -4753,3 +4753,15 @@ batch20 FAILs=0 且断言存在时认领 R11-003。套件数 27→28，STATUS.md
 补充：账号作用域存储落地后，E2E fixture 仍用旧全局键 `GODDI_lang` 预置英文，
 登录页因此保持中文、按钮名不再是 `Login`。这是测试夹具的陈旧键，不是产品回归；
 已把 fixture 改为 `GODDI_anonymous__lang`（登录前匿名作用域），不跳过任何断言。
+
+## 1ikc. V3.8 DST 边界显示（2026-12-09，任务 task/v38-local-complete）
+
+T005：新增 `web-admin/scripts/datetime_dst_check.ts`，在
+`TZ=America/Los_Angeles` 下执行真实 `formatAPITime`，证明 2026 春季跳变前后
+显示 `GMT-8` / `GMT-7`，秋季回拨前后显示 `GMT-7` / `GMT-8`；并结合 batch19
+真实 API `created_at` 为 UTC Z 的事实一起认领。
+
+认领数 **355 → 356**，累计 PASS_LOCAL **567 → 568**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；DST formatter 4/4；
+契约门禁 226 样本全部通过。
