@@ -918,12 +918,12 @@ func TestRealHTTPM6EvidenceDiagnostics(t *testing.T) {
 	}
 
 	t.Run("dnsDiagnose", func(t *testing.T) {
+		zoneID := uuid.New().String()
 		viewID := uuid.New().String()
 		if _, err := db.Exec(`INSERT INTO dns_views (id, name) VALUES (?, 'diag-view')`,
 			viewID); err != nil {
 			t.Fatalf("seeding a view: %v", err)
 		}
-		zoneID := uuid.New().String()
 		// A zone bound to this view: a diagnostic must not report a zone that
 		// belongs to a different view.
 		if _, err := db.Exec(`INSERT INTO dns_zones
@@ -10443,5 +10443,89 @@ func TestRealHTTPM6EvidenceExpiredLicenseKeepsDataPlane(t *testing.T) {
 			"m6-http-proof.log",
 			[]string{"dns-dhcp-continue", "replication-read",
 				"recovery-reachable", "expired-license"}},
+	})
+}
+
+// MAC-013: the acceptance matrix must prove real side effects and real failure
+// assertions, not a mocked success. This matrix uses only the real router and
+// database: an authorized create persists, while bearer-only, missing-draft
+// and stale-CAS requests change nothing.
+func TestRealHTTPM6EvidenceRealSideEffectsAndNegatives(t *testing.T) {
+	srv, db, bearer := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+	call := func(tok, csrfToken, method, path, key, body string, headers map[string]string) (int, []byte) {
+		req, err := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		if csrfToken != "" {
+			req.Header.Set("X-CSRF-Token", csrfToken)
+		}
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return resp.StatusCode, b
+	}
+	// Authorized positive side effect: the account really exists afterwards.
+	st, created := call(token, csrf, http.MethodPost, "/api/v2/security/users",
+		"idem-key-mac013-positive",
+		`{"username":"mac013-user","displayName":"MAC013","enabled":false,"roleIds":[]}`, nil)
+	if st != http.StatusCreated {
+		t.Fatalf("positive create = %d, body = %s", st, created)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = 'mac013-user'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("positive side effect missing: %d (%v)", n, err)
+	}
+	// Bearer-only negative: no recent MFA, no account.
+	st, _ = call(bearer, csrfTokenFor(t, ""), http.MethodPost, "/api/v2/security/users",
+		"idem-key-mac013-bearer",
+		`{"username":"mac013-bearer","displayName":"Nope","enabled":false,"roleIds":[]}`, nil)
+	if st != http.StatusForbidden {
+		t.Fatalf("bearer negative = %d", st)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = 'mac013-bearer'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("bearer negative wrote a row: %d (%v)", n, err)
+	}
+	// Missing draft context: no zone row.
+	st, _ = call(token, csrf, http.MethodPost, "/api/v2/dns/zones",
+		"idem-key-mac013-draft", `{"name":"mac013.test.","kind":"primary"}`, nil)
+	if st != http.StatusBadRequest && st != http.StatusPreconditionRequired {
+		t.Fatalf("missing draft negative = %d", st)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dns_zones WHERE name = 'mac013.test.'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("missing draft negative wrote a zone: %d (%v)", n, err)
+	}
+	// Stale resource CAS: no change to the object.
+	var userID string
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'mac013-user'`).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = call(token, csrf, http.MethodPatch, "/api/v2/security/users/"+userID, "",
+		`{"displayName":"Changed"}`, map[string]string{"If-Match": `"r:99"`})
+	if st != http.StatusPreconditionFailed {
+		t.Fatalf("stale CAS negative = %d", st)
+	}
+	var display string
+	if err := db.QueryRow(`SELECT display_name FROM users WHERE id = ?`, userID).
+		Scan(&display); err != nil || display != "MAC013" {
+		t.Fatalf("stale CAS changed the object: %q (%v)", display, err)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"MAC-013::main", "TestRealHTTPM6EvidenceRealSideEffectsAndNegatives",
+			"m6-http-proof.log",
+			[]string{"real-side-effect", "real-negative", "no-mocks",
+				"no-unauthorised-write", "no-stale-cas-write"}},
 	})
 }

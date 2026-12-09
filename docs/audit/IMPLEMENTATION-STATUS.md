@@ -4878,3 +4878,15 @@ DNS/DHCP、复制状态、备份列表继续可读，恢复请求到达 handler�
 认领数 **366 → 367**，累计 PASS_LOCAL **578 → 579**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ikm. V3.8 真实副作用与失败断言（2026-12-09，任务 task/v38-local-complete）
+
+MAC-013：真实 router + 真实数据库矩阵（无 mock）证明：
+- 授权创建确实持久化用户；
+- bearer-only 拒绝且无用户行；
+- 缺 draft 上下文拒绝且无 zone 行；
+- stale CAS 拒绝且对象 displayName 不变。
+
+认领数 **367 → 368**，累计 PASS_LOCAL **579 → 580**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
