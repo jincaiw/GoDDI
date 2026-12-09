@@ -51,6 +51,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
+	"github.com/jincaiw/GoDDI/internal/ipam/address"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 	"github.com/jincaiw/GoDDI/internal/system"
 	"github.com/jincaiw/GoDDI/pkg/csvsafe"
@@ -9829,5 +9830,97 @@ func TestRealHTTPM6EvidenceExternalAuditAnchor(t *testing.T) {
 			"m6-http-proof.log", []string{"external-anchor", "rehash-detected"}},
 		{"T127::main", "TestRealHTTPM6EvidenceExternalAuditAnchor",
 			"m6-http-proof.log", []string{"chain-difference", "offline-anchor-mismatch"}},
+	})
+}
+
+// R6-022: identical IP and MAC in two spaces are two facts, not one. Evidence
+// is keyed by the space-owned address, and releasing one address must not
+// release or rewrite the other space's allocation.
+func TestRealHTTPM6EvidenceObservationsStayPerSpace(t *testing.T) {
+	_, db, _ := integrationServer(t)
+	spaceA, spaceB := uuid.New().String(), uuid.New().String()
+	subnetA, subnetB := uuid.New().String(), uuid.New().String()
+	addressA, addressB := uuid.New().String(), uuid.New().String()
+	const ip = "192.0.2.10"
+	const mac = "02:00:00:00:00:10"
+	for _, row := range []struct {
+		space, subnet, address string
+	}{
+		{spaceA, subnetA, addressA}, {spaceB, subnetB, addressB},
+	} {
+		if _, err := db.Exec(`INSERT INTO ipam_spaces (id,name) VALUES (?, ?)`,
+			row.space, "space-"+row.space); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO ipam_subnets (id,space_id,name,cidr)
+			VALUES (?, ?, ?, '192.0.2.0/24')`, row.subnet, row.space,
+			"subnet-"+row.subnet); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO ipam_addresses
+			(id,subnet_id,space_id,ip_address,status,observed_state)
+			VALUES (?, ?, ?, ?, 'available', 'unknown')`, row.address, row.subnet,
+			row.space, ip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := address.NewManager(db)
+	for _, space := range []string{spaceA, spaceB} {
+		if _, err := m.ObserveBySpaceIP(space, ip, address.Observation{
+			State: address.ObservedInUse, MAC: mac, Hostname: "same-host",
+			Source: address.SourceDHCP, LeaseID: "lease-" + space, Actor: "dhcp",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM ipam_address_observations
+		WHERE address_id IN (?, ?) AND mac_address = ?`, addressA, addressB, mac).
+		Scan(&rows); err != nil || rows != 2 {
+		t.Fatalf("separate observation rows = %d, err = %v", rows, err)
+	}
+	beforeA, err := m.GetAddress(addressA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeB, err := m.GetAddress(addressB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beforeA.ObservedMAC != mac || beforeB.ObservedMAC != mac ||
+		beforeA.ID == beforeB.ID || beforeA.SpaceID == beforeB.SpaceID {
+		t.Fatalf("identical facts were merged before the free observation: A=%+v B=%+v",
+			beforeA, beforeB)
+	}
+	// A free observation is evidence only: it must not release the DHCP
+	// allocation, and it must not change the other space at all.
+	if _, err := m.ObserveBySpaceIP(spaceA, ip, address.Observation{
+		State: address.ObservedFree, Source: address.SourceDHCP,
+		LeaseID: "lease-" + spaceA, Actor: "dhcp",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := m.GetAddress(addressA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.GetAddress(addressB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Status != address.StatusDHCP || b.Status != address.StatusDHCP {
+		t.Fatalf("an observation released an allocation: A=%s B=%s", a.Status, b.Status)
+	}
+	if a.ObservedState != address.ObservedFree || b.ObservedState != address.ObservedInUse {
+		t.Fatalf("observation crossed spaces: A=%s B=%s", a.ObservedState, b.ObservedState)
+	}
+	if b.ObservedMAC != mac || a.ID == b.ID || a.SpaceID == b.SpaceID {
+		t.Fatalf("space identity merged after the free observation: A=%+v B=%+v", a, b)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"R6-022::main", "TestRealHTTPM6EvidenceObservationsStayPerSpace",
+			"m6-http-proof.log",
+			[]string{"space-scoped-evidence", "no-cross-space-merge",
+				"no-cross-space-release"}},
 	})
 }

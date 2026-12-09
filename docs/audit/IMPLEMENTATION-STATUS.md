@@ -4776,3 +4776,15 @@ R6-046/T127：新增 `ChainRow`、`EntryHash`、`ChainRows` 与
 认领数 **356 → 358**，累计 PASS_LOCAL **568 → 570**。契约样本不变（226）。
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
+
+## 1ike. V3.8 IPAM 观测证据按空间隔离（2026-12-09，任务 task/v38-local-complete）
+
+R6-022：真实数据库中建立两个 space、相同 CIDR、相同 IP 与相同 MAC 的地址，
+分别写入 DHCP in-use 观测，证明 observation 表有两条独立行、地址 ID/space
+不同。随后仅对 space A 写入 free 观测：A 的 observed state 变为 free，
+B 仍是 in_use 且保留 MAC；两边 allocation 状态都保持 DHCP，free 证据不会
+自动释放分配，更不会跨空间释放。
+
+认领数 **358 → 359**，累计 PASS_LOCAL **570 → 571**。契约样本不变（226）。
+
+**复测**：`gofmt`/`go vet`/`go test ./...` 全绿；契约门禁 226 样本全部通过。
