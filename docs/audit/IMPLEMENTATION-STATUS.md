@@ -5083,3 +5083,8 @@ STATUS 页面数 34→35（守卫按 views 目录实数），浏览器套件 35�
 
 **复测**：`gofmt`/`go vet`/`go test ./...` 全绿；`pnpm lint/typecheck/build`
 全绿；docs/contracts 守卫通过；浏览器 36 套件全绿；契约门禁 226 样本全部通过。
+
+补充 1ikx：E2E 端口冲突处置——OrbStack 本次动态占用了 127.0.0.1:18090（其自身
+转发），`scripts/e2e_local.sh` 固定端口导致 fixture 无法启动。改为启动前探测
+lsof，占用时回退到 18093；E2E 恢复 4/4 + 8/8。这不是测试放宽，而是运行时
+资源探测，避免无关监听者阻断验证。

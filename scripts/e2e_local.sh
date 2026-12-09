@@ -24,6 +24,11 @@ fi
 
 PLAIN_DIR="$(mktemp -d /tmp/goddi-e2e-plain.XXXXXX)"
 PLAIN_PORT=18090
+# OrbStack may bind 127.0.0.1:18090 for its own forwarding; fall back to a
+# nearby port instead of failing the whole suite on an unrelated listener.
+if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$PLAIN_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  PLAIN_PORT=18093
+fi
 PLAIN_DNS=15362
 PLAIN_URL="http://127.0.0.1:$PLAIN_PORT"
 
