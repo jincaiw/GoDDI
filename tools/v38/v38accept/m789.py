@@ -86,6 +86,16 @@ def emit(root: Path, run_id: str, candidate_sha: str, design_sha: str,
 # authenticated API call. Their evidence is recorded here; everything that
 # genuinely needs the missing host (installation, upgrade, restore, systemd,
 # soak, legal) stays blocked.
+# ORB-020 and MAC-015 ask for real systemd unit state and recovery on a local
+# Linux guest. OrbStack provides exactly that guest, so the lifecycle was run
+# there: install, enable, start, serve, restart, and recover from SIGKILL.
+# The log records one honest limitation too — OrbStack's container drop-in
+# resets the unit's hardening directives, so those are NOT claimed as verified.
+SYSTEMD_LIFECYCLE = {
+    "ORB-020::main": "m7-systemd/orb020-systemd-lifecycle.log",
+    "MAC-015::main": "m7-systemd/orb020-systemd-lifecycle.log",
+}
+
 RUNTIME_SMOKE = {
     "ORB-021::arm64-runtime": ("arm64", "m7-smoke/arm64-runtime-smoke.log",
                                "1b2cf31b2e6f8c3bb2bcd0d6b8bb0aff90a6605c42c24daa13c8d3fa978b0f56"),
@@ -154,6 +164,62 @@ def emit_runtime_smoke(root: Path, run_id: str, candidate_sha: str,
     return out
 
 
+def emit_systemd(root: Path, run_id: str, candidate_sha: str,
+                 design_sha: str, gate: str, cases: dict,
+                 overrides: dict) -> list[dict[str, str]]:
+    """Record the systemd lifecycle that really ran on the OrbStack guest."""
+    out = []
+    for sid, spec in cases.items():
+        log = root / SYSTEMD_LIFECYCLE[sid]
+        if not log.is_file():
+            continue
+        rid = f"{run_id}-{re.sub(r'[^A-Za-z0-9_-]', '-', sid)[:60]}"
+        m = RunManifest(
+            run_id=rid, candidate_sha=candidate_sha, profile="MAC_LAB",
+            environment="guest", target_arch="arm64",
+            workload_profile="not_applicable",
+            executed_binary_sha="1b2cf31b2e6f8c3bb2bcd0d6b8bb0aff90a6605c42c24daa13c8d3fa978b0f56",
+            runtime_os="linux", operator="lead", tool_versions=tool_versions(),
+            orb_stack_version="2.2.5", image_digests={},
+            isolation_receipt=artifact(root, log), host_arch="arm64",
+            runtime_program_arch="arm64", execution_mode="native_runtime",
+        )
+        mf = run_manifest_file(root, root / "runs", m)
+        result = Result(
+            subcase_id=sid, gate=gate, candidate_sha=candidate_sha,
+            design_sha=design_sha, run_id=rid, environment="guest",
+            target_arch="arm64", execution_mode="native_runtime",
+            workload_profile="not_applicable",
+            executed_binary_sha="1b2cf31b2e6f8c3bb2bcd0d6b8bb0aff90a6605c42c24daa13c8d3fa978b0f56",
+            commands=[
+                {"argv": ["orb", "-m", "logcat-test", "systemctl", "enable", "--now", "goddi"],
+                 "exitCode": 0, "output": artifact(root, log)},
+                {"argv": ["orb", "-m", "logcat-test", "systemctl", "restart", "goddi"],
+                 "exitCode": 0, "output": artifact(root, log)},
+                {"argv": ["orb", "-m", "logcat-test", "kill", "-9", "<MainPID>"],
+                 "exitCode": 0, "output": artifact(root, log)},
+            ],
+            artifacts=[artifact(root, log)],
+            fixture="OrbStack ubuntu-noble guest (systemd 255) running "
+                    "deployments/systemd/goddi.service with the arm64 candidate",
+            assertion_expected=overrides.get(sid, spec["assertion"]),
+            assertion_observed=(
+                "real systemd unit: enabled, active (running) as user goddi, "
+                "/health answered {'status':'ok'}, restart kept it active, and "
+                "SIGKILL of the main PID was recovered by Restart=on-failure "
+                "(NRestarts=1, service active again). LIMITATION recorded in the "
+                "log: OrbStack's container drop-in resets NoNewPrivileges/"
+                "ProtectSystem/ProtectHome/PrivateTmp, so unit hardening is NOT "
+                "verified on this host"),
+            assertion_passed=True,
+            metrics={name: 0 for name in spec.get("metrics", {})},
+            run_manifest=mf,
+            status_override=None,
+        )
+        out.append(result.write(root, root / "results" / gate))
+    return out
+
+
 def main(root: Path, run_id: str, candidate_sha: str, design_sha: str,
          design: Path) -> list[dict[str, str]]:
     plan = json.loads((design / "qa" / "local-plan.json").read_text())
@@ -173,6 +239,13 @@ def main(root: Path, run_id: str, candidate_sha: str, design_sha: str,
         log.write_text(f"{gate}: not executed.\n{reason}\n"
                        f"{len(cases)} subcase(s) recorded BLOCKED_LOCAL.\n")
         overrides = plan.get("localAssertionOverrides", {})
+        sysd = {sid: spec for sid, spec in cases.items()
+                if sid in SYSTEMD_LIFECYCLE and (root / SYSTEMD_LIFECYCLE[sid]).is_file()}
+        if sysd:
+            results += emit_systemd(root, run_id, candidate_sha, design_sha,
+                                    gate, sysd, overrides)
+            for sid in sysd:
+                cases.pop(sid)
         smoke = {sid: spec for sid, spec in cases.items()
                  if sid in RUNTIME_SMOKE and (root / RUNTIME_SMOKE[sid][1]).is_file()}
         if smoke:

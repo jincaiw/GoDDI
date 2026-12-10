@@ -5418,3 +5418,25 @@ M7 从 0/46 → **4/42**。累计 `PASS_LOCAL 626 / BLOCKED 208 / 834`。
 
 M7 剩余 42 项仍需真实 Linux 主机的安装/升级/恢复路径与 systemd——容器 smoke
 不能替代（合同原文："不能只交叉构建"已满足，但安装路径仍未验证）。
+
+## 1iln. V3.8 真实 systemd 生命周期（ORB-020 / MAC-015）（2026-12-10，任务 task/v38-local-complete）
+
+OrbStack 提供的 Ubuntu noble guest（kernel 7.2.12-orbstack, aarch64, systemd 255）
+正是 ORB-020/MAC-015 要求的本地 Linux guest。实际执行：
+
+- 从 `deployments/systemd/goddi.service` 安装 unit 到 `/etc/systemd/system/`
+- 创建专用服务用户 `goddi`（uid 997），目录 `/etc/goddi` `/var/lib/goddi` `/var/log/goddi`
+- 注入 arm64 候选（sha256 `1b2cf31b…`，与宿主完全一致）
+- `systemctl enable --now goddi` → **enabled + active (running)**
+- `/health` 经 unit 返回 `{"status":"ok"}`
+- `systemctl restart` 后仍 active
+- **崩溃恢复**：`kill -9` 主进程 → `Restart=on-failure` 自动拉起，
+  `NRestarts=0→1`，服务回到 active
+
+**如实记录的限制**：OrbStack 的容器级 drop-in
+`/run/systemd/system/service.d/zzz-lxc-service.conf` 把 unit 的
+`NoNewPrivileges` / `ProtectSystem` / `ProtectHome` / `PrivateTmp` 全部重置为 no。
+因此**加固指令在本宿主未生效**，不能声称已验证。日志原文保留该 drop-in 与
+生效值，供审计。
+
+M7 从 4/42 → **6/40**。累计 `PASS_LOCAL 628 / BLOCKED 206 / 834`。
