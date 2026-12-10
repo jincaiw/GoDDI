@@ -110,7 +110,7 @@ function rankCell(h2: typeof h, row: Record<string, unknown>) {
 }
 
 const rankColumns = computed<PrimaryTableCol[]>(() => [
-  { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 70, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
+  { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 80, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
   { align: 'left', ellipsis: true, colKey: 'name', title: t('dashboard.topClients'), minWidth: 160 },
   { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 },
   { align: 'center', colKey: 'operation', title: t('dashboard.trend'), width: 90, cell: () => h(TLink, { theme: 'primary' }, () => t('dashboard.rankInfo')) }
@@ -121,7 +121,7 @@ const rankData = computed(() =>
 );
 
 const domainColumns = computed<PrimaryTableCol[]>(() => [
-  { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 70, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
+  { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 80, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
   { align: 'left', ellipsis: true, colKey: 'name', title: t('dashboard.topDomains'), minWidth: 160 },
   { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 },
   { align: 'center', colKey: 'operation', title: t('dashboard.trend'), width: 90, cell: () => h(TLink, { theme: 'primary' }, () => t('dashboard.rankInfo')) }

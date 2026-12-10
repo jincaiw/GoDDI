@@ -1056,7 +1056,7 @@ onMounted(() => {
 }
 .subtitle {
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--td-text-color-secondary);
 }
 .tab-toolbar {
   margin-bottom: 12px;
@@ -1076,7 +1076,7 @@ onMounted(() => {
 .hint {
   margin: 8px 0 12px;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--td-text-color-secondary);
 }
 .hidden-file {
   display: none;

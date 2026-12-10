@@ -140,7 +140,7 @@ onMounted(load);
 .metric { display: flex; justify-content: flex-start; gap: 8px; align-items: baseline; }
 .metric-label { color: var(--td-text-color-secondary); font-size: 13px; }
 .metric-value { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 2ch; }
-.lagging { color: var(--td-warning-color); }
+.lagging { color: var(--td-warning-color-text, var(--td-warning-color)); }
 .timestamps { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; font-size: 12px; color: var(--td-text-color-secondary); }
 .empty { color: var(--td-text-color-secondary); }
 </style>

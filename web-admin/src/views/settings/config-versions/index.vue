@@ -757,7 +757,7 @@ onMounted(() => { void refreshAll(); });
 .cv-hint {
   display: block;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--td-text-color-secondary);
   margin-bottom: 8px;
 }
 .cv-alert {
@@ -767,7 +767,7 @@ onMounted(() => { void refreshAll(); });
   display: block;
   margin-top: 12px;
   font-size: 13px;
-  color: #9ca3af;
+  color: var(--td-text-color-secondary);
 }
 .cv-stats {
   margin-bottom: 12px;

@@ -169,7 +169,7 @@ onMounted(loadData);
 .setting-desc {
   margin-top: 4px;
   font-size: 12px;
-  color: #9ca3af;
+  color: var(--td-text-color-secondary);
 }
 .setting-control {
   display: flex;

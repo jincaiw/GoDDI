@@ -118,6 +118,7 @@ const navItems = computed(() => accessibleNav(NAV, (resource, action) => authSto
   gap: 8px;
   width: 100%;
   min-height: 32px;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -125,5 +126,22 @@ const navItems = computed(() => accessibleNav(NAV, (resource, action) => authSto
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+/* Long English group labels ("IP Address Management (IPAM)") were hard-clipped
+   mid-glyph without any signal in the 232px sidebar. Keep labels on one line
+   and mark the cut with an ellipsis instead of a silent clip. */
+.menu-key-target > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Submenu titles carry the text directly inside the button; an ellipsis on a
+   flex container never renders, so switch those to a truncating block. */
+.menu-key-target:not(:has(> span)) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
