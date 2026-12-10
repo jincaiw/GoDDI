@@ -2,6 +2,7 @@
 import { computed, reactive, ref } from 'vue';
 import type { FormInstanceFunctions, FormRule } from 'tdesign-vue-next';
 import { useAuthStore } from '@/store/modules/auth';
+import StarterLanguageSwitcher from '@/components/starter/LanguageSwitcher.vue';
 import { $t } from '@/locales';
 
 defineOptions({ name: 'LoginPage' });
@@ -61,6 +62,14 @@ async function handleLogin() {
 
 <template>
   <div class="login-wrapper">
+    <!--
+ Pre-auth language entry: the console header (and its switcher) only
+         exists after login, and the anonymous storage scope never receives a
+         language, so without this the English login page was unreachable.
+-->
+    <div class="login-lang">
+      <StarterLanguageSwitcher />
+    </div>
     <div class="login-container">
       <div class="title-container">
         <div class="login-logo"><TIcon name="logo-github-filled" size="40px" /></div>
@@ -142,6 +151,12 @@ async function handleLogin() {
   top: 22%;
   left: 5%;
   min-height: 500px;
+}
+.login-lang {
+  position: absolute;
+  top: var(--td-comp-margin-l);
+  right: var(--td-comp-margin-l);
+  z-index: 1;
 }
 .login-logo {
   display: inline-flex;
