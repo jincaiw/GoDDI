@@ -69,6 +69,14 @@ const ROUTE_META: Partial<Record<RouteKey, Partial<RouteMeta>>> = {
             "icon": "mdi:wrench",
             "order": 3
       },
+      "tools_cluster": {
+            "icon": "mdi:server-network",
+            "order": 2,
+            "permission": {
+                  "resource": "settings",
+                  "action": "read"
+            }
+      },
       "tools_client": {
             "icon": "mdi:console-network",
             "order": 1,
@@ -259,6 +267,14 @@ export function setupElegantRouter() {
     },
     routePathTransformer(routeName, routePath) {
       const key = routeName as RouteKey;
+
+      // The contract places cluster operations at /cluster (UI32), while the
+      // generated name follows the directory (tools/cluster). The path is what
+      // the contract fixes, so it is mapped here rather than by moving the page
+      // out of the tools group it belongs to in the navigation.
+      if (key === 'tools_cluster') {
+        return '/cluster';
+      }
 
       if (key === 'login') {
         const modules: UnionKey.LoginModule[] = ['pwd-login', 'code-login', 'register', 'reset-pwd', 'bind-wechat'];

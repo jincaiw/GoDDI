@@ -25,7 +25,6 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   admin_sessions: () => import("@/views/admin/sessions/index.vue"),
   admin_tokens: () => import("@/views/admin/tokens/index.vue"),
   admin_users: () => import("@/views/admin/users/index.vue"),
-  cluster_status: () => import("@/views/cluster/status/index.vue"),
   dashboard: () => import("@/views/dashboard/index.vue"),
   dhcp_ha: () => import("@/views/dhcp/ha/index.vue"),
   dhcp_leases: () => import("@/views/dhcp/leases/index.vue"),
@@ -56,5 +55,6 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   settings_license: () => import("@/views/settings/license/index.vue"),
   settings_system: () => import("@/views/settings/system/index.vue"),
   tools_client: () => import("@/views/tools/client/index.vue"),
+  tools_cluster: () => import("@/views/tools/cluster/index.vue"),
   tools_diagnostics: () => import("@/views/tools/diagnostics/index.vue"),
 };

@@ -134,26 +134,6 @@ export const generatedRoutes: GeneratedRoute[] = [
     ]
   },
   {
-    name: 'cluster',
-    path: '/cluster',
-    component: 'layout.base',
-    meta: {
-      title: 'cluster',
-      i18nKey: 'route.cluster'
-    },
-    children: [
-      {
-        name: 'cluster_status',
-        path: '/cluster/status',
-        component: 'view.cluster_status',
-        meta: {
-          title: 'cluster_status',
-          i18nKey: 'route.cluster_status'
-        }
-      }
-    ]
-  },
-  {
     name: 'dashboard',
     path: '/dashboard',
     component: 'layout.base$view.dashboard',
@@ -714,6 +694,21 @@ export const generatedRoutes: GeneratedRoute[] = [
             action: 'read'
           },
           keepAlive: true
+        }
+      },
+      {
+        name: 'tools_cluster',
+        path: '/cluster',
+        component: 'view.tools_cluster',
+        meta: {
+          title: 'tools_cluster',
+          i18nKey: 'route.tools_cluster',
+          icon: 'mdi:server-network',
+          order: 2,
+          permission: {
+            resource: 'settings',
+            action: 'read'
+          }
         }
       },
       {

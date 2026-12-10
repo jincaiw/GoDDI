@@ -26,8 +26,6 @@ declare module "@elegant-router/types" {
     "admin_sessions": "/admin/sessions";
     "admin_tokens": "/admin/tokens";
     "admin_users": "/admin/users";
-    "cluster": "/cluster";
-    "cluster_status": "/cluster/status";
     "dashboard": "/dashboard";
     "dhcp": "/dhcp";
     "dhcp_ha": "/dhcp/ha";
@@ -66,6 +64,7 @@ declare module "@elegant-router/types" {
     "settings_system": "/settings/system";
     "tools": "/tools";
     "tools_client": "/tools/client";
+    "tools_cluster": "/cluster";
     "tools_diagnostics": "/tools/diagnostics";
   };
 
@@ -102,7 +101,6 @@ declare module "@elegant-router/types" {
     | "404"
     | "500"
     | "admin"
-    | "cluster"
     | "dashboard"
     | "dhcp"
     | "dns"
@@ -138,7 +136,6 @@ declare module "@elegant-router/types" {
     | "admin_sessions"
     | "admin_tokens"
     | "admin_users"
-    | "cluster_status"
     | "dashboard"
     | "dhcp_ha"
     | "dhcp_leases"
@@ -169,6 +166,7 @@ declare module "@elegant-router/types" {
     | "settings_license"
     | "settings_system"
     | "tools_client"
+    | "tools_cluster"
     | "tools_diagnostics"
   >;
 
