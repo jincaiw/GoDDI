@@ -1,5 +1,5 @@
 import { defu } from 'defu';
-import { getColorPalette, getRgb } from '@sa/color';
+import { getColorPalette, getPaletteColorByNumber, getRgb } from '@sa/color';
 import { DARK_CLASS } from '@/constants/app';
 import { toggleHtmlClass } from '@/utils/common';
 import { localStg } from '@/utils/storage';
@@ -172,7 +172,10 @@ function createTDesignBridge(colors: Record<string, string>, isDark: boolean, ra
     // Keep the base colour as the fill and expose the light tone as a separate
     // variable consumed by text-only usages.
     const surfaceColor = isDark ? baseColor : baseColor;
-    const textBrandColor = isDark ? (colors[`${themeKey}-300`] || colors[`${themeKey}-200`] || baseColor) : baseColor;
+    // Dark text tone: derive the 300 tone straight from the base colour instead
+    // of trusting palette map keys (the review root cause was a silent fallback
+    // to the dark base #0052D9, 2.13-2.37:1 on dark surfaces).
+    const textBrandColor = isDark ? getPaletteColorByNumber(baseColor, 300) : baseColor;
     push(`--td-${tdKey}-color`, surfaceColor);
     push(`--td-${tdKey}-color-hover`, shade(themeKey, 400, baseColor));
     push(`--td-${tdKey}-color-active`, shade(themeKey, 600, baseColor));
@@ -186,13 +189,23 @@ function createTDesignBridge(colors: Record<string, string>, isDark: boolean, ra
       push('--td-text-color-link', isDark ? textBrandColor : shade(themeKey, 600, baseColor));
     }
 
-    // Text-only uses of the semantic colours (TLink, helper text) must clear
-    // 4.5:1 on the container background. The 500-level palette tones reach only
-    // 3.84:1 (danger) and 2.81:1 (warning) on white, so expose a darker
-    // text-safe tone for those two.
-    if (tdKey === 'error' || tdKey === 'warning') {
-      push(`--td-${tdKey}-color-text`, isDark ? textBrandColor : shade(themeKey, 700, baseColor));
-    }
+    // Text-only uses of the semantic colours (TLink, helper text, light Tag
+    // text) must clear 4.5:1 on the container background. The 500-level palette
+    // tones reach only 3.07:1 (success), 2.81:1 (warning) and 3.84:1 (danger) on
+    // white, and light Tags additionally sit on their own tone-50 tint, so use
+    // the 700 tone in light mode (8.15 / 6.45 / 8.02:1 on white). Dark mode
+    // keeps the light tone, which reads on dark surfaces.
+    const textSafeTone = 700;
+    push(`--td-${tdKey}-color-text`, isDark ? textBrandColor : shade(themeKey, textSafeTone, baseColor));
+
+    // Filled components (dark Tag variant, base buttons) paint white text on the
+    // semantic colour, which fails 4.5:1 at the 500-level fill (2.81–3.84:1).
+    // Expose a fill-safe tone (and one step darker for hover) that keeps white
+    // text readable in both schemes; the palette does not flip with dark mode.
+    // 600 suffices for success/danger (4.83 / 5.53:1), warning needs 700.
+    const fillSafeTone = tdKey === 'warning' ? 700 : 600;
+    push(`--td-${tdKey}-color-fill`, shade(themeKey, fillSafeTone, baseColor));
+    push(`--td-${tdKey}-color-fill-hover`, shade(themeKey, fillSafeTone + 100, baseColor));
   }
 
   // Read the runtime radius so the drawer control takes effect immediately;
@@ -250,10 +263,18 @@ export function addThemeVarsToGlobal(tokens: App.Theme.BaseToken, darkTokens: Ap
 export function toggleCssDarkMode(darkMode = false) {
   const { add, remove } = toggleHtmlClass(DARK_CLASS);
 
+  // TDesign's own token set flips on the theme-mode attribute
+  // (:root[theme-mode='dark']), not on a class. Without it the components keep
+  // their light surfaces (light containers, light fixed-cell backgrounds) while
+  // the app-side bridged vars turn dark, which is what left primary links at
+  // 2.13-2.37:1 on dark surfaces. Keep both in sync; light mode removes the
+  // attribute entirely so TDesign stays on its light defaults.
   if (darkMode) {
     add();
+    document.documentElement.setAttribute('theme-mode', 'dark');
   } else {
     remove();
+    document.documentElement.removeAttribute('theme-mode');
   }
 }
 /**

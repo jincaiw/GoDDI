@@ -388,6 +388,115 @@ html body .t-textarea__inner:focus-visible {
   color: var(--td-warning-color-text, var(--td-warning-color));
 }
 
+/* R5 contrast: semantic tints and fills. TDesign paints 12px Tag text with the
+   500-level tone (measured 2.38:1 on its own tint) and paints white text on
+   500-level fills (2.81-3.84:1). The theme bridge exposes text-safe and
+   fill-safe tones measured at >=4.5:1; light mode consumes the text tone for
+   the tinted variants (dark mode keeps TDesign's own mid tone, which already
+   reads on dark surfaces), and both schemes consume the fill tone for the
+   filled variant. Disabled states are exempt. */
+html:not(.dark) .t-tag--success.t-tag--light,
+html:not(.dark) .t-tag--success.t-tag--outline,
+html:not(.dark) .t-tag--success.t-tag--light-outline {
+  color: var(--td-success-color-text, var(--td-success-color));
+}
+html:not(.dark) .t-tag--warning.t-tag--light,
+html:not(.dark) .t-tag--warning.t-tag--outline,
+html:not(.dark) .t-tag--warning.t-tag--light-outline {
+  color: var(--td-warning-color-text, var(--td-warning-color));
+}
+/* TDesign Tag themes are default/primary/success/warning/danger: the class is
+   .t-tag--danger (not --error), so these selectors must match danger or they
+   are dead and the tags keep the 500-level colour. */
+html:not(.dark) .t-tag--danger.t-tag--light,
+html:not(.dark) .t-tag--danger.t-tag--outline,
+html:not(.dark) .t-tag--danger.t-tag--light-outline {
+  color: var(--td-error-color-text, var(--td-error-color));
+}
+.t-tag--success.t-tag--dark {
+  background-color: var(--td-success-color-fill, var(--td-success-color));
+}
+.t-tag--success.t-tag--dark:hover {
+  background-color: var(--td-success-color-fill-hover, var(--td-success-color-fill, var(--td-success-color)));
+}
+.t-tag--warning.t-tag--dark {
+  background-color: var(--td-warning-color-fill, var(--td-warning-color));
+}
+.t-tag--warning.t-tag--dark:hover {
+  background-color: var(--td-warning-color-fill-hover, var(--td-warning-color-fill, var(--td-warning-color)));
+}
+.t-tag--danger.t-tag--dark {
+  background-color: var(--td-error-color-fill, var(--td-error-color));
+}
+.t-tag--danger.t-tag--dark:hover {
+  background-color: var(--td-error-color-fill-hover, var(--td-error-color-fill, var(--td-error-color)));
+}
+/* Text and outline buttons use the same text-safe tones; filled buttons use
+   the fill-safe tones (white text on the 500-level fill fails 4.5:1). The
+   html prefix out-specifies TDesign's equal-specificity rules because this
+   stylesheet is bundled before the component CSS. */
+html .t-button--variant-text.t-button--theme-danger,
+html .t-button--variant-outline.t-button--theme-danger {
+  color: var(--td-error-color-text, var(--td-error-color));
+}
+html .t-button--variant-text.t-button--theme-warning,
+html .t-button--variant-outline.t-button--theme-warning {
+  color: var(--td-warning-color-text, var(--td-warning-color));
+}
+html .t-button--variant-base.t-button--theme-danger:not(.t-is-disabled) {
+  background-color: var(--td-error-color-fill, var(--td-error-color));
+  border-color: var(--td-error-color-fill, var(--td-error-color));
+}
+html .t-button--variant-base.t-button--theme-danger:not(.t-is-disabled):hover,
+html .t-button--variant-base.t-button--theme-danger:not(.t-is-disabled):focus-visible {
+  background-color: var(--td-error-color-fill-hover, var(--td-error-color-fill, var(--td-error-color)));
+  border-color: var(--td-error-color-fill-hover, var(--td-error-color-fill, var(--td-error-color)));
+}
+html .t-button--variant-base.t-button--theme-warning:not(.t-is-disabled) {
+  background-color: var(--td-warning-color-fill, var(--td-warning-color));
+  border-color: var(--td-warning-color-fill, var(--td-warning-color));
+}
+html .t-button--variant-base.t-button--theme-warning:not(.t-is-disabled):hover,
+html .t-button--variant-base.t-button--theme-warning:not(.t-is-disabled):focus-visible {
+  background-color: var(--td-warning-color-fill-hover, var(--td-warning-color-fill, var(--td-warning-color)));
+  border-color: var(--td-warning-color-fill-hover, var(--td-warning-color-fill, var(--td-warning-color)));
+}
+
+/* Dark surfaces: primary links and active tabs render their text with
+   --td-brand-color, which the theme bridge keeps at the base #0052D9 tone so
+   white-on-brand fills stay readable (2.13-2.37:1 as text on dark containers,
+   review F1). Point those text-only consumers at the bridge's bright dark text
+   tone instead. Light mode is untouched: those components keep their own
+   --td-brand-color text there. */
+html.dark .t-link--theme-primary:not(.t-is-disabled),
+html.dark .t-tabs__nav-item.t-is-active,
+html.dark .t-tab-nav-item.t-is-active {
+  color: var(--td-text-color-link, var(--td-text-color-brand));
+}
+
+/* TDesign breaks card titles with word-break: break-all, which split English
+   titles mid-word at narrow widths ("La st 24h"). Break only when a word alone
+   exceeds the line, in every scheme. The html prefix out-specifies TDesign's
+   equal-specificity rule (this stylesheet is bundled first). */
+html .t-card__title,
+html .t-card__subtitle {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Narrow viewports: a right-pinned operation column sits on top of the data
+   columns (at 375px the first visible column was "操作"), forcing sideways
+   scrolling to reach any business data. Release the sticky position below the
+   phone breakpoint so fixed columns flow in order and the table simply
+   scrolls; TDesign keeps the cells opaque, so the columns stay readable. */
+@media (max-width: 640px) {
+  .t-table .t-table__cell--fixed-left,
+  .t-table .t-table__cell--fixed-right {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}
+
 /* Mobile dialogs: the default TDesign modal can exceed the viewport, which
    pushes the footer (submit/cancel) off-screen and makes the form unusable.
    Cap the height and let the body scroll while header/footer stay pinned. */
