@@ -311,8 +311,14 @@ const userMenuItems = computed(() => [
   { content: $t('common.logout'), value: 'logout' }
 ]);
 
+// TDesign's Dropdown click handler passes the clicked option object (plus a
+// context), not the option's value. String(value) therefore produced
+// "[object Object]" and both entries silently did nothing. Normalise the same
+// way the language switcher does: accept a bare string, otherwise read
+// `value.value` from the option object.
 async function handleUserMenu(value: unknown) {
-  const action = String(value);
+  const raw = value as { value?: unknown } | string | undefined;
+  const action = typeof raw === 'string' ? raw : String((raw as { value?: unknown })?.value ?? '');
   if (action === 'sessions') {
     await router.push('/admin/sessions');
     return;
@@ -487,8 +493,8 @@ function menuChange(value: string) { emit('menuChange', value); }
   cursor: pointer;
 }
 .td-notice-item:hover { background: var(--td-bg-color-container-hover); }
-.td-notice-item--warning .t-icon { color: var(--td-warning-color); }
-.td-notice-item--error .t-icon { color: var(--td-error-color); }
+.td-notice-item--warning .t-icon { color: var(--td-warning-color-text, var(--td-warning-color)); }
+.td-notice-item--error .t-icon { color: var(--td-error-color-text, var(--td-error-color)); }
 .td-breadcrumb {
   min-width: 0;
   font-size: 14px;
