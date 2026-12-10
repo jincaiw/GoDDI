@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.26.0 — 2026-12-10
+
+- Console gains four contract pages: the job centre (/settings/jobs, reading the real v2 jobs surface with lifecycle and commit state in separate columns), global associated search in the header (menu hits plus real IPAM data, each labelled by source, navigating to /ipam/addresses), resolver settings (/dns/resolver, read-only, stating that no resolver ACL is persisted) and cluster operations (/cluster, read-only solo facts with the inventory endpoints declared unavailable).
+- The console now claims 38 TDesign pages and the browser regression 40 suites (TOTAL_FAILS=0). typecheck, lint and build are green.
+- The associated search surfaced a real defect: the v1 IPAM list endpoint filters by exact ip only, so the search narrows an IP-shaped query to the subnet whose CIDR contains it and pages inside that, instead of claiming a server-side text search.
+- Evidence baseline for this candidate: PASS_LOCAL 630 / BLOCKED 204 of 834 (PARTIAL_OK, GATE_VERIFY_OK). The blocked remainder needs dual-machine hardware, a real Linux host path, 72/168-hour soak windows, third-party signature review, legal approval and an independent reviewer, none of which the macOS + OrbStack lab can produce; every item is recorded in docs/audit/IMPLEMENTATION-STATUS.md with its code-level reason rather than a blanket skip.
+- Verified locally in real Linux environments: cross-built arm64 and amd64 ELF candidates run in alpine containers (health, authenticated API calls), the shipped systemd unit starts, restarts and recovers from SIGKILL on an OrbStack Ubuntu guest (systemd 255) as a dedicated goddi user, and DoT/DoH/DoQ were exercised with independent clients showing both the success and the certificate-refusal path.
+- Known limitation recorded rather than hidden: OrbStack's container drop-in resets the unit's NoNewPrivileges/ProtectSystem/ProtectHome/PrivateTmp, so unit hardening is NOT in effect on that host.
+
 ## v0.25.4 — 2026-12-02
 
 - test(release): `TestTheCIBuildVersionMatchesTheBinary` pins the `-X main.Version` build flag and the `release_smoke.sh` expected version in `.github/workflows/ci.yml` to `main.Version`, so a release can no longer leave CI exercising a different version than the binary reports (PR #10).
