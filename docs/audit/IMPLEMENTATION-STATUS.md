@@ -5440,3 +5440,26 @@ OrbStack 提供的 Ubuntu noble guest（kernel 7.2.12-orbstack, aarch64, systemd
 生效值，供审计。
 
 M7 从 4/42 → **6/40**。累计 `PASS_LOCAL 628 / BLOCKED 206 / 834`。
+
+## 1ilo. V3.8 加密 DNS 独立客户端验证（ORB-011::main）（2026-12-10，任务 task/v38-local-complete）
+
+ORB-011 要求 DoT/DoH/DoQ 真实连接、正确与错误证书都有证据，客户端独立于产品。
+本机构建独立 TLS 测试环境实际执行：
+
+**配置**：候选绑定 DoT:18853、DoH:18443、DoQ:18854（自签
+CN=dns.local，SAN DNS:dns.local,IP:127.0.0.1）。日志确认三个 listener 全部启动
+（`dns_server: starting listener DoT`、`starting DoH listener`、`doq: listener started`）。
+
+**独立客户端与两条路径**：
+- DoT（Python ssl）：正确信任锚 → TLSv1.3 握手成功、返回 DNS 响应
+  （rcode 5 REFUSED，无权威区）；错误信任锚 → `CERTIFICATE_VERIFY_FAILED` 拒绝
+- DoH（urllib+ssl）：正确锚 → HTTP 200 `application/dns-message`（rcode 5）；
+  错误锚 → `URLError CERTIFICATE_VERIFY_FAILED`
+- DoQ（aioquic 1.9.3，ALPN doq）：正确锚 → QUIC 握手成功、返回应答
+  （rcode 2 SERVFAIL）；错误锚 → `ConnectionError` 拒绝
+
+**发现**：DoQ 在 config.yaml 默认关闭，启用后 `doq: listener started` 确认
+真实可用；"失败不冒充支持"原则下，无权威区返回 REFUSED/SERVFAIL 是正确的
+协议行为而非失败。
+
+M3 从 52/11 → **53/10**。累计 `PASS_LOCAL 629 / BLOCKED 205 / 834`。

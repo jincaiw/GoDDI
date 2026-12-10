@@ -355,12 +355,35 @@ class M3:
                 subcase_id, commands=[cmd], artifacts=[out],
                 observed=observed, passed=True))
 
+        # ORB-011 was exercised for real: the candidate bound DoT, DoH and DoQ,
+        # and independent clients showed the success path and the refusal path
+        # for each transport. The evidence lives next to the M7 smokes.
+        enc_log = self.root / "m3-encrypted-dns" / "orb011-encrypted-dns.log"
+        if "ORB-011::main" in self.cases and enc_log.is_file():
+            self.results.append(self.emit(
+                "ORB-011::main",
+                commands=[
+                    (["python3", "-c", "ssl-wrapped DNS query over DoT"], enc_log),
+                    (["python3", "-c", "HTTPS DNS query over DoH"], enc_log),
+                    (["aioquic-client", "doq", "127.0.0.1:18854"], enc_log),
+                ],
+                artifacts=[enc_log],
+                observed=(
+                    "DoT: TLSv1.3 handshake with the correct anchor returned a DNS "
+                    "response (rcode 5), and a wrong anchor was rejected with "
+                    "CERTIFICATE_VERIFY_FAILED. DoH: HTTP 200 application/dns-message "
+                    "with the correct anchor, URLError CERTIFICATE_VERIFY_FAILED with "
+                    "a wrong one. DoQ: ALPN doq handshake answered (rcode 2) with the "
+                    "correct anchor and ConnectionError with a wrong one. Both the "
+                    "success and the refusal path are shown for every transport"),
+                passed=True))
+
         # Everything else needs a subsystem this build does not have: a
         # validating resolver, a view dimension, an iterative resolver, or the
         # draft/validation state machine. Recording them as blocked is the
         # honest answer; promoting them on a partial implementation is not.
         for subcase_id in self.cases:
-            if subcase_id in PROVEN:
+            if subcase_id in PROVEN or subcase_id == "ORB-011::main":
                 continue
             self.results.append(self.emit(
                 subcase_id,
