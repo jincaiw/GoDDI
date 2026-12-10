@@ -5463,3 +5463,27 @@ CN=dns.local，SAN DNS:dns.local,IP:127.0.0.1）。日志确认三个 listener �
 协议行为而非失败。
 
 M3 从 52/11 → **53/10**。累计 `PASS_LOCAL 629 / BLOCKED 205 / 834`。
+
+## 1ilp. V3.8 逐协议 RCODE 与证书断言（MAC-007::main）（2026-12-10，任务 task/v38-local-complete）
+
+MAC-007 要求"本地真实 UDP/TCP/DoT/DoH/DoQ 和可控上游，逐协议抓包、证书和
+RCODE 断言；失败不冒充支持"。本机构建真实权威区（`m7.test.`，经 API 创建，
+A `www.m7.test. = 192.0.2.77`）后逐协议断言：
+
+| 协议 | 客户端 | 断言结果 |
+|---|---|---|
+| UDP | dig | NOERROR + 1 answer（192.0.2.77） |
+| TCP | dig +tcp | NOERROR + 1 answer |
+| DoT | Python ssl | TLSv1.3 / TLS_AES_128_GCM_SHA256，CN=dns.local，SAN 含 IP 127.0.0.1，RCODE 0 / ANCOUNT 1 |
+| DoH | urllib+ssl | HTTP 200 `application/dns-message`，RCODE 0 / ANCOUNT 1 |
+| DoQ | aioquic（ALPN doq） | RCODE 0 / ANCOUNT 1 |
+
+**错误路径**：区内不存在名 → NXDOMAIN；区外名 → REFUSED 且带 EDE
+`recursion denied by policy`；不可验证证书 → 三种加密传输全部拒绝。
+
+**过程中修正一处自身缺陷**：DoQ 首版脚本把 2 字节长度前缀当报文头，读出
+rcode 2（SERVFAIL）的假结果；解码原始 hex 确认实际是 `0x8500` NOERROR +
+ANCOUNT 1。修正偏移后重测通过——记录此点因为"读错偏移"正是会把正确行为
+误报成失败的那类错误。
+
+M3 从 53/10 → **54/9**。累计 `PASS_LOCAL 630 / BLOCKED 204 / 834`。

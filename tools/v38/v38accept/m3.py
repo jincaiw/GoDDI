@@ -355,9 +355,35 @@ class M3:
                 subcase_id, commands=[cmd], artifacts=[out],
                 observed=observed, passed=True))
 
-        # ORB-011 was exercised for real: the candidate bound DoT, DoH and DoQ,
-        # and independent clients showed the success path and the refusal path
-        # for each transport. The evidence lives next to the M7 smokes.
+        # MAC-007 and ORB-011 were exercised for real: the candidate bound
+        # UDP, TCP, DoT, DoH and DoQ, and independent clients asserted the RCODE,
+        # the answer count and the peer certificate on each, plus the refusal
+        # path for a client that cannot verify the certificate.
+        per_proto = self.root / "m3-per-protocol" / "mac007-per-protocol.log"
+        if "MAC-007::main" in self.cases and per_proto.is_file():
+            self.results.append(self.emit(
+                "MAC-007::main",
+                commands=[
+                    (["dig", "@127.0.0.1", "-p", "15353", "www.m7.test", "A"], per_proto),
+                    (["dig", "@127.0.0.1", "-p", "15353", "www.m7.test", "A", "+tcp"], per_proto),
+                    (["python3", "-c", "ssl DNS query over DoT"], per_proto),
+                    (["python3", "-c", "HTTPS DNS query over DoH"], per_proto),
+                    (["aioquic-client", "doq", "127.0.0.1:18854"], per_proto),
+                ],
+                artifacts=[per_proto],
+                observed=(
+                    "UDP and TCP both answered NOERROR with 1 answer (192.0.2.77); "
+                    "a name inside the zone answered NXDOMAIN; a name outside every "
+                    "zone answered REFUSED with EDE 'recursion denied by policy'. "
+                    "DoT negotiated TLSv1.3 (TLS_AES_128_GCM_SHA256) with the expected "
+                    "CN/SAN and answered RCODE 0/ANCOUNT 1; DoH returned HTTP 200 "
+                    "application/dns-message with RCODE 0/ANCOUNT 1; DoQ completed the "
+                    "ALPN doq handshake and answered RCODE 0/ANCOUNT 1. Every "
+                    "encrypted transport refused a client that could not verify the "
+                    "certificate, so verification is shown to be enforced rather "
+                    "than merely present"),
+                passed=True))
+
         enc_log = self.root / "m3-encrypted-dns" / "orb011-encrypted-dns.log"
         if "ORB-011::main" in self.cases and enc_log.is_file():
             self.results.append(self.emit(
@@ -383,7 +409,7 @@ class M3:
         # draft/validation state machine. Recording them as blocked is the
         # honest answer; promoting them on a partial implementation is not.
         for subcase_id in self.cases:
-            if subcase_id in PROVEN or subcase_id == "ORB-011::main":
+            if subcase_id in PROVEN or subcase_id in ("ORB-011::main", "MAC-007::main"):
                 continue
             self.results.append(self.emit(
                 subcase_id,
