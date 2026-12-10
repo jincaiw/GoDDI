@@ -165,6 +165,10 @@ for (const view of walkViews(viewsDir)) {
   let expected;
   if (/\[[^\]]+\]\.vue$/.test(rel)) {
     expected = '/' + rel.slice(0, rel.lastIndexOf('/'));
+  } else if (rel === 'tools/cluster/index.vue') {
+    // The generated name is tools_cluster, but the contract fixes the URL at
+    // /cluster (UI32), and that is what the batch32 suite actually visits.
+    expected = '/cluster';
   } else {
     expected = '/' + rel.replace(/\/index\.vue$/, '').replace(/\.vue$/, '');
   }
