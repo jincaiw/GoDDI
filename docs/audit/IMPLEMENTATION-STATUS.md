@@ -5393,3 +5393,28 @@ GOOS=linux GOARCH=arm64 go build -trimpath -o goddi-linux-arm64 ./cmd/goddi  →
 交叉构建产物与日志已保留在 `cross-build/` 供审计，但不产生 PASS。
 
 **基线维持**：`PASS_LOCAL 622 / BLOCKED 212 / 834`。
+
+## 1ilm. V3.8 真实 Linux 容器 runtime smoke（ORB-021/MAC-014 runtime 全部 4 项）（2026-12-10，任务 task/v38-local-complete）
+
+上一轮记录了交叉构建冲突后，重新审视了 OrbStack 的角色：目标环境明确包含
+OrbStack，而 OrbStack 提供真实 Linux 容器。MAC-014/ORB-021 的 4 个
+`*-runtime` 子用例环境标记为 `container`——这正是本机能诚实满足的。
+
+**真实执行的 smoke（两个架构）**：
+- linux/arm64（alpine:3.19，uname -m = aarch64）：注入
+  goddi-linux-arm64（sha256 1b2cf31b…）→ 服务器启动、/health 返回
+  {"status":"ok"}、认证登录（435 字节 token）、DNS zones API 调用成功
+- linux/amd64（alpine:3.19 经 Rosetta，uname -m = x86_64）：注入
+  goddi-linux-amd64（sha256 2c86c129…）→ 同样全通过，DHCP scopes API 调用成功
+
+日志保存在 `m7-smoke/arm64-runtime-smoke.log` 与
+`m7-smoke/amd64-runtime-smoke.log`，含 uname、file ELF 输出、binary sha256、
+health 响应与 API 响应原文。
+
+**`*-build` 4 项仍 BLOCKED**：它们标为 `environment: native`，native 必须
+搭配 native_runtime，交叉构建不是 native 运行——上轮的结论不变。
+
+M7 从 0/46 → **4/42**。累计 `PASS_LOCAL 626 / BLOCKED 208 / 834`。
+
+M7 剩余 42 项仍需真实 Linux 主机的安装/升级/恢复路径与 systemd——容器 smoke
+不能替代（合同原文："不能只交叉构建"已满足，但安装路径仍未验证）。
