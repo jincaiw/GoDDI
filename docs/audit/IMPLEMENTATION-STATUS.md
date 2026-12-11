@@ -6231,3 +6231,22 @@ R10-008 断言："已观察失联且未提交拒绝；已提交对账、不回�
 
 **剩余机会**：M4 剩 10（2 项无评审要求）、M5 剩 10（**仅 R9-015 一项**无评审
 要求）。M4/M5 将在下一轮后基本穷尽。
+
+## 1im19. V3.8 提交前不激活、提交后对账不回退（R9-015 认领，无新增代码）（2026-12-12，任务 task/v38-local-complete）
+
+R9-015 断言："提交前不激活；提交后对账，不回退"。
+
+**两部分都有既有测试，本轮引用认领**：
+- **提交前不激活**：`TestADraftIsNotVisibleAsTheLiveConfiguration`（草稿不作为
+  生效配置可见）、`TestAFailedValidationDoesNotLetTheCutThrough`（校验失败的
+  草稿无法放行）、`TestPublish_DryRunStoresNothingAndConsumesNoRevision`
+  （dry-run 不落库也不消耗修订号）
+- **提交后对账、不回退**：`TestPublish_IdempotentReplayReturnsSameRevision`
+  （重放返回同一修订而非重新编号）、`TestPullerApplyAndWatermarkAreAtomic`
+  （快照与水印同一事务，崩溃只会留下旧态或新态，不会留下要回滚的半应用态）
+
+**认领**：R9-015::main（M5 由 32/10 → **33/9**）。
+累计 `PASS_LOCAL 649 / BLOCKED 185 / 834`。
+
+**M4/M5 无评审要求项已基本穷尽**：M4 剩 MAC-010（语义不明）与 R10-007
+（引用了产品不存在的 `permissionPolicy`）；M5 剩余全部为 `REVIEW_REQUIRED`。

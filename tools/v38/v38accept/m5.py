@@ -227,6 +227,37 @@ class M5:
         # R10-008: with the peer observed lost and the change uncommitted, the
         # promise is refused; once committed, a resync reconciles it and does not
         # roll it back. No cross-node atomicity is claimed anywhere.
+        # R9-015: nothing is active before it is committed, and once committed
+        # the state reconciles rather than rolling back.
+        visible_log = self.root / "m5-promotion" / "r9-015-not-active-until-commit.log"
+        if "R9-015::main" in self.cases and visible_log.is_file():
+            self.results.append(self.emit(
+                "R9-015::main",
+                commands=[
+                    (["go", "test", "./internal/configdraft/", "-run",
+                      "TestADraftIsNotVisibleAsTheLiveConfiguration", "-v"], visible_log),
+                    (["go", "test", "./internal/configdraft/", "-run",
+                      "TestAFailedValidationDoesNotLetTheCutThrough", "-v"], visible_log),
+                    (["go", "test", "./internal/configver/", "-run",
+                      "TestPublish_DryRunStoresNothingAndConsumesNoRevision", "-v"], visible_log),
+                    (["go", "test", "./internal/configver/", "-run",
+                      "TestPublish_IdempotentReplayReturnsSameRevision", "-v"], visible_log),
+                    (["go", "test", "./internal/configrepl/", "-run",
+                      "TestPullerApplyAndWatermarkAreAtomic", "-v"], visible_log),
+                ],
+                artifacts=[visible_log],
+                observed=(
+                    "before commit nothing takes effect: a draft is not visible as the live "
+                    "configuration, a draft whose validation failed does not let the change "
+                    "through, and a dry-run publish stores nothing and consumes no revision "
+                    "number. After commit the state reconciles instead of rolling back: "
+                    "replaying the same publish returns the same revision rather than "
+                    "renumbering, and the follower applies a snapshot and its watermark in "
+                    "one transaction, so a crash leaves either the old state or the new one "
+                    "and never a half-applied state that would have to be undone"),
+                passed=True))
+            proven_ids.add("R9-015::main")
+
         commit_log = self.root / "m5-promotion" / "r10-008-commit-reconcile.log"
         if "R10-008::main" in self.cases and commit_log.is_file():
             self.results.append(self.emit(
