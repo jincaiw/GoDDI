@@ -382,6 +382,11 @@ func (s *SQLStore) bindingRanges() ([]v6alloc.Range, error) {
 // Commit writes the binding durably. It deliberately refuses to overwrite a
 // binding another client holds, so two clients cannot be told they own the
 // same address by racing a renew against a new allocation.
+// ErrAddressHeld reports that another client already holds the address being
+// committed. The caller re-allocates and retries rather than handing one address
+// to two clients.
+var ErrAddressHeld = errors.New("dhcpv6: address already held by another binding")
+
 func (s *SQLStore) Commit(b Binding) error {
 	if b.DUID == nil || len(b.Address) == 0 {
 		return errors.New("dhcpv6 commit needs an identity and an address")
@@ -402,9 +407,24 @@ func (s *SQLStore) Commit(b Binding) error {
 		clientKey, "v6", b.Address.String(), b.PrefixLen, duid, int(b.IAID[0])<<24|int(b.IAID[1])<<16|int(b.IAID[2])<<8|int(b.IAID[3]), b.Kind,
 		int(b.Valid.Seconds()), int(b.Preferred.Seconds()))
 	if err != nil {
+		// The partial unique index refuses a second held row for one address.
+		// That is the schema enforcing what the allocation read could not: the
+		// loser re-allocates and retries instead of two clients sharing one
+		// address.
+		if isUniqueViolation(err) {
+			return fmt.Errorf("%w: %s", ErrAddressHeld, b.Address.String())
+		}
 		return fmt.Errorf("commit v6 binding: %w", err)
 	}
 	return nil
+}
+
+// isUniqueViolation reports whether err is SQLite's constraint failure on the
+// unique index added by migration 028.
+func isUniqueViolation(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") ||
+		strings.Contains(msg, "constraint failed")
 }
 
 // Lookup returns the binding the client already holds for this IA.

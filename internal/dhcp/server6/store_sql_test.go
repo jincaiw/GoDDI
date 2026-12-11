@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jincaiw/GoDDI/internal/dataplane"
+	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 )
 
@@ -107,18 +109,22 @@ func applyControlMigrations(t *testing.T, db *sql.DB) {
 
 func applyDataplaneMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	for _, stmt := range []string{
-		`CREATE TABLE dhcp_v6_bindings (
-			id TEXT PRIMARY KEY, scope_id TEXT, address TEXT, prefix_len INTEGER,
-			duid TEXT, iaid INTEGER, ia_kind TEXT, lease_start DATETIME,
-			valid_end DATETIME, preferred_end DATETIME, status TEXT, generation INTEGER)`,
-		`CREATE TABLE resource_hold (hold_id TEXT PRIMARY KEY, space_id TEXT, family INTEGER,
-			lo BLOB, hi BLOB, binding_id TEXT, safe_reuse_ms INTEGER, revision INTEGER)`,
-		`CREATE TABLE ipam_addresses (id TEXT PRIMARY KEY, ip_address TEXT, status TEXT)`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatal(err)
-		}
+	applyRealDataplaneMigrations(t, db)
+}
+
+// applyRealDataplaneMigrations runs the migrations the dataplane store ships,
+// rather than a hand-written subset: a fixture that invents its own schema keeps
+// passing after a migration changes, which is exactly how a uniqueness
+// constraint went missing here.
+func applyRealDataplaneMigrations(t *testing.T, db *sql.DB) {
+	t.Helper()
+	goose.SetBaseFS(dataplane.Migrations())
+	defer goose.SetBaseFS(nil)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatalf("set dialect: %v", err)
+	}
+	if err := goose.Up(db, "."); err != nil {
+		t.Fatalf("apply dataplane migrations: %v", err)
 	}
 }
 
@@ -200,7 +206,13 @@ func TestExclusionsStaticsAndHoldsAreNotCandidates(t *testing.T) {
 		VALUES ('ex1', 'pool-na', '2001:db8:1::10', '2001:db8:1::11')`); err != nil {
 		t.Fatal(err)
 	}
-	// .12 is statically assigned in IPAM.
+	// .12 is statically assigned in IPAM. The dataplane migrations do not ship
+	// an ipam_addresses table -- staticRanges treats its absence as "no IPAM in
+	// this deployment" -- so a deployment that has one carries it separately,
+	// which is what this test models.
+	if _, err := dataplane.Exec(`CREATE TABLE ipam_addresses (id TEXT PRIMARY KEY, ip_address TEXT, status TEXT)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := dataplane.Exec(`
 		INSERT INTO ipam_addresses (id, ip_address, status)
 		VALUES ('a1', '2001:db8:1::12', 'static')`); err != nil {

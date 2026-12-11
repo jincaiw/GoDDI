@@ -6652,3 +6652,30 @@ SQLite 路径有 `(scope_id, ip_address)` 部分唯一索引保护，内存路�
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
 
 剩余 3 个 HIGH（H4 v6 唯一性、H5 范围重叠、H6 hold 模型）。
+
+## 1im37. V3.8 DHCPv6 同址双提交（H4）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 核心审查的第 4 个 HIGH。
+
+**缺口**：`dhcp_v6_bindings` 的唯一性只在 `id`（DUID+IAID，客户端**自己的**
+行）上。两个客户端竞争 REQUEST 同一地址时都读到同一 taken 集合并都提交——
+schema 层没有任何东西反对。代码注释声称"拒绝覆盖其他客户端持有的绑定"，
+但 schema 与语句都没实现它。
+
+**修复**：
+1. 迁移 028 加部分唯一索引 `(scope_id, address, prefix_len) WHERE status IN
+   ('active','offered')`——已持有地址在数据库层唯一
+2. `Commit` 把唯一约束失败映射为 `ErrAddressHeld`，调用方可重分配重试
+3. 持有者续自己的行不受影响；`released` 状态释放地址后可被再次认领
+
+**回归测试** `TestCommitRefusesASecondHeldBindingOnOneAddress`：
+第二客户端同址提交 → ErrAddressHeld；持有者续自身 → 成功；
+释放后再认领 → 成功。
+
+**过程中的重要发现**：server6 测试夹具是**手写的 schema 副本**，缺 028 索引，
+导致第二提交静默成功——这正是"夹具自造 schema 会在迁移演进后继续假通过"的
+又一次实例（与 M3 轮同型）。已改为**运行 dataplane 真实迁移**。随后发现
+`ipam_addresses` 从不在 dataplane 迁移中（生产里该表可能不存在，
+`staticRanges` 静默忽略），排除测试改为自建所需表并注明。
+
+全量 `go test ./...` 无 FAIL；`internal/database` 迁移契约测试通过；vet 干净。
