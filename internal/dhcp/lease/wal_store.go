@@ -364,10 +364,31 @@ func (s *WALLeaseStore) GetLeaseByMAC(mac string) (*Lease, error) {
 	return l, nil
 }
 
-// FencedStatusOf reports the IPAM fence on an address. The WAL store keeps its
-// leases in memory and in the log, and holds no IPAM projection, so nothing is
-// fenced from its point of view.
-func (s *WALLeaseStore) FencedStatusOf(string) (string, error) { return "", nil }
+// FencedStatusOf reports the IPAM fence on an address.
+//
+// The WAL store keeps its leases in memory and in the log, but it still holds the
+// database handle the projection is written to, so the fence is answered from the
+// same table the SQLite store reads. Returning "" unconditionally would have made
+// the fence silently absent for every deployment that chooses the event-sourced
+// store, which is a supported configuration.
+func (s *WALLeaseStore) FencedStatusOf(ip string) (string, error) {
+	if s.db == nil {
+		return "", nil
+	}
+	var one int
+	if err := s.db.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses'`).Scan(&one); err != nil || one != 1 {
+		return "", nil
+	}
+	var status string
+	err := s.db.QueryRow(`SELECT status FROM ipam_fenced_addresses WHERE ip_address = ?`, ip).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the IPAM fence for %s: %w", ip, err)
+	}
+	return status, nil
+}
 
 func (s *WALLeaseStore) GetHeldLeaseByIP(ip string) (*Lease, error) {
 	if held, ok := s.heldIn(ip, LeaseStatusActive, LeaseStatusOffered); ok {
