@@ -46,22 +46,36 @@ func ParseTrustAnchor(spec string) (TrustAnchor, error) {
 		return TrustAnchor{}, fmt.Errorf("trust anchor %q: the public key is empty", spec)
 	}
 
-	key := &dns.DNSKEY{
-		Hdr: dns.RR_Header{
-			Name: dns.Fqdn(zone), Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 3600,
-		},
-		// 257 is a key-signing key, which is what an anchor is. The flag does
-		// not participate in the signature check, but a DNSKEY presented with
-		// the wrong role is a mistake worth surfacing at the tag comparison.
-		Flags: 257, Protocol: 3, Algorithm: uint8(alg), PublicKey: pub,
+	// The tag is computed over the key with its role flags, so the same key
+	// material yields a different tag as a KSK (257) than as a ZSK (256). A
+	// deployed zone signs its data with the ZSK and publishes the KSK, and an
+	// operator may anchor either, so both roles are tried -- but the tag still
+	// has to match one of them, which is what keeps a mismatched paste from
+	// quietly leaving the resolver unvalidating.
+	makeKey := func(flags uint16) *dns.DNSKEY {
+		return &dns.DNSKEY{
+			Hdr: dns.RR_Header{
+				Name: dns.Fqdn(zone), Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 3600,
+			},
+			Flags: flags, Protocol: 3, Algorithm: uint8(alg), PublicKey: pub,
+		}
 	}
-	// Verify the operator pasted a tag that matches the key they pasted. A
-	// mismatch would make every signature from that key look untrusted, and the
-	// resolver would quietly stay insecure.
-	if got := key.KeyTag(); got != uint16(tag) {
+	const (
+		flagKSK = 257
+		flagZSK = 256
+	)
+	var key *dns.DNSKEY
+	for _, flags := range []uint16{flagKSK, flagZSK} {
+		candidate := makeKey(flags)
+		if candidate.KeyTag() == uint16(tag) {
+			key = candidate
+			break
+		}
+	}
+	if key == nil {
 		return TrustAnchor{}, fmt.Errorf(
-			"trust anchor %q: the key's tag is %d, not the %d given; the tag and the key do not belong together",
-			spec, got, tag)
+			"trust anchor %q: the key material yields tag %d as a KSK and %d as a ZSK, neither is the %d given; the tag and the key do not belong together",
+			spec, makeKey(flagKSK).KeyTag(), makeKey(flagZSK).KeyTag(), tag)
 	}
 	return TrustAnchor{
 		Zone: dns.Fqdn(zone), KeyTag: uint16(tag), Alg: uint8(alg), DNSKEY: key,
