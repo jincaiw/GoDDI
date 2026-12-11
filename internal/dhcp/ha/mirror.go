@@ -297,10 +297,14 @@ func (m *Mirror) mayAutoPromote() bool {
 	// the partition the tie-break exists for.
 	_, _, peer := m.link.snapshot()
 	if peer.Priority == 0 {
-		// The peer is an older build that does not send its priority, or has
-		// never spoken. A positive local priority is the operator's statement,
-		// so it is honoured; the epoch/fence checks still guard the result.
-		return true
+		// The peer has never announced a priority -- an older build, or a pair
+		// that has never completed a handshake. There is nothing to compare, and
+		// guessing is how both nodes promote at once: two standbys that have
+		// never reached each other are in exactly the same position, so both
+		// would decide they are the marked one. Automatic promotion therefore
+		// needs the peer to have spoken at least once; without that an operator
+		// promotes explicitly, which is a decision, not a race.
+		return false
 	}
 	return m.cfg.Priority > peer.Priority
 }

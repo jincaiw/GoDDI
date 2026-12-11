@@ -38,6 +38,10 @@ func TestARefusedPromotionKeepsTryingRatherThanGivingUpOrForcing(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The peer spoke before it went silent; without that the unknown-priority
+	// rule refuses promotion outright, which is a different case.
+	m.link.markUp(Watermarks{NodeID: "peer", Role: "primary", Epoch: 1, Priority: 1})
+
 	var mu sync.Mutex
 	calls := 0
 	// The first attempt is refused, as it is when the peer turns out to have
@@ -90,6 +94,7 @@ func TestWithoutOptInALongOutageNeverPromotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.link.markUp(Watermarks{NodeID: "peer", Role: "primary", Epoch: 1, Priority: 1})
 	promoted := 0
 	m.SetAutoPromote(func() bool { promoted++; return true })
 

@@ -654,6 +654,7 @@ func (r *Replicator) handshake(conn net.Conn) (Watermarks, error) {
 			AckedSeq:        r.AckedSeq(),
 			FactsAppliedSeq: factsSeq,
 			FactsAckedSeq:   r.FactsAckedSeq(),
+			Priority:        r.cfg.Priority,
 		},
 	}); err != nil {
 		return Watermarks{}, err

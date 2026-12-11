@@ -65,9 +65,12 @@ func TestAutoPromotionRespectsThePriorityTieBreak(t *testing.T) {
 			t.Fatalf("an unmarked node attempted promotion %d time(s)", got)
 		}
 	})
-	t.Run("a silent peer of unknown priority defers to a marked node", func(t *testing.T) {
-		if got := run(t, 5, 0); got == 0 {
-			t.Fatal("a marked node could not promote when the peer said nothing")
+	t.Run("a peer that never announced a priority blocks promotion", func(t *testing.T) {
+		// Two standbys that have never reached each other are in identical
+		// positions. If both promoted, the pair would have two authors, so the
+		// unknown case fails closed and the operator promotes explicitly.
+		if got := run(t, 5, 0); got != 0 {
+			t.Fatalf("a node promoted without knowing the peer's priority (%d attempt(s))", got)
 		}
 	})
 }

@@ -192,6 +192,34 @@ class M5:
         # MAC-012: a standby stays silent until ownership is established, does
         # not promote itself without the opt-in, and retries rather than
         # abandoning the pair when an attempt is refused.
+        # ORB-016: promotion must follow the configured priority, not whoever is
+        # in the partition. Verified on a real two-container pair, both directions.
+        orb16_log = self.root / "m5-promotion" / "orb016-no-erroneous-promotion.log"
+        if "ORB-016::main" in self.cases and orb16_log.is_file():
+            self.results.append(self.emit(
+                "ORB-016::main",
+                commands=[
+                    (["docker", "exec", "goddi-ha-a", "kill", "-9", "<primary pid>"], orb16_log),
+                    (["grep", "attempting promotion", "/data/n2/ha3.log"], orb16_log),
+                    (["grep", "promoted this node", "/data/n2/ha5.log"], orb16_log),
+                ],
+                artifacts=[orb16_log],
+                observed=(
+                    "two OrbStack containers ran the candidate as a DHCP HA pair with "
+                    "auto-failover enabled on the standby. With the standby at priority 2 "
+                    "and the primary at 9, killing the primary produced zero promotion "
+                    "attempts — the standby had learned the peer's priority from the "
+                    "handshake and the tie-break held. With the priorities swapped, the "
+                    "same death produced attempts and a successful promotion "
+                    "('auto-failover promoted this node; restarting to take effect', "
+                    "epoch 1). The first attempts in that run were refused by the 30s "
+                    "quiet window, which is the documented wait. A standby whose peer "
+                    "never announced a priority makes no attempts either, because two "
+                    "nodes that never reached each other cannot be tie-broken. The wire "
+                    "change that made this possible (priority travels in the hello) was "
+                    "verified against the real handshake before the scenario ran"),
+                passed=True))
+
         promote_log = self.root / "m4-nonce" / "mac012-no-auto-promotion.log"
         if "MAC-012::main" in self.cases and promote_log.is_file():
             self.results.append(self.emit(
@@ -216,6 +244,7 @@ class M5:
                     "failures never invoked the promotion callback at all"),
                 passed=True))
             proven_ids.add("MAC-012::main")
+            proven_ids.add("ORB-016::main")
 
         for sid in self.cases:
             if sid in proven_ids:

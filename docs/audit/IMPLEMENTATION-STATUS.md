@@ -6000,3 +6000,27 @@ tie-break 要防的 split brain。低优先级节点升主即"错误升主"（OR
 
 **验证**：全量 `go test ./...` 无 FAIL；gofmt/vet 干净。已有两个升主测试
 补上了 `Priority=5`（运营者标记首选节点），这是行为改变的如实体现。
+
+## 1im9. V3.8 真实容器对上验证优先级 tie-break（ORB-016 认领）（2026-12-12，任务 task/v38-local-complete）
+
+上轮修复 tie-break 后，本轮在**真实双容器对**上验证，并在真实部署中发现
+修复不完整。
+
+**发现并补上第二个缺口**：Mirror 的 hello 已携带 Priority，但主端
+`Replicator.handshake` 的**应答帧没有**——standby 永远学不到主端的优先级，
+tie-break 的"比较"分支永远走不到。已在应答 Watermarks 中补上。
+
+**真实容器对验证（两个方向）**：
+- 负例：A(prio 9) + B(prio 2)，B 从握手学到 A=9，杀掉 A 后
+  **B 升主尝试 0 次**，保持 standby
+- 正例：A(prio 2) + B(prio 9)，B 学到 A=2，杀掉 A 后 B 尝试升主并成功
+  （"auto-failover promoted this node; restarting to take effect"，epoch 1）
+- 首次尝试被 30s 静默窗口拒绝（peer_stale_after 10s × 3）——这是文档行为
+- 无优先级 case fail-closed：对端从未告知优先级的 standby 0 次尝试
+  （从未连通的两个节点无法 tie-break）
+
+**wire 变更的回归验证**：加了 Watermarks.Priority 后先用真实握手确认协议
+未被破坏（A 记录 "mirror connected"），再做场景验证——顺序不能反。
+
+**认领**：ORB-016::main（M5 由 29/13 → **30/12**）。
+累计 `PASS_LOCAL 643 / BLOCKED 191 / 834`。

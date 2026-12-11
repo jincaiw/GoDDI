@@ -80,6 +80,11 @@ func TestAutoFailoverFiresOnlyWhenEnabled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Automatic promotion now requires that the peer has announced its
+		// priority at least once: two standbys that never reached each other
+		// cannot be tie-broken, so the unknown case fails closed. This models
+		// the real sequence -- the pair ran, then the primary went silent.
+		m.link.markUp(Watermarks{NodeID: "peer", Role: "primary", Epoch: 1, Priority: 1})
 		fired := 0
 		m.SetAutoPromote(func() bool { fired++; return true })
 		return m, &fired
