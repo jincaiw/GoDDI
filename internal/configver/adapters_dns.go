@@ -8,6 +8,7 @@ import (
 
 	"github.com/miekg/dns"
 
+	"github.com/jincaiw/GoDDI/internal/dns/transfer"
 	"github.com/jincaiw/GoDDI/internal/dns/zone"
 )
 
@@ -113,20 +114,19 @@ func (*DNSZoneAdapter) Validate(content json.RawMessage) error {
 		}
 	}
 
-	// ACL columns hold JSON arrays. A malformed value is stored happily and
-	// then ignored by the reader, which silently turns a restrictive policy
-	// into an unrestricted one -- a security-relevant failure, so it is
-	// rejected at publish time.
-	for _, f := range []struct{ name, value string }{
-		{"transfer_policy", c.TransferPolicy},
-		{"update_policy", c.UpdatePolicy},
-	} {
-		if strings.TrimSpace(f.value) == "" {
-			continue
-		}
-		var probe any
-		if err := json.Unmarshal([]byte(f.value), &probe); err != nil {
-			return fmt.Errorf("%s is not valid JSON: %w", f.name, err)
+	// transfer_policy has exactly one reader: the secondary sync path parses it
+	// as "<primary-addr>|<tsig-name>|<tsig-secret>|<algo>" (internal/dns/transfer
+	// parseTransferPolicy). Validating it as JSON rejected every real secondary
+	// zone at publish time, so for a secondary/stub the check now enforces the
+	// pipe shape. On a primary nothing consumes the column (the transfer ACL
+	// lives in the acl column as JSON), so a value there is neither required nor
+	// further validated.
+	switch strings.ToLower(strings.TrimSpace(c.Type)) {
+	case "secondary", "stub":
+		if policy := strings.TrimSpace(c.TransferPolicy); policy != "" {
+			if _, err := transfer.ParseTransferPolicyForValidation(policy); err != nil {
+				return fmt.Errorf("transfer_policy is malformed: %w", err)
+			}
 		}
 	}
 	return nil

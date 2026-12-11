@@ -143,6 +143,17 @@ func parsePrimaryAddress(raw string) (addr string, useTLS, insecure bool, err er
 // credentials from a zone's transfer_policy field. A policy without TSIG
 // fields is considered insecure and yields a non-nil error so that
 // SyncFromPrimary can fail closed.
+// ParseTransferPolicyForValidation exposes the transfer_policy shape check so
+// the configuration adapter can reject a malformed policy at publish time
+// instead of at the first failed sync. It performs no I/O.
+func ParseTransferPolicyForValidation(policy string) (string, error) {
+	cfg, err := parseTransferPolicy(policy)
+	if err != nil {
+		return "", err
+	}
+	return cfg.primaryAddr, nil
+}
+
 func parseTransferPolicy(policy string) (*transferTSIGConfig, error) {
 	policy = strings.TrimSpace(policy)
 	if policy == "" {

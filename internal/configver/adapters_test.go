@@ -231,12 +231,16 @@ func TestDNSZoneAdapter_Validate(t *testing.T) {
 		// huge positive value on the wire.
 		{"negative refresh", zoneContent(t, func(c *DNSZoneContent) { c.Refresh = -1 }), true},
 		{"negative ttl", zoneContent(t, func(c *DNSZoneContent) { c.DefaultTTL = -5 }), true},
-		// A malformed ACL is ignored by the reader, which silently turns a
-		// restrictive policy into an unrestricted one.
-		{"malformed transfer policy", zoneContent(t, func(c *DNSZoneContent) { c.TransferPolicy = "{not json" }), true},
+		// transfer_policy is the pipe-delimited policy the transfer package
+		// reads (addr|tsig-name|tsig-secret|algo), not JSON: a JSON-shaped
+		// value once made every real secondary zone fail its first sync.
+		{"malformed transfer policy", zoneContent(t, func(c *DNSZoneContent) {
+			c.Type = "secondary"
+			c.TransferPolicy = "{not json"
+		}), true},
 		{"valid", zoneContent(t, nil), false},
 		{"valid with acl", zoneContent(t, func(c *DNSZoneContent) {
-			c.TransferPolicy = `["192.0.2.0/24"]`
+			c.TransferPolicy = "192.0.2.1:53|xfr-key|c2VjcmV0|hmac-sha256"
 		}), false},
 	}
 

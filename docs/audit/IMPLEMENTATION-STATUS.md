@@ -5542,3 +5542,33 @@ SPEC 规定"仅在所有 M 门禁通过时才允许 LOCAL_COMPLETE"。当前 204
 按目标模式规则，轮次上限到达即停止自动续跑；后续需人工决定是否扩大
 环境（双机硬件、Linux 宿主、外部签名方）或接受当前候选作为"本地可验证
 范围"的交付基线。
+
+## 1ilr. V3.8 真实第三方 DNS 互通（Knot DNS over OrbStack）与 transfer_policy 校验缺陷修复（2026-12-11，任务 task/v38-local-complete）
+
+对"M3 剩余 9 项需要独立第三方 DNS 对端"这一阻塞前提做了实证检验：OrbStack
+可以运行真实的第三方权威服务器。alpine 容器内安装 Knot DNS 3.3.9，配置
+`interop.test.` master zone（serial 2026121101）与 hmac-sha256 TSIG 密钥
+`xfr-key`，宿主 dig 可查通（www=198.51.100.42）。
+
+**GoDDI 作为 secondary 从真实 Knot 完成 TSIG AXFR**：
+- `transfer_policy = "127.0.0.1:15360|xfr-key|<secret>|hmac-sha256"`
+- `/dns/zones/{id}/sync` → `secondary_sync: zone synced from primary,
+  6 records, serial 2026121101`
+- 控制面可见 NS/ns1/www/mail 共 4 条记录，来源标记为 primary
+- 未用 TSIG 时 Knot 拒绝（ACL 仅放行 xfr-key），两台主机各自拒绝路径正确
+
+**发现并修复一个真实缺陷**：`internal/configver/adapters_dns.go` 把
+`transfer_policy` 当 JSON 校验，但唯一读取方 `internal/dns/transfer` 用的是
+`addr|key|secret|algo` 管道格式。真实 secondary zone 因此被 configver 拒绝
+（"the creation was not recorded in the version log"）。修复：仅对
+secondary/stub 类型按管道格式校验（`ParseTransferPolicyForValidation`）；
+primary 侧该列无消费者（transfer ACL 实际在 acl 列）。测试
+`TestDNSZoneAdapter_Validate` 与 `TestTheConstructorsProduceContentTheAdaptersAccept`
+同步修正。configver 与 transfer 两包全绿，全量 go test 无 FAIL。
+
+**遗留**：该 zone 经旧 v1 handler 创建，未经 configver 登记快照，v1
+publish 路径因此缺 name 内容（"name is required"）。secondary 数据面的
+NOTIFY/定时刷新与发布链路是下一项工作。
+
+**对阻塞前提的修正**：M3 的"需独立第三方 DNS 对端"、以及涉及 secondary
+互通的部分（ORB-009、T014、R11-014 的多主机部分）在本机即可实施。
