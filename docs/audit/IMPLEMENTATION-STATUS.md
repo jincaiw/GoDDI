@@ -6271,3 +6271,27 @@ M4 27、M5 33、M6 410、M7 6、M8 0、M9 0）。
 按本会话的轮次节奏（每轮约 2–3 分钟推进），剩余 229 轮无法覆盖剩余约 70 小时。
 **除非会话持续远超轮次预算，M8 的 3 项 soak 在本目标周期内不会达到认领条件。**
 soak 进程继续运行，任何中断都会由 harness 如实记为失败。
+
+## 1im21. V3.8 soak harness 健康缺陷与端口冲突事故（2026-12-12，任务 task/v38-local-complete）
+
+**事故（我造成的）**：本轮跑浏览器回归时复用了 18080 端口——那正是 soak 服务器
+占用的端口。`lsof | kill` 杀掉了 soak 的被测服务，从 04:13:47 起连续 9 个样本
+`healthy=false`（connection refused）。损坏的样本归档在
+`m8-soak/incidents/run-20261212-port-collision/`。
+
+**事故暴露了 harness 的一个严重缺陷**：`unexpectedRestarts` 只在
+healthy→unhealthy→healthy 的往复中计数。**服务死掉后一直不恢复时该计数保持 0**，
+于是把采样窗口跑满、无 gap、无重启、无违规——**会判 passed=true，尽管被测服务
+死了大半窗口**。这正是"看起来通过、实际什么都没证明"的同一类问题。
+
+**修复**：summary 增加 `unhealthySamples` 与 `healthSatisfied`，
+`Passed` 要求每一类都满足——**任何一个不健康样本即失败**。
+验证：对一个不存在的端口跑 5 秒，得 `4 samples (4 unhealthy) … passed=false`，
+而 restarts 与 violations 仍为 0——证明新条件是唯一拦住它的东西。
+
+**重启**：soak 以专用端口 18555（DNS 15555）重启，独立 DB 与独立输出目录
+`m8-soak/s2`，40 个 used 地址 + 20 条记录 + 持续负载。此后浏览器回归固定用
+18080、soak 固定用 18555，不再共用。
+
+**说明**：旧的 121 分钟数据作废——其健康探针指向的服务已被替换，健康与不变量
+来自不同对象。这条如实记录，不把损坏数据算作已跑时长。

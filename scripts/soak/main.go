@@ -70,11 +70,14 @@ type summary struct {
 	MaxGapAllowedSeconds float64   `json:"maxSampleGapAllowedSeconds"`
 	UnexpectedRestarts   int       `json:"unexpectedRestarts"`
 	MaxRestartsAllowed   int       `json:"maxRestartsAllowed"`
+	UnhealthySamples     int       `json:"unhealthySamples"`
+	MaxUnhealthyAllowed  int       `json:"maxUnhealthySamplesAllowed"`
 	SafetyViolations     int       `json:"safetyViolations"`
 	MaxViolationsAllowed int       `json:"maxViolationsAllowed"`
 	DurationSatisfied    bool      `json:"durationSatisfied"`
 	GapSatisfied         bool      `json:"gapSatisfied"`
 	RestartsSatisfied    bool      `json:"restartsSatisfied"`
+	HealthSatisfied      bool      `json:"healthSatisfied"`
 	ViolationsSatisfied  bool      `json:"violationsSatisfied"`
 	Passed               bool      `json:"passed"`
 	Notes                []string  `json:"notes"`
@@ -159,6 +162,7 @@ func main() {
 		IntervalSeconds:      interval.Seconds(),
 		MaxGapAllowedSeconds: maxGap.Seconds(),
 		MaxRestartsAllowed:   0,
+		MaxUnhealthyAllowed:  0,
 		MaxViolationsAllowed: 0,
 	}
 
@@ -194,6 +198,9 @@ func main() {
 
 		body, healthy := probeHealth(*baseURL)
 		s.Healthy, s.HealthBody = healthy, body
+		if !healthy {
+			sum.UnhealthySamples++
+		}
 		// A deployment that goes from healthy to unhealthy and back is a
 		// restart as far as this evidence can tell, and an unexplained one is
 		// exactly what the invariant forbids.
@@ -246,8 +253,14 @@ finished:
 	sum.GapSatisfied = sum.MaxSampleGapSeconds <= sum.MaxGapAllowedSeconds
 	sum.RestartsSatisfied = sum.UnexpectedRestarts <= sum.MaxRestartsAllowed
 	sum.ViolationsSatisfied = sum.SafetyViolations <= sum.MaxViolationsAllowed
+	// A server that goes down and never comes back never trips the restart
+	// counter, because that counter watches healthy->unhealthy->healthy. Without
+	// this condition a soak whose subject died two minutes in but whose sampler
+	// kept running would report pass: the window was full, no gaps, no
+	// restarts, no violations. Every unhealthy sample is a failure.
+	sum.HealthSatisfied = sum.UnhealthySamples <= sum.MaxUnhealthyAllowed
 	sum.Passed = sum.DurationSatisfied && sum.GapSatisfied &&
-		sum.RestartsSatisfied && sum.ViolationsSatisfied
+		sum.RestartsSatisfied && sum.ViolationsSatisfied && sum.HealthSatisfied
 
 	body, err := json.MarshalIndent(sum, "", "  ")
 	if err != nil {
@@ -258,8 +271,8 @@ finished:
 		fmt.Fprintf(os.Stderr, "soak: write summary: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("soak: observed %.0fs of %.0fs, %d samples, max gap %.0fs, restarts %d, violations %d -> passed=%v\n",
-		sum.ObservedSeconds, sum.RequestedSeconds, sum.SampleCount,
+	fmt.Printf("soak: observed %.0fs of %.0fs, %d samples (%d unhealthy), max gap %.0fs, restarts %d, violations %d -> passed=%v\n",
+		sum.ObservedSeconds, sum.RequestedSeconds, sum.SampleCount, sum.UnhealthySamples,
 		sum.MaxSampleGapSeconds, sum.UnexpectedRestarts, sum.SafetyViolations, sum.Passed)
 	if !sum.Passed {
 		os.Exit(1)
