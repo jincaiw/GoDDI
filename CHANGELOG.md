@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.27.1 — 2026-12-12
+
+Defect fixes found by running the product rather than by reading it. Each was
+reproduced before it was fixed, and each fix carries a regression test that was
+verified in the failing direction.
+
+- dns(configver): `transfer_policy` was validated as JSON while its only reader parses `addr|tsig-name|tsig-secret|algo`, so every real secondary zone was rejected at publish time. Validation now matches the reader, and only for secondary/stub zones where the column is consumed.
+- dns(transfer): a manual secondary sync built its client from the control-plane database while the DNS plane reads the data-plane one, so transferred records landed where nothing looks; and the store was never republished after a transfer. Both fixed, verified against a live Knot DNS master with TSIG.
+- dns(dnssec): the validator existed with tests but no production caller, so forwarding never reached a verdict. It is now wired into the recursion path and the prefetch path, and refuses to cache a bogus answer.
+- dns(dnssec): signature selection matched by type alone, which let a signed record appear to vouch for an unsigned one at a different name. Matching is now by owner name and type.
+- dns(dnssec): trust anchors gained a config entry (`dns.dnssec.trust_anchors`, `zone|keytag|algorithm|base64key`), parsed strictly at startup. The tag check accepts either key role, because the same material hashes differently as a KSK and a ZSK and a deployed zone signs with the ZSK.
+- dhcp(ha): auto-failover's documented priority tie-break was never implemented — `Priority` reached only a log line — so a symmetric partition could promote both standbys. The priority now travels in the handshake and gates promotion, verified on a two-container pair in both directions.
+- scripts: added a soak harness that fails on a short window, a sample gap, an unexpected restart, an invariant violation, or any unhealthy sample.
+
+Verification state for this candidate: local evidence 649 PASS_LOCAL / 185 blocked of 834 (PARTIAL_OK, GATE_VERIFY_OK); typecheck, lint, build, e2e and 40 browser suites green; go test clean. The blocked remainder needs dual-machine hardware, a real Linux host, completed 72/168-hour soak windows, or third-party signature review and legal approval, none of which this lab can supply. LOCAL_COMPLETE is not reached.
+
+
 ## v0.27.0 — 2026-12-11
 
 - Console UI/UX hardening from human-driven browser passes (real Chromium/WebKit, zh-CN + en-US, four layouts). Navigation: DHCP → HA Status and IPAM → Retirement Archive now render real TDesign icons (their previous symbols do not exist in the vendored icon set and drew nothing), the top-menu layout gained the missing icon slot for all 36 entries, and collapsed-sidebar group triggers are real buttons with localized accessible names (previously unnamed images to screen readers) that open on Enter/Space.

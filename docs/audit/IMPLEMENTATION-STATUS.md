@@ -6295,3 +6295,20 @@ healthy→unhealthy→healthy 的往复中计数。**服务死掉后一直不恢
 
 **说明**：旧的 121 分钟数据作废——其健康探针指向的服务已被替换，健康与不变量
 来自不同对象。这条如实记录，不把损坏数据算作已跑时长。
+
+## 1im22. V3.8 v0.27.1 发布准备（2026-12-12，任务 task/v38-local-complete）
+
+自 v0.26.0/上游 v0.27.0 以来累计 **7 个真实缺陷修复**（均由运行产品而非通读代码
+发现，每个都有反向验证过的回归测试），因此准备补丁版本 **v0.27.1**：
+
+- 版本三联（`cmd/goddi/main.go`、`.github/workflows/ci.yml` 两处、
+  `docker-compose.yml`）同步至 v0.27.1，`TestTheCIBuildVersionMatchesTheBinary`
+  通过，`./dist/goddi version` 报告 `v0.27.1` / `Git Commit: 3accfb9c`
+- `CHANGELOG.md` 逐条记录 7 个修复（transfer_policy 校验、secondary sync 双缺陷、
+  DNSSEC 未接线、签名按类型误配、信任锚配置与角色、auto-failover tie-break、
+  soak harness），并**在条目里写明** 649/185 的诚实基线、LOCAL_COMPLETE 未达成
+  及其原因
+
+**未发布**：`git push` 仍不可达（GitHub 连续第三天 connection refused），
+且按 AGENTS.md 要求发布需 CI 全绿 + 人工批准。本地提交就绪，网络与批准具备后
+执行 `git push origin main && git tag v0.27.1 && git push origin v0.27.1`。
