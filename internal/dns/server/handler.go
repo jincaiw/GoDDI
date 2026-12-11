@@ -367,7 +367,12 @@ func (h *DNSHandler) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 
 	// Step 10: Cache the response. DO-bit responses are not cached: the
 	// entry would mix signed/unsigned answer variants for later lookups.
-	if h.server.cache != nil && !h.server.ecsCacheBypass() && !reqHasDO(req) {
+	// CD-bit responses are not cached either, and for a harder reason: CD=1
+	// means validation failed, so the answer in resp may be bogus. A cache hit
+	// is served without being validated again, so caching it would hand that
+	// bogus data to every later CD=0 client -- one CD=1 query would poison the
+	// cache for everyone.
+	if h.server.cache != nil && !h.server.ecsCacheBypass() && !reqHasDO(req) && !req.CheckingDisabled {
 		h.server.cache.Set(qname, qtype, resp)
 	}
 

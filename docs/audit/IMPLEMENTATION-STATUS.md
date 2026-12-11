@@ -6333,3 +6333,43 @@ RRL 禁用；RRL 超阈后每隔一个扣留（slip=2）；RRL key 区分不同�
 修复后通过——真实的回归防线。
 
 全量 `go test ./...` 无 FAIL；`go vet` 干净。
+
+## 1im24. V3.8 独立审查发现 2 个 HIGH 缺陷并修复（2026-12-12，任务 task/v38-local-complete）
+
+**用独立 agent 对本周期全部改动做了对抗性审查**（fresh context，只读，
+`origin/main..HEAD`），发现 **2 个 HIGH、1 个 MEDIUM**，全部确认并修复：
+
+**H1（HIGH）— 剥离 RRSIG 即可完全绕过校验**：
+`ValidateRRset` 把"无签名"判为 insecure（注释理由是"未签名区是合法的
+insecure"）——但那只对**锚定区之外**成立。锚定区内的应答被剥掉 RRSIG 后
+同样被判 insecure 并照常服务+缓存，正是 DNSSEC 要防的最廉价攻击。
+伪造 NXDOMAIN 同样绕过（空 answer 直接 insecure）。
+**修复**：`anchoredBelow` 判定 owner 是否在锚定区内；区内"无签名"与
+"无受信 key"均改判 bogus；区内**不可验证的存在性否认（空 answer）也判
+bogus**（本构建不校验 NSEC/NSEC3，无法区分真实否认与伪造否认）。
+锚定区外的未签名数据仍为 insecure。相应更新了 3 个既有测试（其旧假设正是
+被审查推翻的语义），并新增"锚定区内被剥离 → bogus、锚定区外未签名 →
+insecure"的显式断言。
+
+**H2（HIGH）— CD=1 成为共享缓存投毒原语**：CD=1 时 `AnswerPolicy.Apply`
+返回 serve=true（"尊重 CD"），handler 随后**把该 bogus 应答写入共享缓存**；
+缓存命中不再校验，之后所有 CD=0 客户端都会收到它。攻击者只需发一个 CD=1
+查询 + 一次注入。
+**修复**：Step 10 的缓存条件加 `!req.CheckingDisabled`——CD=1 标记的就是
+"校验失败"，这类应答不得入缓存。新增回归测试：真实 handler + 假上游返回
+被剥离签名的应答，CD=1 客户端收到应答（尊重 CD）但缓存无条目、且不置 AD。
+
+**M1（MEDIUM）— Priority==0 语义混淆使既有部署静默失去自动升主**：
+`peer.Priority==0` 同时表示"旧版本未告知"与"明确配置为 0"，单侧配置的
+既有对（只给 standby 配优先级）会**永久**无法自动升主且无任何信号。
+**修复**：`linkHealth.announcedPriority()` 区分两者——对端完成过握手即视为
+"已宣告"，此时按数值比较（宣告 0 意味着本节点是被标记的，应升主）；
+从未宣告才 fail-closed。**等优先级均不升主**是 anti-split-brain 的故意设计，
+已在代码注释写明（审查指出其"defensible but undocumented"）。测试补上
+"单侧配置仍可升主"分支。
+
+**验证**：全量 `go test ./...` 无 FAIL；gofmt/vet 干净；HA 包全绿。
+
+**审查的元价值**：H1/H2 都在我自己写的测试里"通过"——因为我用的是诚实签名
+与诚实未签名的样本，从未构造"剥离签名的签名区"这种对抗样本。独立审查的
+对抗视角抓到了作者盲区。

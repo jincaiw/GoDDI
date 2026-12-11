@@ -54,11 +54,12 @@ const applyBatchLimit = 512
 // how recently it said anything. Both sides keep one; only the primary acts on
 // it, because only the primary has promises to withhold.
 type linkHealth struct {
-	mu       sync.Mutex
-	up       bool
-	lastSeen time.Time
-	peer     Watermarks
-	path     string
+	mu           sync.Mutex
+	up           bool
+	lastSeen     time.Time
+	peer         Watermarks
+	prioritySeen bool
+	path         string
 }
 
 // markPathUp records which peer path the current session uses, for status.
@@ -81,6 +82,12 @@ func (h *linkHealth) markUp(w Watermarks) {
 	h.up = true
 	h.lastSeen = time.Now()
 	h.peer = w
+	// A handshake carries the peer's configured priority, whatever it is. Once
+	// seen, it stays seen: a session that later fails does not un-say it, and
+	// treating "0 because the operator left it unset" as "never announced"
+	// would permanently disable auto-failover on a pair where only the standby
+	// was given a priority.
+	h.prioritySeen = true
 }
 
 // touch records that the peer said something, without changing what is known
@@ -129,6 +136,15 @@ func (h *linkHealth) snapshot() (bool, time.Time, Watermarks) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.up, h.lastSeen, h.peer
+}
+
+// announcedPriority reports whether the peer has completed a handshake and, if
+// so, what priority it last announced. The flag survives a failed session: a
+// link that goes down does not un-say what the peer told us.
+func (h *linkHealth) announcedPriority() (bool, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.prioritySeen, h.peer.Priority
 }
 
 // Mirror is the standby half of the pair.
@@ -295,18 +311,23 @@ func (m *Mirror) mayAutoPromote() bool {
 	// still up or not: a session that just failed does not erase what the peer
 	// told us, and forgetting it here would let the loser promote precisely in
 	// the partition the tie-break exists for.
-	_, _, peer := m.link.snapshot()
-	if peer.Priority == 0 {
-		// The peer has never announced a priority -- an older build, or a pair
-		// that has never completed a handshake. There is nothing to compare, and
-		// guessing is how both nodes promote at once: two standbys that have
-		// never reached each other are in exactly the same position, so both
-		// would decide they are the marked one. Automatic promotion therefore
-		// needs the peer to have spoken at least once; without that an operator
-		// promotes explicitly, which is a decision, not a race.
+	seen, peerPriority := m.link.announcedPriority()
+	if !seen {
+		// The peer has never completed a handshake with this node. There is
+		// nothing to compare, and guessing is how both nodes promote at once:
+		// two standbys that have never reached each other are in exactly the
+		// same position, so both would decide they are the marked one.
+		// Automatic promotion needs the peer to have spoken at least once;
+		// without that an operator promotes explicitly, which is a decision,
+		// not a race.
 		return false
 	}
-	return m.cfg.Priority > peer.Priority
+	// The peer has announced its priority, so a straight comparison is the
+	// documented rule. An announced 0 means the operator left the peer unset
+	// and this node is the marked one, so it promotes; equal priorities mean
+	// neither is entitled and neither promotes -- that is the anti-split-brain
+	// outcome, and it is deliberate.
+	return m.cfg.Priority > peerPriority
 }
 
 // SetAutoPromote installs the callback auto-failover invokes when this standby

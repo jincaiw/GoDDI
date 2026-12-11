@@ -95,13 +95,25 @@ func ValidateRRset(rrset []dns.RR, sigs []*dns.RRSIG, anchors []TrustAnchor, now
 	if len(rrset) == 0 {
 		return Result{State: StateInsecure, Reason: "no records to validate"}
 	}
-	if len(sigs) == 0 {
-		// No signature is not a failure: an unsigned zone is legitimately
-		// insecure. Claiming bogus here would break every unsigned domain.
-		return Result{State: StateInsecure, Reason: "no signature accompanies the RRset"}
-	}
+
+	// Whether this RRset sits inside a zone the operator anchored changes what
+	// "no signature" means. Under an anchored zone the data is supposed to be
+	// signed, so an answer that arrives without signatures is not an unsigned
+	// neighbour: it is data whose signatures were removed on the way here, and
+	// serving it would defeat the whole point of validating. Outside an anchored
+	// zone there is nothing to contradict, so unsigned stays insecure.
+	belowAnchor := anchoredBelow(rrset[0].Header().Name, anchors)
+
 	if len(anchors) == 0 {
 		return Result{State: StateInsecure, Reason: "no trust anchor, so nothing can be verified"}
+	}
+	if len(sigs) == 0 {
+		if belowAnchor {
+			return Result{State: StateBogus, Reason: fmt.Sprintf(
+				"no signature accompanies the RRset, and %s is below an anchored zone",
+				rrset[0].Header().Name)}
+		}
+		return Result{State: StateInsecure, Reason: "no signature accompanies the RRset"}
 	}
 
 	sig := sigs[0]
@@ -119,6 +131,11 @@ func ValidateRRset(rrset []dns.RR, sigs []*dns.RRSIG, anchors []TrustAnchor, now
 
 	key := findKey(anchors, sig)
 	if key == nil {
+		if belowAnchor {
+			return Result{State: StateBogus, Reason: fmt.Sprintf(
+				"no trusted key for tag %d algorithm %d, and %s is below an anchored zone",
+				sig.KeyTag, sig.Algorithm, rrset[0].Header().Name)}
+		}
 		// A signature by a key we do not trust is not proof of anything, but it
 		// is also not evidence of forgery: the zone may simply be signed by a
 		// key our anchors do not reach.
@@ -131,6 +148,19 @@ func ValidateRRset(rrset []dns.RR, sigs []*dns.RRSIG, anchors []TrustAnchor, now
 		return Result{State: StateBogus, Reason: fmt.Sprintf("signature does not verify: %v", err)}
 	}
 	return Result{State: StateSecure, Reason: "signature verifies against a trusted key"}
+}
+
+// anchoredBelow reports whether name equals or falls below one of the anchored
+// zones. Comparison is case-insensitive and suffix-based on the wire names,
+// which is how DNS delegation scopes a signature.
+func anchoredBelow(name string, anchors []TrustAnchor) bool {
+	owner := strings.ToLower(dns.Fqdn(name))
+	for _, a := range anchors {
+		if owner == a.Zone || strings.HasSuffix(owner, a.Zone) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateResponse validates every RRset in a response's answer section and
@@ -147,6 +177,16 @@ func ValidateRRset(rrset []dns.RR, sigs []*dns.RRSIG, anchors []TrustAnchor, now
 // secure would set AD on an answer nobody verified.
 func ValidateResponse(resp *dns.Msg, anchors []TrustAnchor, now time.Time) Result {
 	if resp == nil || len(resp.Answer) == 0 {
+		// An empty answer is NXDOMAIN or NODATA. This build does not validate
+		// NSEC/NSEC3 denial proofs, so an empty answer for a name below an
+		// anchored zone cannot be distinguished from a forged denial-of-existence
+		// -- the cheapest way to make a client believe a name is gone. Refuse
+		// rather than serve a denial that was never proven.
+		if resp != nil && len(resp.Question) > 0 && anchoredBelow(resp.Question[0].Name, anchors) {
+			return Result{State: StateBogus, Reason: fmt.Sprintf(
+				"denial of existence for %s cannot be verified below an anchored zone",
+				resp.Question[0].Name)}
+		}
 		return Result{State: StateInsecure, Reason: "response carries no answer records to validate"}
 	}
 	rrsets := RRsetsIn(resp.Answer)

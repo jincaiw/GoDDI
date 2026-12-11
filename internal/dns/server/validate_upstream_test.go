@@ -96,16 +96,32 @@ func TestValidateUpstreamDecidesTheThreeStates(t *testing.T) {
 		t.Fatalf("a tampered answer must be refused with SERVFAIL, serve=%v rcode=%d", serve, rcode)
 	}
 
+	// An answer for a name outside every anchored zone is genuinely unsigned:
+	// the resolver cannot judge it and must serve it with AD clear.
+	unsignedQ := new(dns.Msg)
+	unsignedQ.SetQuestion("plain.other.test.", dns.TypeA)
 	unsigned := new(dns.Msg)
-	unsigned.SetReply(req)
+	unsigned.SetReply(unsignedQ)
 	unsigned.Answer = []dns.RR{&dns.A{
-		Hdr: dns.RR_Header{Name: "www.up.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+		Hdr: dns.RR_Header{Name: "plain.other.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 		A:   []byte{192, 0, 2, 55},
 	}}
-	if serve, _ := s.validateUpstream(req, unsigned); !serve {
-		t.Fatalf("an unsigned answer is insecure, not refused")
+	if serve, _ := s.validateUpstream(unsignedQ, unsigned); !serve {
+		t.Fatalf("an unsigned answer outside the anchors is insecure, not refused")
 	}
 	if unsigned.AuthenticatedData {
 		t.Fatalf("an insecure answer must not carry AD")
+	}
+
+	// A signature-stripped answer for a name INSIDE the anchored zone is the
+	// downgrade an on-path attacker performs: bogus, refused, not served.
+	stripped := new(dns.Msg)
+	stripped.SetReply(req)
+	stripped.Answer = []dns.RR{&dns.A{
+		Hdr: dns.RR_Header{Name: "www.up.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+		A:   []byte{192, 0, 2, 55},
+	}}
+	if serve, rcode := s.validateUpstream(req, stripped); serve || rcode != dns.RcodeServerFailure {
+		t.Fatalf("a signature-stripped answer inside the anchor must be refused with SERVFAIL, serve=%v rcode=%d", serve, rcode)
 	}
 }

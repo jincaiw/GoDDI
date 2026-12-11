@@ -23,7 +23,7 @@ func TestAutoPromotionRespectsThePriorityTieBreak(t *testing.T) {
 	deadAddr := dead.Addr().String()
 	dead.Close()
 
-	run := func(t *testing.T, priority int, peerPriority int) int {
+	run := func(t *testing.T, priority int, peerPriority int, announce bool) int {
 		t.Helper()
 		c := testConfig(t, config.HARoleStandby)
 		c.PeerAddress = deadAddr
@@ -39,7 +39,7 @@ func TestAutoPromotionRespectsThePriorityTieBreak(t *testing.T) {
 		}
 		// The peer's priority is learned from its hello. Feeding it here stands
 		// in for a peer that said its number before the link died.
-		if peerPriority > 0 {
+		if announce {
 			m.link.markUp(Watermarks{NodeID: "peer", Role: "primary", Priority: peerPriority, Epoch: 1})
 		}
 		var calls atomic.Int64
@@ -51,25 +51,35 @@ func TestAutoPromotionRespectsThePriorityTieBreak(t *testing.T) {
 	}
 
 	t.Run("lower than the peer never promotes", func(t *testing.T) {
-		if got := run(t, 2, 5); got != 0 {
+		if got := run(t, 2, 5, true); got != 0 {
 			t.Fatalf("a node whose priority (2) is below the peer's (5) attempted promotion %d time(s)", got)
 		}
 	})
 	t.Run("higher than the peer promotes", func(t *testing.T) {
-		if got := run(t, 9, 5); got == 0 {
+		if got := run(t, 9, 5, true); got == 0 {
 			t.Fatal("the higher-priority node never attempted its promotion")
 		}
 	})
 	t.Run("zero priority never promotes even with the peer gone", func(t *testing.T) {
-		if got := run(t, 0, 0); got != 0 {
+		if got := run(t, 0, 0, true); got != 0 {
 			t.Fatalf("an unmarked node attempted promotion %d time(s)", got)
 		}
 	})
+	t.Run("a one-sided priority still promotes once the peer has spoken", func(t *testing.T) {
+		// The operator marked only the standby (priority 5) and left the
+		// primary unset (announced 0). "Higher wins" means this node promotes:
+		// reading the announced 0 as "never announced" would disable
+		// auto-failover on this pair forever, silently.
+		if got := run(t, 5, 0, true); got == 0 {
+			t.Fatal("a marked node could not promote when the peer announced 0")
+		}
+	})
+
 	t.Run("a peer that never announced a priority blocks promotion", func(t *testing.T) {
 		// Two standbys that have never reached each other are in identical
 		// positions. If both promoted, the pair would have two authors, so the
 		// unknown case fails closed and the operator promotes explicitly.
-		if got := run(t, 5, 0); got != 0 {
+		if got := run(t, 5, 0, false); got != 0 {
 			t.Fatalf("a node promoted without knowing the peer's priority (%d attempt(s))", got)
 		}
 	})
