@@ -6391,3 +6391,18 @@ insecure"的显式断言。
 （含都为 0）双方都不升主是故意的 anti-split-brain""从未握手则 fail-closed"。
 
 全量 `go test ./...` 无 FAIL；gofmt/vet 干净。
+
+## 1im26. V3.8 出站 HTTPS 被环境拦截的诊断（2026-12-12，任务 task/v38-local-complete）
+
+连续多轮"GitHub 不可达"的准确原因是**环境拦截出站 HTTPS**，不是 GitHub 故障：
+- `github.com` 解析到 **198.18.0.76**，这是 RFC 2544 保留的基准测试网段
+  (198.18.0.0/15)，不是 GitHub 的真实地址——DNS 被本地代理/拦截改写
+- `https://github.com`、`https://api.github.com`、`https://example.com`
+  **全部返回 HTTP 000**（TLS 无法建立）
+- 而 ICMP 可达（ping 8.8.8.8 正常）、DNS 解析瞬时返回
+
+结论：**本环境无法 push，也无法访问任何 HTTPS 站点**。34 个本地提交因此滞留。
+应对：
+- 完整 bundle 备份已就绪 `.agents/v38/backup/pre-merge-20261212.bundle`
+  （`git bundle verify` 通过，记录完整历史）
+- 网络恢复后一条命令补齐：`git push origin main && git tag v0.27.1 && git push origin v0.27.1`
