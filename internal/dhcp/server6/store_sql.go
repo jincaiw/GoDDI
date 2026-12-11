@@ -347,9 +347,12 @@ func scanRanges(rows *sql.Rows) ([]v6alloc.Range, error) {
 
 // bindingRanges reads the claim set from the bindings table.
 func (s *SQLStore) bindingRanges() ([]v6alloc.Range, error) {
+	// 'conflict' is in the set on purpose: a declined address must stay out of
+	// the candidate pool, and this query is what decides that. Leaving it out
+	// re-offered the very address a client had just reported as in use.
 	rows, err := s.DB.Query(`
 		SELECT address, prefix_len FROM dhcp_v6_bindings
-		WHERE status IN ('active','offered')`)
+		WHERE status IN ('active','offered','conflict')`)
 	if err != nil {
 		return nil, fmt.Errorf("read v6 bindings: %w", err)
 	}
@@ -527,6 +530,24 @@ func (s *SQLStore) Release(duid []byte, iaid [4]byte, kind string) error {
 		int(iaid[0])<<24|int(iaid[1])<<16|int(iaid[2])<<8|int(iaid[3]), kind)
 	if err != nil {
 		return fmt.Errorf("release v6 binding: %w", err)
+	}
+	return nil
+}
+
+// Decline marks the binding conflict so the address is not offered again.
+//
+// The status set matters: bindingRanges treats only active and offered as taken,
+// so a 'released' row frees the address at once -- which is why treating a
+// DECLINE as a release re-created the decline loop. 'conflict' is outside that
+// set, so the address leaves the candidate pool.
+func (s *SQLStore) Decline(duid []byte, iaid [4]byte, kind string) error {
+	_, err := s.DB.Exec(`
+		UPDATE dhcp_v6_bindings SET status='conflict'
+		WHERE duid = ? AND iaid = ? AND ia_kind = ? AND status IN ('active','offered')`,
+		strings.ToUpper(fmt.Sprintf("%x", duid)),
+		int(iaid[0])<<24|int(iaid[1])<<16|int(iaid[2])<<8|int(iaid[3]), kind)
+	if err != nil {
+		return fmt.Errorf("decline v6 binding: %w", err)
 	}
 	return nil
 }

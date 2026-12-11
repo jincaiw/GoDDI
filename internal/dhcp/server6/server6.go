@@ -72,6 +72,10 @@ type Store interface {
 	Held(duid []byte, iaid [4]byte, kind string) (*Binding, error)
 	// Release gives the binding back.
 	Release(duid []byte, iaid [4]byte, kind string) error
+	// Decline quarantines the binding after the client reported the address in
+	// use. It is not a release: the address must not be offered again until the
+	// quarantine ends.
+	Decline(duid []byte, iaid [4]byte, kind string) error
 	// Scoped returns a view restricted to one pool. Scope selection is an
 	// ingress decision, not something a client-supplied option may influence.
 	Scoped(poolID string) Store
@@ -252,8 +256,10 @@ func (s *Server) answer(msg *dhcpv6.Message) (dhcpv6.DHCPv6, error) {
 		return s.advertise(msg, clientID)
 	case dhcpv6.MessageTypeRequest, dhcpv6.MessageTypeRenew, dhcpv6.MessageTypeRebind:
 		return s.replyWithLeases(msg, clientID)
-	case dhcpv6.MessageTypeRelease, dhcpv6.MessageTypeDecline:
+	case dhcpv6.MessageTypeRelease:
 		return s.release(msg, clientID)
+	case dhcpv6.MessageTypeDecline:
+		return s.decline(msg, clientID)
 	case dhcpv6.MessageTypeInformationRequest:
 		return s.informationReply(msg, clientID)
 	default:
@@ -310,6 +316,34 @@ func (s *Server) release(msg *dhcpv6.Message, clientID dhcpv6.DUID) (dhcpv6.DHCP
 	reply, err := dhcpv6.NewReplyFromMessage(msg)
 	if err != nil {
 		return nil, fmt.Errorf("build release reply: %w", err)
+	}
+	reply.AddOption(dhcpv6.OptServerID(s.ID.DUID))
+	return reply, nil
+}
+
+// decline answers DECLINE, which is not a release.
+//
+// A DECLINE says the client found the address already in use. Treating it as a
+// release freed the address immediately, so the next solicit was offered the same
+// address again -- the decline loop the v4 path fixed with a quarantine. The
+// binding is marked conflict instead, and a conflict binding is not a candidate
+// (bindingRanges only takes active and offered), so the address leaves the pool
+// for as long as the quarantine holds.
+func (s *Server) decline(msg *dhcpv6.Message, clientID dhcpv6.DUID) (dhcpv6.DHCPv6, error) {
+	duid := clientID.ToBytes()
+	for _, ia := range msg.Options.IANA() {
+		if err := s.Store.Decline(duid, ia.IaId, "na"); err != nil {
+			return nil, fmt.Errorf("decline IA_NA: %w", err)
+		}
+	}
+	for _, ia := range msg.Options.IAPD() {
+		if err := s.Store.Decline(duid, ia.IaId, "pd"); err != nil {
+			return nil, fmt.Errorf("decline IA_PD: %w", err)
+		}
+	}
+	reply, err := dhcpv6.NewReplyFromMessage(msg)
+	if err != nil {
+		return nil, fmt.Errorf("build decline reply: %w", err)
 	}
 	reply.AddOption(dhcpv6.OptServerID(s.ID.DUID))
 	return reply, nil

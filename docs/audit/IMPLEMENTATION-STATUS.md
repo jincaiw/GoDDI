@@ -6838,3 +6838,26 @@ lease 库。真正需要的路径是"control 读 → lease 写"，已按此重�
 marks as a gateway"。
 
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+## 1im44. V3.8 DHCPv6 DECLINE 被当作 RELEASE（M4）修复（2026-12-12，任务 task/v38-local-complete）
+
+**缺口**：`server6.go` 的 `case MessageTypeRelease, MessageTypeDecline` 让两者
+走同一 `release()`，都置 `status='released'`。DECLINE 的语义是"客户端发现该
+地址已被占用"，当作释放则**地址立刻回到候选池**，下一次 solicit 又发同一地址
+——v4 路径用隔离修掉的 DECLINE 循环在 v6 重现。
+
+**修复**：
+1. 拆分 `decline()`，Store 新增 `Decline`（置 `status='conflict'`）
+2. **`bindingRanges` 把 `conflict` 计入占用集**——这是关键一步：只改状态而
+   不改占用查询，地址仍会被再分配。**我的第一版正是漏了这一步，被测试抓到**
+   （"a declined address was offered again: 2001:db8:1::10"）。
+
+**回归测试两个**：
+- 单地址池中 DECLINE 后**本客户端与其他客户端都拿不到**该地址，且行状态为
+  `conflict`
+- **正对照**：RELEASE 后地址确实回到池中——证明两条路径真的不同，而非都拒绝
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+剩余 DHCP 审查 MEDIUM：M3（v6 hint 落排除区）、M5（v6 绑定永不过期）、
+M7（重复 DECLINE 不延长隔离）。

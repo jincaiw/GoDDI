@@ -18,6 +18,7 @@ type fakeStore struct {
 	held       map[string]*Binding
 	committed  []Binding
 	released   []string
+	declined   []string
 	noAddress  bool
 	noPrefix   bool
 	commitErr  error
@@ -68,6 +69,14 @@ func (f *fakeStore) Held(duid []byte, iaid [4]byte, kind string) (*Binding, erro
 func (f *fakeStore) Release(duid []byte, iaid [4]byte, kind string) error {
 	delete(f.held, key(duid, iaid, kind))
 	f.released = append(f.released, kind)
+	return nil
+}
+
+// Decline is not Release: the binding is quarantined, not given back, so the
+// address must not return to the candidate pool.
+func (f *fakeStore) Decline(duid []byte, iaid [4]byte, kind string) error {
+	delete(f.held, key(duid, iaid, kind))
+	f.declined = append(f.declined, kind)
 	return nil
 }
 
