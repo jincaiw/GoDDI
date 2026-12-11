@@ -5765,3 +5765,34 @@ harness。本轮补上：`scripts/soak`。
 锁在位，两个修复都已生效。
 
 **仍未认领任何 M8 项。**
+
+## 1im0. V3.8 真实双节点 ADR-0013 复制隔离（ORB-012 认领）（2026-12-12，任务 task/v38-local-complete）
+
+**推翻"双机 HA 需要双机硬件"的假设**：R6-023 的 localMethodOverride 明确写的是
+"双容器 kill 后隔离重启"——**双容器就是合同认可的本地方法**。OrbStack 两个
+alpine 容器运行当前候选（linux/arm64），组成真实 ADR-0013 author/follower 对。
+
+**搭建过程中的两个真实发现**：
+1. `ConfigAuthor` 没有对应的环境变量（`GODDI_CLUSTER_CONFIG_AUTHOR` 不存在），
+   只能通过 config.yaml 的 `config_author` 设置。用 env 传值被静默忽略，两个
+   节点都默认成了 author。改用容器内 config.yaml 解决。
+2. A 的快照端点 503 fail-closed——作者节点**也必须配置同一个
+   `config_replication_token`**，否则快照端点拒绝服务（这是正确的设计，
+   ADR-0013 明确要求 fail-closed）。
+
+**验证的完整场景**（ORB-012 的核心）：
+1. B 作为 follower 每 5s 从 A 拉取快照，healthy=true
+2. 在 A 创建 `ha.test.` 区 → 一个间隔后出现在 B（applied_rows=1）
+3. **断开网络链路**（docker network disconnect，双向）：
+   - A 继续服务客户端（区列表不变，author 角色不变）
+   - B 报 unhealthy，last_error 记录连接拒绝
+   - **B 拒绝写入（409 Conflict）且保持 follower 角色**——备静默不接管
+4. 恢复链路：B 自动 healthy、错误清零；A 新建的 `recovered.test.` 区
+   一个间隔内复制到 B
+
+**认领**：ORB-012::main（M4 由 17/20 → **18/19**）。
+累计 `PASS_LOCAL 635 / BLOCKED 199 / 834`。
+
+**注**：该子用例的 DHCP 部分（备应保持零 DHCP 输出）在本对中未覆盖
+（容器对未启用 DHCP），已按实测范围如实记录。ORB-013/014（持续围栏、
+围栏假成功）可在同一容器对上继续实施。

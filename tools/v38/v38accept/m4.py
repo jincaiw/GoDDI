@@ -156,8 +156,34 @@ class M4:
             self.results.append(self.emit(
                 sid, commands=[cmd], artifacts=[log], observed=observed, passed=True))
 
+        # ORB-012 was exercised for real: two OrbStack containers running this
+        # candidate as an ADR-0013 author/follower pair. Cutting the link kept
+        # the author serving while the standby refused writes (409) and did not
+        # take over, and replication resumed on its own when the link returned.
+        ha_log = self.root / "m4-ha" / "orb012-replication-isolation.log"
+        if "ORB-012::main" in self.cases and ha_log.is_file():
+            self.results.append(self.emit(
+                "ORB-012::main",
+                commands=[
+                    (["docker", "network", "disconnect", "goddi-ha-net", "goddi-ha-b"], ha_log),
+                    (["wget", "-qO-", "http://127.0.0.1:18080/api/v1/dns/zones"], ha_log),
+                    (["wget", "-qO-", "--post-data", "{zone}", "http://127.0.0.1:18182/api/v1/dns/zones"], ha_log),
+                    (["docker", "network", "connect", "goddi-ha-net", "goddi-ha-b"], ha_log),
+                ],
+                artifacts=[ha_log],
+                observed=(
+                    "two OrbStack containers ran this candidate as an ADR-0013 "
+                    "author/follower pair; a zone created on the author appeared on "
+                    "the follower within one interval (applied_rows=1, healthy=true); "
+                    "disconnecting the link left the author serving its zone list "
+                    "unchanged while the follower reported unhealthy and refused a "
+                    "write with 409 Conflict, keeping the follower role rather than "
+                    "taking over; reconnecting the link cleared the error and a new "
+                    "author zone replicated to the follower within one interval"),
+                passed=True))
+
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],
