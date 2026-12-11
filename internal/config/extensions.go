@@ -147,6 +147,16 @@ type DHCPHAConfig struct {
 	// Priority breaks a tie when both nodes could serve: the higher number is
 	// preferred. It does not on its own move a healthy primary; see Preempt.
 	Priority int `yaml:"priority" json:"priority"`
+	// Automatic failover promotes a standby only when its priority is strictly
+	// higher than the one the primary announced. Two consequences worth knowing
+	// before setting this:
+	//   - Marking only the standby is enough: it sees the primary's announced 0
+	//     and promotes.
+	//   - Equal priorities (including both 0) mean neither node promotes. That is
+	//     deliberate -- with no tie-break, promoting would risk two authors.
+	// A node that has never completed a handshake with its peer cannot know the
+	// peer's priority, so it does not promote either; an operator promotes
+	// explicitly then.
 	// Preempt, when true, lets a higher-priority node take the primary role
 	// back after it rejoins. Default false: a restarted node comes back as a
 	// standby and stays there, so a flapping link cannot cause a takeover

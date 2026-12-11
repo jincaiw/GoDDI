@@ -257,3 +257,44 @@ func TestValidateResponseNeverCallsAnEmptyAnswerSecure(t *testing.T) {
 		}
 	}
 }
+
+// L1: every signature is judged, not just the first. A rollover leaves two, and
+// an attacker can prepend a bad one -- an expired signature ahead of a good one
+// must not turn a secure answer into a refusal, and an untrusted one ahead of it
+// must not strip the AD bit.
+func TestASecondSignatureRescuesTheFirst(t *testing.T) {
+	rrset, sig, anchor, _ := signedFixture(t)
+	now := time.Now().UTC()
+
+	// A well-formed signature from the same (trusted) key but long expired, as a
+	// rollover would leave, or as an attacker would prepend.
+	expired := *sig
+	expired.Signature = sig.Signature
+	expired.Inception = uint32(now.Add(-48 * time.Hour).Unix())
+	expired.Expiration = uint32(now.Add(-24 * time.Hour).Unix())
+
+	r := ValidateRRset(rrset, []*dns.RRSIG{&expired, sig}, []TrustAnchor{anchor}, now)
+	if !r.Secure() {
+		t.Fatalf("a valid signature behind an expired one = %s (%s), want secure", r.State, r.Reason)
+	}
+
+	// A signature from a key the anchors do not trust, prepended: still secure
+	// because the trusted signature verifies.
+	unknown := *sig
+	unknown.KeyTag = sig.KeyTag + 1
+	r = ValidateRRset(rrset, []*dns.RRSIG{&unknown, sig}, []TrustAnchor{anchor}, now)
+	if !r.Secure() {
+		t.Fatalf("a valid signature behind an untrusted one = %s (%s), want secure", r.State, r.Reason)
+	}
+
+	// But if the ONLY trusted signature does not hold, the answer is bogus -- the
+	// rescue must not extend to ignoring a real failure.
+	forged := *sig
+	other := []dns.RR{&dns.A{Hdr: *rrset[0].Header(), A: []byte{203, 0, 113, 200}}}
+	_ = other
+	forged.Signature = "AAAA"
+	r = ValidateRRset(rrset, []*dns.RRSIG{&forged}, []TrustAnchor{anchor}, now)
+	if !r.Bogus() {
+		t.Fatalf("a tampered trusted signature = %s (%s), want bogus", r.State, r.Reason)
+	}
+}

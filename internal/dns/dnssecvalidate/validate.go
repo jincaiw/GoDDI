@@ -116,38 +116,53 @@ func ValidateRRset(rrset []dns.RR, sigs []*dns.RRSIG, anchors []TrustAnchor, now
 		return Result{State: StateInsecure, Reason: "no signature accompanies the RRset"}
 	}
 
-	sig := sigs[0]
-	// Time first. A signature that verifies but is outside its window is not a
-	// valid statement, and checking it after the cryptography would let an
-	// expired-but-well-formed signature through.
-	if !sig.ValidityPeriod(now) {
-		return Result{
-			State: StateBogus,
-			Reason: fmt.Sprintf("signature is outside its validity period: from %s to %s, now %s",
-				dns.TimeToString(sig.Inception), dns.TimeToString(sig.Expiration),
-				now.UTC().Format(time.RFC3339)),
+	// Every signature that covers this RRset is considered, not just the first.
+	// An RRset legitimately carries several during a key rollover, and an
+	// attacker can prepend a bogus one: judging only sigs[0] would let a single
+	// prepended expired signature turn a secure answer into a refusal, and a
+	// prepended untrusted one strip its AD. Any trusted signature that verifies
+	// is proof; a trusted signature that does not hold is a failure only when
+	// nothing else verifies.
+	var trustedFailure string
+	sawTrustedKey := false
+	for _, sig := range sigs {
+		key := findKey(anchors, sig)
+		if key == nil {
+			// A signature by a key we do not trust proves nothing and is not
+			// evidence of forgery: the zone may be signed by a key our anchors
+			// do not reach. Keep looking for one we do trust.
+			continue
 		}
+		sawTrustedKey = true
+		// Time first, and per-signature: an expired signature that verifies is
+		// still not a valid statement, but another signature may be current.
+		if !sig.ValidityPeriod(now) {
+			trustedFailure = fmt.Sprintf("signature from a trusted key is outside its validity period: from %s to %s, now %s",
+				dns.TimeToString(sig.Inception), dns.TimeToString(sig.Expiration),
+				now.UTC().Format(time.RFC3339))
+			continue
+		}
+		if err := sig.Verify(key, rrset); err != nil {
+			trustedFailure = fmt.Sprintf("signature from a trusted key does not verify: %v", err)
+			continue
+		}
+		return Result{State: StateSecure, Reason: "a trusted signature verifies"}
 	}
 
-	key := findKey(anchors, sig)
-	if key == nil {
-		if belowAnchor {
-			return Result{State: StateBogus, Reason: fmt.Sprintf(
-				"no trusted key for tag %d algorithm %d, and %s is below an anchored zone",
-				sig.KeyTag, sig.Algorithm, rrset[0].Header().Name)}
-		}
-		// A signature by a key we do not trust is not proof of anything, but it
-		// is also not evidence of forgery: the zone may simply be signed by a
-		// key our anchors do not reach.
-		return Result{
-			State:  StateInsecure,
-			Reason: fmt.Sprintf("no trusted key for tag %d algorithm %d", sig.KeyTag, sig.Algorithm),
-		}
+	if trustedFailure != "" {
+		// A key the operator trusts signed this, and the signature does not
+		// hold: that is forged or tampered data, not an unverifiable zone.
+		return Result{State: StateBogus, Reason: trustedFailure}
 	}
-	if err := sig.Verify(key, rrset); err != nil {
-		return Result{State: StateBogus, Reason: fmt.Sprintf("signature does not verify: %v", err)}
+	if belowAnchor && !sawTrustedKey {
+		return Result{State: StateBogus, Reason: fmt.Sprintf(
+			"no signature by a trusted key covers this RRset, and %s is below an anchored zone",
+			rrset[0].Header().Name)}
 	}
-	return Result{State: StateSecure, Reason: "signature verifies against a trusted key"}
+	// Signatures exist but none is from a key we trust, and the data is not in
+	// an anchored zone: nothing is claimed, and nothing is contradicted.
+	return Result{State: StateInsecure,
+		Reason: "no signature from a trusted key covers this RRset"}
 }
 
 // anchoredBelow reports whether name equals or falls below one of the anchored

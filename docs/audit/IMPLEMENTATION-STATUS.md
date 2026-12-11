@@ -6373,3 +6373,21 @@ insecure"的显式断言。
 **审查的元价值**：H1/H2 都在我自己写的测试里"通过"——因为我用的是诚实签名
 与诚实未签名的样本，从未构造"剥离签名的签名区"这种对抗样本。独立审查的
 对抗视角抓到了作者盲区。
+
+## 1im25. V3.8 多签名评估（L1）与优先级规则文档化（2026-12-12，任务 task/v38-local-complete）
+
+承接上轮独立审查的两条残留：
+
+**L1（LOW→已修）只评估 sigs[0]**：`ValidateRRset` 只看第一个签名。RRset 在
+密钥轮换期合法地携带多个 RRSIG，而攻击者可以先塞一个坏的——过期或不受信的
+签名在前，就会把 secure 打成 bogus（可用性 DoS）或丢掉 AD。
+**修复**：遍历所有签名——任一受信且验签通过即 SECURE；存在受信 key 但签名
+过期/验签失败才判 BOGUS（不能因为别处没通过就放过真实失败）；区内且从未见过
+受信 key 仍判 BOGUS；其余 INSEUCRE。新增 `TestASecondSignatureRescuesTheFirst`：
+过期签名在前 + 有效签名 → secure；不受信签名在前 + 有效 → secure；唯一受信
+签名被篡改 → bogus（救援不外溢成放过失败）。
+
+**M1 文档化**：`Priority` 字段补注释说明"仅 standby 配正值即可""等优先级
+（含都为 0）双方都不升主是故意的 anti-split-brain""从未握手则 fail-closed"。
+
+全量 `go test ./...` 无 FAIL；gofmt/vet 干净。
