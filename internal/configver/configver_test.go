@@ -1730,3 +1730,42 @@ func TestRollbackRefusesToActivateARevisionThatNeverServed(t *testing.T) {
 		t.Fatal("the draft path did not create a draft")
 	}
 }
+
+// M4: a drain must claim the release before acting on it.
+//
+// loadRelease-then-act read a stale snapshot: two callers draining the same id
+// both saw pending, both applied the content and both announced it. The flag that
+// exists to stop a second apply (resource_applied) was itself read from that
+// stale copy. The claim is a conditional UPDATE, so exactly one caller can move
+// the row out of pending.
+func TestTwoDrainsOfOneReleaseCannotBothActOnIt(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+	publishScope(t, svc, "scope-1", 0, scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	forceDue(t, db)
+
+	var id int64
+	if err := db.QueryRow(`SELECT id FROM config_release_outbox WHERE status = 'pending'`).Scan(&id); err != nil {
+		t.Fatalf("find the pending release: %v", err)
+	}
+
+	// The first drain takes the claim.
+	claimed, err := svc.releaseOne(id)
+	if err != nil {
+		t.Fatalf("first drain: %v", err)
+	}
+	if !claimed {
+		t.Fatal("the first drain did not act on a pending release")
+	}
+
+	// A second drain of the same id must do nothing: the row is no longer
+	// pending, and its content has already been applied and announced.
+	second, err := svc.releaseOne(id)
+	if err != nil {
+		t.Fatalf("second drain: %v", err)
+	}
+	if second {
+		t.Fatal("a second drain acted on a release that was already claimed and released")
+	}
+}

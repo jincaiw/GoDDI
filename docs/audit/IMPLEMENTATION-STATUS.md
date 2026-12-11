@@ -6554,3 +6554,29 @@ staged 修订直接回滚被拒；同一修订走草稿路径成功建草稿。
 让该测试真正测它想测的并发守卫。
 
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+## 1im33. V3.8 outbox 认领（M4）修复（2026-12-12，任务 task/v38-local-complete）
+
+审查中最后一项 MEDIUM，本轮修掉。
+
+**缺口**：`releaseOne` 先 `loadRelease` 读快照，再据此动作。两个 drain 同一
+id 的调用者都会看到 `pending`、都会 `Apply`、都会 `Notify`——而**用来阻止
+第二次 apply 的 `resource_applied` 标志本身也是从那份过期快照读的**。
+目前唯一生产者是单 goroutine（审查也定性为"潜在"），但 `DrainOutbox` 是导出
+的，`RetryFailed`/`RetryPartial` 已在请求 goroutine 里改同一批行。
+
+**修复**：动作前先做条件 UPDATE 认领（`SET status='sending' WHERE id=? AND
+status='pending'`），以 `RowsAffected()==0` 判定"别人已认领或已完成"。
+新增 `ReleaseSending` 状态。
+
+**一处自我修正**：首版认领里同时 `attempts = attempts + 1`，与
+`recordFailure` 的计次重复，导致 `TestDrainOutbox_BacksOffWithoutReapplyingImmediately`
+报 attempts=2。改为**只由失败路径计次**——认领不该改变重试语义。
+
+**回归测试** `TestTwoDrainsOfOneReleaseCannotBothActOnIt`：第一次 drain 生效，
+第二次 drain 返回 false。**反向验证**：去掉 `claimed == 0` 的早退后测试失败
+（"a second drain acted on a release that was already claimed and released"）。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+**至此三轮审查的 4 个 HIGH + 6 个 MEDIUM 全部修复完毕。**

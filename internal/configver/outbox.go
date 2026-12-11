@@ -40,6 +40,9 @@ const (
 // stay visible until somebody proves which side is right.
 const (
 	ReleasePending = "pending"
+	// ReleaseSending is the claim a drain takes before it acts, so two callers
+	// cannot both apply and announce the same release.
+	ReleaseSending = "sending"
 	ReleaseApplied = "applied"
 	ReleasePartial = "partial"
 	ReleaseFailed  = "failed"
@@ -126,11 +129,40 @@ func (s *Service) DrainOutbox(limit int) (int, error) {
 // Announcing first would let the data plane load content the database does not
 // have, which a restart would then silently undo.
 func (s *Service) releaseOne(id int64) (bool, error) {
+	// Claim the row before acting on it.
+	//
+	// loadRelease-then-act was a read of a stale snapshot: two drains of the same
+	// id both saw pending, both applied, and both announced. The single
+	// goroutine that drains today makes that latent, but DrainOutbox is exported
+	// and RetryFailed/RetryPartial already touch these rows from request
+	// goroutines, so the claim is taken now rather than when it starts to hurt.
+	//
+	// The claim is a conditional UPDATE, so exactly one caller can move the row
+	// out of pending. resource_applied is read under the same statement's WHERE,
+	// which keeps "what this attempt may do" decided by the row's own state
+	// rather than by a copy read a moment earlier.
+	claim, err := s.db.Exec(
+		`UPDATE config_release_outbox
+		    SET status = ?
+		  WHERE id = ? AND status = ?`,
+		ReleaseSending, id, ReleasePending)
+	if err != nil {
+		return false, fmt.Errorf("configver: claiming release %d: %w", id, err)
+	}
+	claimed, err := claim.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("configver: claiming release %d: %w", id, err)
+	}
+	if claimed == 0 {
+		// Somebody else owns it, or it is already finished.
+		return false, nil
+	}
+
 	rel, err := s.loadRelease(id)
 	if err != nil {
 		return false, err
 	}
-	if rel == nil || rel.Status != ReleasePending {
+	if rel == nil {
 		return false, nil
 	}
 
