@@ -313,9 +313,18 @@ func Authentication(jwtMgr *auth.JWTManager, sessionMgr *auth.SessionManager, to
 			}
 
 			var username string
-			var enabled bool
-			if err := db.QueryRow(`SELECT username, enabled FROM users WHERE id = ?`, apiToken.UserID).Scan(&username, &enabled); err != nil || !enabled {
+			var enabled, mustChange bool
+			if err := db.QueryRow(`SELECT username, enabled, must_change_password FROM users WHERE id = ?`, apiToken.UserID).Scan(&username, &enabled, &mustChange); err != nil || !enabled {
 				writeAuthError(r, w, "API令牌所属用户不存在或已禁用")
+				return
+			}
+			// A user who must change their password is confined to the account
+			// security paths on the session branch above. An API token must not be
+			// a way around that: a leaked token would otherwise mutate
+			// configuration for exactly the account that is mid-recovery. The same
+			// confinement applies here.
+			if mustChange && !accountSecurityPath(r.URL.Path) {
+				writeAuthError(r, w, "必须先修改密码后才能继续")
 				return
 			}
 

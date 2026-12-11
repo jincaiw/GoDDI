@@ -6437,3 +6437,24 @@ escalator 持 user:write → 403；补 role:write → 通过；且 handler 只�
 刷新不延长 7 天总寿命、disabled 用户每请求重查。低危项（未到 2FA 阶段的
 用户存在性泄露、LoginRate DB 失败 fail-open、API token 不受
 must_change_password 约束）已记录为已知项，不在此轮处理。
+
+## 1im29. V3.8 API 令牌绕过 must_change_password 的缺口修复（2026-12-12，任务 task/v38-local-complete）
+
+auth/RBAC 审查的 LOW 项里有一条是真实的策略绕过，本轮修掉：
+
+**缺口**：会话分支在 `must_change_password` 为真时把用户限制在账户安全路径
+（`/auth/me`、`/auth/change-password`、`/auth/logout`、`/auth/refresh`），
+但 **API 令牌分支只检查 `enabled`**——一个处于"必须改密"状态的账号仍可用
+令牌自由修改配置。若令牌是在限制生效前签发的，这正是最需要限制的账号。
+
+**修复**：API 令牌分支同样读取 `must_change_password` 并施加同一限制。
+新增 `TestAnAPITokenCannotBypassTheMustChangePasswordConfinement`：
+置 must_change=1 后，普通 API 路径被拒、`/api/v1/auth/me` 仍 200
+（用户必须能完成改密流程）。修复顺手补了测试夹具缺失的该列
+（精简 schema 与真实迁移不一致）。
+
+**有一项我不同意审查的处置**：登录限速在数据库查询失败时 fail-open
+（回退到内存限速），审查建议改为返回错误。这条现有实现**有明确注释**说明
+理由是"不至于因数据库抖动把所有人挡在门外"——把可用性放在暴力破解防护之前
+是权衡，不是缺陷。改它会引入"数据库一抖全员无法登录"的新风险。
+**保留现状并在此记录判断依据**，不做修改。

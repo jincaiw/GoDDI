@@ -38,7 +38,7 @@ func setupAPITokenAuthTest(t *testing.T, readonly bool, scope ...string) (http.H
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`
-		CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL, enabled BOOLEAN NOT NULL);
+		CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL, enabled BOOLEAN NOT NULL, must_change_password BOOLEAN DEFAULT FALSE);
 		CREATE TABLE permissions (id TEXT PRIMARY KEY, resource TEXT NOT NULL, action TEXT NOT NULL, description TEXT, UNIQUE(resource, action));
 		CREATE TABLE roles (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT, is_builtin BOOLEAN NOT NULL DEFAULT 0, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL);
 		CREATE TABLE role_permissions (role_id TEXT NOT NULL, permission_id TEXT NOT NULL, created_at DATETIME NOT NULL, PRIMARY KEY (role_id, permission_id));
@@ -525,5 +525,38 @@ func TestCSRF_SafeMethodsSkipCSRF(t *testing.T) {
 				t.Errorf("Safe method %s should skip CSRF: status = %d, want %d", method, rec.Code, http.StatusOK)
 			}
 		})
+	}
+}
+
+// A user who must change their password is confined to the account-security
+// paths on the session branch. An API token must not be a way around that: a
+// token issued before the confinement would otherwise keep mutating
+// configuration for exactly the account that is mid-recovery.
+func TestAnAPITokenCannotBypassTheMustChangePasswordConfinement(t *testing.T) {
+	handler, token, db := setupAPITokenAuthTest(t, false)
+	defer db.Close()
+
+	// Mark the token's owner as owing a password change.
+	if _, err := db.Exec(`UPDATE users SET must_change_password = 1 WHERE id = 'user-1'`); err != nil {
+		t.Fatal(err)
+	}
+
+	// A normal API path is refused.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		t.Fatal("an API token from a must-change user reached a normal API path")
+	}
+
+	// An account-security path is allowed, so the user can actually change the
+	// password the token is blocked on.
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req2.Header.Set("Authorization", "Bearer "+token)
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("an account-security path returned %d for a must-change API token, want 200", rec2.Code)
 	}
 }
