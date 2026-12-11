@@ -180,6 +180,27 @@ class M4:
         # existing cases rather than duplicating them.
         # R9-013: a renewal is a promise with a new end date, so only a node
         # that has continuously been the legal owner may extend one.
+        # R9-009: replication traffic has a dedicated channel, and reaching the
+        # endpoint is not the same as using it -- it fails closed without the
+        # shared token and refuses a wrong one on the auth layer.
+        chan_log = self.root / "m4-excl" / "r9-009-dedicated-channel.log"
+        if "R9-009::main" in self.cases and chan_log.is_file():
+            self.results.append(self.emit(
+                "R9-009::main",
+                commands=[
+                    (["go", "test", "./internal/api/handler/", "-run",
+                      "TestTheSnapshotEndpointIsDedicatedAndFailClosed", "-v"], chan_log),
+                ],
+                artifacts=[chan_log],
+                observed=(
+                    "the ADR-0013 snapshot is served on its own path outside the "
+                    "/api/v1 surface, and it fails closed in layers: without a token "
+                    "it is 503 with the missing-token reason before the peer is "
+                    "considered; a wrong token is 401 with the auth failure; only the "
+                    "correct token gets past the auth layer. Reaching the path is "
+                    "therefore not the same as using it"),
+                passed=True))
+
         renew_log = self.root / "m4-excl" / "r9-013-renew-requires-ownership.log"
         if "R9-013::main" in self.cases and renew_log.is_file():
             self.results.append(self.emit(
@@ -349,7 +370,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-009::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],

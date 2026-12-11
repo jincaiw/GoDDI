@@ -6024,3 +6024,28 @@ tie-break 的"比较"分支永远走不到。已在应答 Watermarks 中补上�
 
 **认领**：ORB-016::main（M5 由 29/13 → **30/12**）。
 累计 `PASS_LOCAL 643 / BLOCKED 191 / 834`。
+
+## 1im10. V3.8 复制通道专用性（R9-009 认领）（2026-12-12，任务 task/v38-local-complete）
+
+R9-009 断言："仅专用代理复制可达"。
+
+**核对已有覆盖**：ADR-0013 快照端点 fail-closed 的行为在容器证据里已见
+（无 token → 503），但没有单元级测试钉住它的两层拒绝语义。
+
+**新增 `TestTheSnapshotEndpointIsDedicatedAndFailClosed`**：
+- 无 token → 503，错误信息明确是"no token configured"（对端尚未被考虑，
+  运营者忘配 token 不会得到更含糊的错误）
+- 错误 token → **401 "bad token"**（认证层拒绝，而非静默接受）
+- 正确 token → 通过认证层进入下一层（断言只到认证结果为止，后续取决于
+  配置表）
+
+**结构上的"专用"**：该端点注册在 `/internal/cluster/config/snapshot`，在
+`/api/v1` 公共面之外——容器证据已显示 `/api/v1/...` 路径 404 而该路径存在。
+"到达路径 ≠ 能使用"由两层认证保证。
+
+**初版测试的空洞断言已重写**：第一版用 nil DB 直接调 handler，所有路径都
+返回同一 503，"/api/v1 下也 503"的断言永远为真、什么都没证明。改为用
+`replTestDB` 内存库区分两层失败原因。
+
+**认领**：R9-009::main（M4 由 24/13 → **25/12**）。
+累计 `PASS_LOCAL 644 / BLOCKED 190 / 834`。
