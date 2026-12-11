@@ -163,6 +163,35 @@ func (s *HoldStore) Acquire(tx *sql.Tx, spaceID, bindingID string, ip net.IP, sa
 	return h, nil
 }
 
+// Extend pushes an existing hold's safe-reuse moment later, revision+1.
+//
+// A renewal must not INSERT: the row for this binding already exists, so the
+// primary key and the overlap trigger both abort, and every renewal in a
+// deployment with an IPAM projection would fail with no acknowledgement at all.
+// The update trigger explicitly supports revision+1, and it refuses to shorten
+// the promise, so passing an earlier moment is a no-op the caller can ignore.
+func (s *HoldStore) Extend(tx *sql.Tx, bindingID string, safeReuse time.Time) error {
+	if !s.available {
+		return nil
+	}
+	if bindingID == "" {
+		return fmt.Errorf("hold: binding is required")
+	}
+	reuseMs := safeReuse.UTC().UnixMilli()
+	res, err := tx.Exec(`
+		UPDATE resource_hold
+		   SET safe_reuse_ms = MAX(COALESCE(safe_reuse_ms, 0), ?),
+		       revision = revision + 1
+		 WHERE hold_id = ?`, reuseMs, holdID(bindingID, 1))
+	if err != nil {
+		return fmt.Errorf("hold: extending %s: %w", bindingID, err)
+	}
+	// No row is not an error: a binding whose scope has no IPAM projection has
+	// no hold, and a renewal of it is still valid.
+	_, _ = res.RowsAffected()
+	return nil
+}
+
 // Lookup returns the hold for a binding, or nil when none was ever written.
 func (s *HoldStore) Lookup(bindingID string) (*Hold, error) {
 	h := &Hold{}

@@ -6699,3 +6699,37 @@ per `(scope_id, ip_address)`，分配器只在单范围内找 held 行——**�
 **反向验证**：令 `poolOverlap` 恒 false 后两个测试都失败。
 
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+## 1im39. V3.8 hold 模型破坏续租与地址回收（H6）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 核心审查的第 6 个、也是影响面最大的 HIGH。两个缺陷：
+
+**缺陷 A — 续租永远失败**：`RenewLease` 在 hold 可用时调 `acquireHoldFor`
+→ `HoldStore.Acquire` → **INSERT**。但该绑定的 hold 行在激活时已存在，
+主键与 `hold_insert_guard`（同 space+family 任何重叠即 ABORT）都会拒绝。
+在"范围子网有 IPAM 投影"的部署（标准 IPAM→DHCP 流程）下，
+**任何续租都失败、客户端永远收不到 ACK**。
+**反向验证**：恢复旧路径后测试报
+`constraint failed: RESOURCE_OVERLAP (1811)`——缺陷真实且必然。
+
+**修复 A**：新增 `HoldStore.Extend`（`UPDATE ... SET safe_reuse_ms =
+MAX(COALESCE(...), ?), revision = revision + 1`）。`hold_update_guard`
+明确支持 `revision+1` 且**拒绝缩短承诺**——这正是"同一承诺的更晚时刻"
+该用的表达。`Manager.extendHoldFor` 走此路径。
+
+**缺陷 B — hold 永存使地址永久不可分配**：`HoldStore.Release` **零调用者**。
+释放的租约其 hold 仍在，overlap 触发器于是拒绝该地址上的任何后续租约——
+**一个被释放的租约让该地址永久不可分配**。
+**修复 B**：`ReleaseLease` 成功后调 `releaseHoldFor`，以 `trusted_expiry`
+理由（客户端已交还地址）释放并写审计。失败只记日志不返回错误——租约已释放，
+不应因清理围栏失败而让调用方重试一次已发生的事。
+
+**回归测试三个**：hold 层的 Extend/Release 语义；**端到端** Manager 续租
+（建 IPAM 投影 → CreateLease → RenewLease 必须成功且 revision 前进）。
+
+**过程中的两次自我纠错**：首版端到端测试自建 `ipam_subnets` DDL，
+与真实迁移列不符（`lifecycle_state` 不存在）——又一次"夹具自造 schema"的
+教训，改为直接用迁移建好的表；`NewManager` 不自动装 hold store，
+需显式 `SetHoldStore`，否则测试证明不了任何事。
+
+**第四轮 DHCP 核心审查的 6 个 HIGH 全部修复完毕。**

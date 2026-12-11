@@ -343,6 +343,40 @@ func (m *Manager) acquireHoldFor(l *Lease, safeReuse time.Time) error {
 	return nil
 }
 
+// extendHoldFor pushes the existing hold's safe-reuse moment later.
+//
+// Renewal used to call acquireHoldFor, which INSERTs. The row for this binding
+// already exists from activation, so the primary key and the overlap trigger both
+// abort and the renewal fails -- in any deployment where the scope's subnet has
+// an IPAM projection, which is the standard IPAM-to-DHCP flow. The promise is not
+// a new one; it is the same promise with a later moment, which is what an update
+// expresses.
+func (m *Manager) extendHoldFor(l *Lease, safeReuse time.Time) error {
+	ip := net.ParseIP(l.IPAddress)
+	if ip == nil {
+		return fmt.Errorf("hold: lease %s has an unparsable address %q", l.ID, l.IPAddress)
+	}
+	spaceID, err := m.holds.SpaceFor(l.ScopeID, l.IPAddress)
+	if err != nil {
+		return fmt.Errorf("hold: resolving space for %s: %w", l.IPAddress, err)
+	}
+	if spaceID == "" {
+		return nil
+	}
+	tx, err := m.db.Begin()
+	if err != nil {
+		return fmt.Errorf("hold: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := m.holds.Extend(tx, l.ID, safeReuse); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("hold: commit extension for %s: %w", l.ID, err)
+	}
+	return nil
+}
+
 // GetLease retrieves a lease by ID.
 func (m *Manager) GetLease(id string) (*Lease, error) {
 	l, found, err := m.findLease(id)
@@ -648,7 +682,7 @@ func (m *Manager) RenewLease(id string, duration time.Duration) (*Lease, error) 
 	// lease. A hold written only at activation would leave a renewed binding
 	// unfenced for the whole extension.
 	if m.holds.Available() {
-		if err := m.acquireHoldFor(renewed, leaseEnd); err != nil {
+		if err := m.extendHoldFor(renewed, leaseEnd); err != nil {
 			return nil, err
 		}
 	}
@@ -692,7 +726,58 @@ func (m *Manager) ReleaseLease(id string) error {
 		return err
 	}
 	m.auditRelease(before, released)
+
+	// Drop the hold with the lease.
+	//
+	// Nothing released holds, so a hold outlived the binding it described and the
+	// overlap trigger then refused every future lease on that address: one
+	// released lease made an address unallocatable for good. The release is
+	// evidenced by the lease row itself -- the client gave the address up -- which
+	// is the trusted-expiry case the audit table exists for.
+	m.releaseHoldFor(before, released)
 	return nil
+}
+
+// releaseHoldFor removes a binding's hold after the lease row says it is over.
+//
+// A failure is logged rather than returned: the lease has already been released,
+// and reporting the release as failed because its fence could not be cleaned up
+// would make a caller retry a release that already happened. The stale hold is
+// then visible in the hold table and in the allocator's refusal, which is where
+// an operator can see it.
+func (m *Manager) releaseHoldFor(before, after *Lease) {
+	if !m.holds.Available() || before == nil {
+		return
+	}
+	spaceID, err := m.holds.SpaceFor(before.ScopeID, before.IPAddress)
+	if err != nil || spaceID == "" {
+		return
+	}
+	tx, err := m.db.Begin()
+	if err != nil {
+		slog.Warn("dhcp hold: could not begin a release", "lease", before.ID, "error", err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The safe-reuse moment has passed: the client has given the address up.
+	reason := ReasonTrustedExpiry
+	verifiedAt := time.Now().UTC()
+	if after != nil {
+		if end, perr := time.Parse("2006-01-02T15:04:05Z", after.LeaseEnd); perr == nil {
+			verifiedAt = end
+		}
+	}
+	if err := m.holds.Release(tx, holdID(before.ID, 1), reason, nil, verifiedAt); err != nil {
+		if errors.Is(err, ErrHoldNotFound) {
+			return
+		}
+		slog.Warn("dhcp hold: could not release the hold for a released lease",
+			"lease", before.ID, "error", err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		slog.Warn("dhcp hold: could not commit a hold release", "lease", before.ID, "error", err)
+	}
 }
 
 // MarkLeaseConflict marks a lease as conflict (IP declined by client) and sets
