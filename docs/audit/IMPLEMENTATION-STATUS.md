@@ -6580,3 +6580,27 @@ status='pending'`），以 `RowsAffected()==0` 判定"别人已认领或已完�
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
 
 **至此三轮审查的 4 个 HIGH + 6 个 MEDIUM 全部修复完毕。**
+
+## 1im34. V3.8 DHCP 核心审查（6 HIGH）——H1 死守卫修复（2026-12-12，任务 task/v38-local-complete）
+
+**第四轮独立审查**（DHCP 租约与 IPAM 分配核心，fresh context 只读）发现
+**6 个 HIGH**。本轮修复第一个，其余逐轮处理并如实记录。
+
+**H1 — REQUEST 路径的冲突隔离守卫是死代码**：
+`GetHeldLeaseByIP` 只返回 `active/offered`（隔离墓碑刻意排除在外），
+所以 `held.Status == Conflict` 的 NAK 分支**永不可达**。被隔离的地址读作
+"无租约"，REQUEST 直接 `CreateLease` 盖过墓碑——被 DECLINE 的地址会被
+重新绑定并再次提供，这正是隔离机制要阻止的 DECLINE 循环。
+**反向验证**：修复前测试显示 **ACK** 了被隔离地址
+（`a quarantined address answered ... msg_type=ACK`）。
+
+**修复**：新增 `GetQuarantinedLeaseByIP`（Manager/WAL/Indexed 三处实现，
+interface 同步），REQUEST 路径在 held 查询**之前**用它；被隔离即 NAK，
+且墓碑不被覆盖。**回归测试** `TestAQuarantinedAddressIsNakedOnRequestNotRebound`：
+DECLINE → REQUEST → 必须 NAK 且墓碑仍是 conflict。
+
+接口变更波及三个测试桩（indexedProbe/leaseStoreProbe/shadowStore），逐一补齐。
+
+剩余 5 个 HIGH（H2 REQUEST 忽略他人预约与池边界、H3 WAL 店 check-then-admit
+竞态、H4 v6 Commit 无地址唯一性、H5 范围重叠不校验、H6 hold 模型使续租永远
+失败）将逐轮修复并如实记录。

@@ -526,3 +526,44 @@ func TestHandleDecline_QuarantinesAddressWithNoLease(t *testing.T) {
 		t.Fatal("a quarantined address with no prior lease was offered again")
 	}
 }
+
+// The quarantine must also stop a REQUEST, not just the allocator.
+//
+// A tombstone is not a held lease -- GetHeldLeaseByIP excludes conflict on
+// purpose -- so the old guard, which NAKed only when the held lease reported
+// conflict, could never fire: the tombstone read as "no lease" and a REQUEST
+// committed straight over it, handing the declined address back to whoever asked.
+func TestAQuarantinedAddressIsNakedOnRequestNotRebound(t *testing.T) {
+	s, db := newDHCPTestServer(t)
+
+	decline, err := dhcpv4.New(
+		dhcpv4.WithMessageType(dhcpv4.MessageTypeDecline),
+		dhcpv4.WithHwAddr(testMAC(11)),
+		dhcpv4.WithOption(dhcpv4.OptRequestedIPAddress(net.ParseIP("192.0.2.100"))),
+	)
+	if err != nil {
+		t.Fatalf("build DECLINE: %v", err)
+	}
+	if err := s.HandleDecline(decline); err != nil {
+		t.Fatalf("HandleDecline: %v", err)
+	}
+	if got := leaseStatusFor(t, db, "192.0.2.100"); got != string(lease.LeaseStatusConflict) {
+		t.Fatalf("tombstone status = %s, want conflict", got)
+	}
+
+	// A client asks for the quarantined address in SELECTING state.
+	req := selectingRequest(t, testMAC(12), "192.0.2.100")
+	resp, err := s.HandleRequest(req, "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleRequest: %v", err)
+	}
+	if resp == nil || resp.MessageType() != dhcpv4.MessageTypeNak {
+		t.Fatalf("a quarantined address answered %v, want a NAK",
+			resp)
+	}
+
+	// And nothing was written over the tombstone.
+	if got := leaseStatusFor(t, db, "192.0.2.100"); got != string(lease.LeaseStatusConflict) {
+		t.Fatalf("tombstone status after the request = %s, want conflict", got)
+	}
+}

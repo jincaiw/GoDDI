@@ -371,6 +371,16 @@ func (s *WALLeaseStore) GetHeldLeaseByIP(ip string) (*Lease, error) {
 	return nil, nil
 }
 
+// GetQuarantinedLeaseByIP reports the conflict tombstone on an address. See the
+// Manager's version: the REQUEST path needs to see the quarantine, which the
+// held lookup deliberately hides.
+func (s *WALLeaseStore) GetQuarantinedLeaseByIP(ip string) (*Lease, error) {
+	if held, ok := s.heldIn(ip, LeaseStatusConflict); ok {
+		return held, nil
+	}
+	return nil, nil
+}
+
 func (s *WALLeaseStore) FindAvailableIP(scopeID string) (string, error) {
 	return s.pipeline.Index().FindAvailableIP(scopeID)
 }

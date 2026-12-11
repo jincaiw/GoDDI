@@ -519,15 +519,24 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 		return s.buildNAKWithMsg(msg, serverIP, why), nil
 	}
 
+	// A quarantined address is refused before anything else looks at it. The
+	// tombstone is not a held lease -- GetHeldLeaseByIP excludes conflict on
+	// purpose -- so this needs its own lookup; without it the quarantine read as
+	// "no lease" and a REQUEST committed straight over it.
+	quarantined, err := s.leaseMgr.GetQuarantinedLeaseByIP(requestedIP.String())
+	if err != nil {
+		return nil, fmt.Errorf("failed to query quarantine for IP %s: %w", requestedIP, err)
+	}
+	if quarantined != nil {
+		return s.buildNAKWithMsg(msg, serverIP,
+			fmt.Sprintf("IP %s is quarantined after a conflict", requestedIP)), nil
+	}
+
 	// Look up whatever currently holds the address: a confirmed binding or an
 	// outstanding reservation both make it unavailable to another client.
 	held, err := s.leaseMgr.GetHeldLeaseByIP(requestedIP.String())
 	if err != nil {
 		return nil, fmt.Errorf("failed to query lease for IP %s: %w", requestedIP, err)
-	}
-	if held != nil && held.Status == lease.LeaseStatusConflict {
-		return s.buildNAKWithMsg(msg, serverIP,
-			fmt.Sprintf("IP %s is quarantined after a conflict", requestedIP)), nil
 	}
 	if held != nil && held.MACAddress != mac {
 		return s.buildNAKWithMsg(msg, serverIP,

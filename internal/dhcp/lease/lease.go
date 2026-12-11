@@ -437,6 +437,34 @@ func (m *Manager) GetLeaseByIP(ip string) (*Lease, error) {
 // conflict decisions must use this rather than GetLeaseByIP: the latter only
 // sees confirmed bindings, so an address with a pending offer would look free
 // and could be handed to a second client.
+// GetQuarantinedLeaseByIP reports the conflict tombstone on an address, if any.
+//
+// GetHeldLeaseByIP deliberately excludes conflict -- a quarantined address is
+// not held by a client -- so the REQUEST path cannot see the quarantine through
+// it, and the guard that was supposed to NAK a quarantined address never fired:
+// the tombstone read as "no lease", and a REQUEST committed straight over it,
+// re-creating exactly the decline loop the quarantine exists to stop.
+func (m *Manager) GetQuarantinedLeaseByIP(ip string) (*Lease, error) {
+	l := &Lease{}
+	var hostname, clientID sql.NullString
+	err := m.db.QueryRow(`
+		SELECT id, scope_id, ip_address, mac_address, hostname, client_id,
+			lease_start, lease_end, status, last_seen, generation
+		FROM dhcp_leases WHERE ip_address = ? AND status = ?
+		ORDER BY lease_end DESC LIMIT 1`, ip, string(LeaseStatusConflict),
+	).Scan(&l.ID, &l.ScopeID, &l.IPAddress, &l.MACAddress, &hostname, &clientID,
+		&l.LeaseStart, &l.LeaseEnd, &l.Status, &l.LastSeen, &l.Generation)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	l.Hostname = hostname.String
+	l.ClientID = clientID.String
+	return l, nil
+}
+
 func (m *Manager) GetHeldLeaseByIP(ip string) (*Lease, error) {
 	l := &Lease{}
 	var hostname, clientID sql.NullString

@@ -66,6 +66,13 @@ func (s *IndexedLeaseStore) GetHeldLeaseByIP(ip string) (*lease.Lease, error) {
 	return value, nil
 }
 
+// GetQuarantinedLeaseByIP reports the conflict tombstone on an address, which the
+// held lookup deliberately excludes. Delegated to the primary, since the tombstone
+// is a slow-moving record and the primary's view is authoritative.
+func (s *IndexedLeaseStore) GetQuarantinedLeaseByIP(ip string) (*lease.Lease, error) {
+	return s.primary.GetQuarantinedLeaseByIP(ip)
+}
+
 func (s *IndexedLeaseStore) FindAvailableIP(scopeID string) (string, error) {
 	if !s.Ready() {
 		return s.primary.FindAvailableIP(scopeID)

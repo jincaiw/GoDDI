@@ -26,6 +26,9 @@ func (s *indexedProbeStore) RenewLease(string, time.Duration) (*lease.Lease, err
 	return s.value, nil
 }
 func (s *indexedProbeStore) GetLease(string) (*lease.Lease, error) { s.calls++; return s.value, nil }
+func (s *indexedProbeStore) GetQuarantinedLeaseByIP(string) (*lease.Lease, error) {
+	return nil, nil
+}
 func (s *indexedProbeStore) GetLeaseByMAC(string) (*lease.Lease, error) {
 	s.calls++
 	return s.value, nil

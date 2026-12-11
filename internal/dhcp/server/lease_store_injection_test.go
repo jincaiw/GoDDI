@@ -42,6 +42,9 @@ func (p *leaseStoreProbe) GetLeaseByMAC(mac string) (*lease.Lease, error) {
 	return p.manager.GetLeaseByMAC(mac)
 }
 
+func (p *leaseStoreProbe) GetQuarantinedLeaseByIP(ip string) (*lease.Lease, error) {
+	return p.manager.GetQuarantinedLeaseByIP(ip)
+}
 func (p *leaseStoreProbe) GetHeldLeaseByIP(ip string) (*lease.Lease, error) {
 	return p.manager.GetHeldLeaseByIP(ip)
 }
