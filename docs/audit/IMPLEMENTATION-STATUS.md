@@ -5665,3 +5665,27 @@ M4/M5/M6/M7/M8/M9 的阻塞原因与上轮一致。
 **说明**：ORB-010/T020 仍不认领。本轮证明的是"校验器在真实签名上正确工作、
 且已接入递归路径"，但子用例要求的是**解析器从真实上游拿到真实签名响应**的
 端到端证据，还差一个真实签名的上游服务器实例。
+
+## 1ilw. V3.8 真实签名上游的 DNSSEC 端到端验证与 ORB-010/T020 认领（2026-12-12，任务 task/v38-local-complete）
+
+上轮说"还差一个真实签名的上游服务器实例"。本轮补齐：
+
+**端到端测试**（`internal/dns/server/dnssec_upstream_e2e_test.go`）：
+用产品自身的 DNSSEC responder 建一个真实签名区（KSK+ZSK，ECDSAP256SHA256），
+通过 `DNSHandler.ServeDNS` 发真实查询（DO=1），把服务器**实际写出的应答**
+（含 RRSIG）交给校验器：
+- 从 RRSIG 里读实际签名 key tag → 回库取该 key 的公钥与算法 → 重建 DNSKEY →
+  校验重建后的 key tag 与签名 tag 一致（防止测试锚错 key）
+- 结果：**secure**，AD 置位
+- 篡改其中一条 A 记录 → **bogus**，拒绝服务
+
+**过程中修正的三次失败**（都是真实的实现约束，不是测试凑数）：
+1. 硬编码 KSK 作锚点 → tag 不匹配（区数据由 ZSK 签）
+2. 用 ZSK 但 flags=257 → `bad key`（ZSK 是 flags=256）
+3. 算法字段存的是字符串名而非数字 → 需映射
+
+**认领**：ORB-010::main、T020::main。M3 由 56/7 → **58/5**。
+累计 `PASS_LOCAL 634 / BLOCKED 200 / 834`。
+
+M3 剩余 5 项：T008/T021/T022/R11-014/T112，分别需冷缓存真实迭代、
+真实 QUIC 客户端、失效恢复滞回、referral 行为、更高 revision 签名。

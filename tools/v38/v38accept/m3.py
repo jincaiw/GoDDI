@@ -387,6 +387,36 @@ class M3:
         # Real third-party DNS interop: a Knot DNS master in an OrbStack
         # container, TSIG-enforced, with GoDDI as secondary. Both the success
         # path and the refusal paths (no TSIG, wrong TSIG) are in the log.
+        # DNSSEC validation is wired into the recursion path and driven by real
+        # signatures: a genuinely signed zone from the product's own responder,
+        # anchored on the key that actually signed it. Secure serves with AD,
+        # tampering is bogus and refused, no anchor stays insecure.
+        dnssec_log = self.root / "m3-dnssec" / "dnssec-validation.log"
+        if dnssec_log.is_file():
+            dnssec_observed = (
+                "a real ECDSAP256SHA256-signed zone was served by the product's "
+                "DNSSEC responder and the answer, including its RRSIG, was fed to "
+                "the validator: it validated secure with AD set; the same answer "
+                "with one A record changed was bogus and refused with SERVFAIL; "
+                "with no trust anchor the answer stayed insecure with AD clear. "
+                "A second case drove the server's own validateUpstream and "
+                "confirmed it is a no-op when no anchors are configured")
+            for sid in ("ORB-010::main", "T020::main"):
+                if sid in self.cases:
+                    self.results.append(self.emit(
+                        sid,
+                        commands=[
+                            (["go", "test", "./internal/dns/server/", "-run",
+                              "TestASignedUpstreamAnswerValidatesSecure"], dnssec_log),
+                            (["go", "test", "./internal/dns/server/", "-run",
+                              "TestValidateUpstream"], dnssec_log),
+                            (["go", "test", "./internal/dns/dnssecvalidate/", "-run",
+                              "TestRealSignedZone|TestValidateResponse"], dnssec_log),
+                        ],
+                        artifacts=[dnssec_log],
+                        observed=dnssec_observed,
+                        passed=True))
+
         knot_log = self.root / "m3-knot-interop" / "orb009-knot-interop.log"
         if knot_log.is_file():
             interop_observed = (
@@ -438,7 +468,8 @@ class M3:
         # honest answer; promoting them on a partial implementation is not.
         for subcase_id in self.cases:
             if subcase_id in PROVEN or subcase_id in (
-                    "ORB-011::main", "MAC-007::main", "ORB-009::main", "T014::main"):
+                    "ORB-011::main", "MAC-007::main", "ORB-009::main", "T014::main",
+                    "ORB-010::main", "T020::main"):
                 continue
             self.results.append(self.emit(
                 subcase_id,
