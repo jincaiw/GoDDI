@@ -62,6 +62,8 @@ func (f *fakeStore) Lookup(duid []byte, iaid [4]byte, kind string) (*Binding, er
 
 func (f *fakeStore) Scoped(poolID string) Store { return f }
 
+func (f *fakeStore) ExpireBindings() (int, error) { return 0, nil }
+
 func (f *fakeStore) Held(duid []byte, iaid [4]byte, kind string) (*Binding, error) {
 	return f.Lookup(duid, iaid, kind)
 }

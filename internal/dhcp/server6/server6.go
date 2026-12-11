@@ -76,6 +76,10 @@ type Store interface {
 	// use. It is not a release: the address must not be offered again until the
 	// quarantine ends.
 	Decline(duid []byte, iaid [4]byte, kind string) error
+	// ExpireBindings moves bindings past their valid lifetime out of the held
+	// set and reports how many moved, so an address whose lease ran out can be
+	// offered again.
+	ExpireBindings() (int, error)
 	// Scoped returns a view restricted to one pool. Scope selection is an
 	// ingress decision, not something a client-supplied option may influence.
 	Scoped(poolID string) Store
@@ -347,6 +351,19 @@ func (s *Server) decline(msg *dhcpv6.Message, clientID dhcpv6.DUID) (dhcpv6.DHCP
 	}
 	reply.AddOption(dhcpv6.OptServerID(s.ID.DUID))
 	return reply, nil
+}
+
+// ExpireBindings runs the store's expiry sweep.
+//
+// Nothing swept v6 bindings on its own, so an address stayed out of the candidate
+// pool for ever once its valid lifetime had passed: the pool leaked one address
+// per lease. The v4 server has leaseExpiryLoop for this; the caller drives the
+// same cadence here.
+func (s *Server) ExpireBindings() (int, error) {
+	if s.Store == nil {
+		return 0, nil
+	}
+	return s.Store.ExpireBindings()
 }
 
 // informationReply answers a stateless INFORMATION-REQUEST.

@@ -1984,6 +1984,29 @@ func runServer(configPath string) error {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
+	// Nothing swept v6 bindings, so an address stayed out of the candidate pool
+	// for ever once its valid lifetime passed and the pool leaked one address per
+	// lease. The v4 server runs the same cadence in its own expiry loop; this is
+	// the v6 counterpart.
+	if dhcp6Srv != nil {
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					if n, err := dhcp6Srv.ExpireBindings(); err != nil {
+						slog.Error("DHCPv6: failed to expire bindings", "error", err)
+					} else if n > 0 {
+						slog.Info("DHCPv6: expired bindings returned to the pool", "count", n)
+					}
+				case <-quit:
+					return
+				}
+			}
+		}()
+	}
+
 	select {
 	case err := <-serverErr:
 		return fmt.Errorf("server error: %w", err)

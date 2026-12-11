@@ -552,6 +552,34 @@ func (s *SQLStore) Decline(duid []byte, iaid [4]byte, kind string) error {
 	return nil
 }
 
+// ExpireBindings moves bindings past their valid lifetime to 'expired' and
+// reports how many moved.
+//
+// Without a sweep nothing ever left the active set, so a v6 address stayed
+// consumed for ever: bindingRanges kept it out of the candidate pool long after
+// the client's valid lifetime had elapsed, and the pool leaked one address per
+// lease. The v4 store has ExpireLeases for exactly this; this is its v6
+// counterpart.
+//
+// 'conflict' rows are left alone: a quarantine has its own horizon and is not a
+// lease that simply ran out.
+func (s *SQLStore) ExpireBindings() (int, error) {
+	res, err := s.DB.Exec(`
+		UPDATE dhcp_v6_bindings SET status='expired'
+		WHERE status IN ('active','offered')
+		  AND valid_end <> ''
+		  AND valid_end <> '0xffffffff'
+		  AND datetime(valid_end) < datetime('now')`)
+	if err != nil {
+		return 0, fmt.Errorf("expire v6 bindings: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("expire v6 bindings: %w", err)
+	}
+	return int(n), nil
+}
+
 // within reports whether an address lies inside a pool's declared range.
 func within(ip net.IP, p v6pool.Pool) bool {
 	a, err := netip.ParseAddr(ip.String())

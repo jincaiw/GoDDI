@@ -6879,3 +6879,28 @@ WAL 店本就会延长，两个存储现在一致。
 **一次自我纠错**：首次反向验证我误删了一个占位符，得到的是 SQL 参数错误而非
 行为差异——那不是有效验证。重做为"只改状态列表、不动参数个数"，才得到真实
 的行为对比。
+
+## 1im46. V3.8 DHCPv6 绑定永不过期（M5）修复（2026-12-12，任务 task/v38-local-complete）
+
+**缺口**：v6 路径**没有任何过期清扫**。`bindingRanges` 只看
+`active/offered/conflict`，而没有任何代码把行移出 active——于是
+**valid_end 过期后地址仍被永久占用，地址池按租约数单调泄漏**。
+v4 有 `ExpireLeases` 与 30 秒 `leaseExpiryLoop`，v6 两者皆无。
+
+**修复三步**：
+1. `SQLStore.ExpireBindings()`：把 `active/offered` 且
+   `datetime(valid_end) < now` 的行置 `expired`；**排除 `conflict`**
+   （隔离有自己的时限，不是"租约到期"），也排除 `0xffffffff`（无限期）
+2. `Server.ExpireBindings()` + `Store` 接口方法
+3. 启动路径接入 30 秒 ticker（与 v4 同一节奏）
+
+**回归测试两个**：
+- 单地址池：租约活着时地址被占用；把 `valid_end` 改到过去后
+  `ExpireBindings()` 返回 1，地址**回到池中**
+- **正对照**：`conflict` 行不被清扫（隔离不能被当作到期释放）
+
+**反向验证**：把 `expired` 加进 `bindingRanges` 的占用集（模拟"清扫了但
+仍算占用"）后测试失败——"an expired binding's address never returned to the
+pool: the pool leaks one address per lease"。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
