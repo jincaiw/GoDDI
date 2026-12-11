@@ -6628,3 +6628,27 @@ DECLINE → REQUEST → 必须 NAK 且墓碑仍是 conflict。
 
 剩余 4 个 HIGH（H3 WAL 竞态、H4 v6 唯一性、H5 范围重叠、H6 hold 模型）
 逐轮处理。
+
+## 1im36. V3.8 WAL 租约店同址双绑定（H3）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 核心审查的第 3 个 HIGH。
+
+**缺口**：`WALLeaseStore.CreateLease` 先查"该地址是否被别人持有"，再
+`admit`。两步**不在同一临界区**，而服务端有 8 个并发请求 worker，
+`MemoryIndex.UpsertChecked` 只校验池归属、**不校验同址唯一性**。
+SQLite 路径有 `(scope_id, ip_address)` 部分唯一索引保护，内存路径没有 →
+**两个并发请求可以同时获准同一地址并被 ACK**。
+
+**修复**：在 `UpsertChecked` 里、**与写入同一把锁内**，拒绝"把 held 状态的
+租约放到另一客户端已 held 的地址上"。持有者更新自己那一行（续租、generation
+递增）仍允许。
+
+**回归测试两个**：
+- 串行：第二个客户端同址被拒；持有者自身可更新；索引仍指向原持有者
+- **并发**：16 个 goroutine 争同一地址，**恰好 1 个成功**
+**反向验证**：移除守卫后显示 **16 个调用者全部获准**持有同一地址。
+
+`go test -race ./internal/dhcp/lease/` 通过（158 秒，无 DATA RACE）。
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+剩余 3 个 HIGH（H4 v6 唯一性、H5 范围重叠、H6 hold 模型）。

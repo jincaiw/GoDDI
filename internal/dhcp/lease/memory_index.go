@@ -181,6 +181,23 @@ func (i *MemoryIndex) UpsertChecked(value Lease) error {
 			return fmt.Errorf("memory index lease %q IP %q is outside scope %q pool", value.ID, value.IPAddress, value.ScopeID)
 		}
 	}
+	// Refuse to place a held lease on an address another client already holds.
+	//
+	// The WAL store's CreateLease checks "is this address held by somebody else"
+	// and then admits; those two steps are not one critical section, so under the
+	// server's concurrent request workers two callers could both pass the check
+	// and both be acknowledged the same address. The SQLite path is protected by
+	// a partial unique index on (scope_id, ip_address); this is that constraint
+	// for the in-memory path, evaluated under the same lock that applies the
+	// write.
+	if isHeld(value.Status) && value.IPAddress != "" {
+		if holder, ok := i.byIP[value.IPAddress]; ok && holder.ID != value.ID &&
+			isHeld(holder.Status) && holder.MACAddress != value.MACAddress {
+			return fmt.Errorf("memory index: address %q is held by lease %q (%s), cannot bind it to %q",
+				value.IPAddress, holder.ID, holder.MACAddress, value.MACAddress)
+		}
+	}
+
 	if old, ok := i.byID[value.ID]; ok {
 		removeLease(i.byID, i.byIP, i.byScopeIP, i.byMAC, old)
 		rebuildIPIndex(i.byID, i.byIP, i.byScopeIP, old.IPAddress)
