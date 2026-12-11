@@ -351,6 +351,29 @@ html body .t-textarea__inner:focus-visible {
   }
 }
 
+/* Collapsed-sider submenu popup: the teleported popup lives outside the
+   component subtree, so component-scoped sizes do not reach it. Without
+   explicit sizing the icon button stretches and .t-menu__content (overflow
+   hidden) shrinks below its label, clipping two-char labels to "区...".
+   Give the content the remaining row and keep the icon button square. */
+.t-menu__popup .t-menu__item {
+  justify-content: flex-start;
+  text-align: left;
+}
+.t-menu__popup .t-menu__item > .t-menu__content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.t-menu__popup .t-menu__item .menu-key-target--icon {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+}
+/* Widen the popup past the 160px default so four-char labels never clip. */
+.td-aside .t-menu {
+  --popup-width: 208px;
+}
+
 /* Mobile shell: the sider becomes an overlay drawer only. Keeping a 64px
    rail on small screens pushed the header toggle under the sider and made the
    menu impossible to open. */

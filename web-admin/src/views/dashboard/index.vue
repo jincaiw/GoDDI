@@ -217,12 +217,12 @@ onMounted(loadAll);
       <TCol :xs="6" :xl="3">
         <TCard :title="t('dashboard.dnsQueriesToday')" :bordered="false" class="dashboard-item dashboard-item--main-color">
           <div class="dashboard-item-top"><span>{{ stats.dnsQueries.toLocaleString('en-US') }}</span></div>
-          <div class="dashboard-item-left"><DashboardSparkline :values="chartData.queries" type="line" inverse /></div>
+          <div class="dashboard-item-left"><DashboardSparkline :values="chartData.queries" type="line" /></div>
           <template #footer>
             <div class="dashboard-item-bottom">
               <div class="dashboard-item-block">
                 <span>{{ t('dashboard.sinceLastWeek') }}</span>
-                <DashboardTrend :value="dnsTrend" inverse />
+                <DashboardTrend :value="dnsTrend" />
               </div>
               <TIcon name="chevron-right" />
             </div>
@@ -362,6 +362,15 @@ onMounted(loadAll);
 .dashboard-error { margin-bottom: 8px; }
 .row-container { width: 100%; }
 
+/* TRow gutters inset every col 8px per side, so gutter rows end 8px short of
+   the full-width chart card below. Compensate the row box; the view-scoped
+   width:100% rule would otherwise keep the right edge 8px short. Scoped to
+   TRow only — the chart card is also .row-container and must stay flush. */
+.t-row.row-container {
+  width: calc(100% + 16px);
+  margin-left: -8px;
+  margin-right: -8px;
+}
 .dashboard-item { padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-l); height: 100%; }
 .dashboard-item :deep(.t-card__header), .dashboard-item :deep(.t-card__footer) { padding: 0; }
 .dashboard-item :deep(.t-card__title) { font: var(--td-font-body-medium); color: var(--td-text-color-secondary); }
@@ -380,12 +389,13 @@ onMounted(loadAll);
   width: var(--td-comp-size-xxxl); height: var(--td-comp-size-xxxl);
   border-radius: 50%; background: var(--td-brand-color-light); color: var(--td-brand-color); font-size: 24px;
 }
-.dashboard-item--main-color { background: var(--td-brand-color); color: var(--td-text-color-anti); }
-.dashboard-item--main-color :deep(.t-card__title),
-.dashboard-item--main-color .dashboard-item-top > span,
-.dashboard-item--main-color .dashboard-item-bottom,
-.dashboard-item--main-color .dashboard-item-block { color: var(--td-text-color-anti); }
-.dashboard-item--main-color .dashboard-item-block { opacity: .7; }
+/* The KPI row reads better as four equal cards; hierarchy comes from the
+   value color instead of a solid brand block (user feedback: the solid blue
+   card looked inconsistent with the other three). */
+.dashboard-item--main-color { background: var(--td-bg-color-container); color: var(--td-text-color-primary); }
+.dashboard-item--main-color :deep(.t-card__title) { color: var(--td-text-color-secondary); }
+.dashboard-item--main-color .dashboard-item-top > span { color: var(--td-brand-color); }
+.dashboard-item--main-color .dashboard-item-bottom { color: var(--td-text-color-placeholder); }
 
 .dashboard-chart-card, .dashboard-rank-card, .dashboard-overview-card {
   padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-l);
