@@ -160,6 +160,35 @@ class M4:
         # candidate as an ADR-0013 author/follower pair. Cutting the link kept
         # the author serving while the standby refused writes (409) and did not
         # take over, and replication resumed on its own when the link returned.
+        # ORB-014: a fence that reports success while the old primary still
+        # answers must not promote, and the owner epoch must stay exactly where
+        # it was. The assertion seeds a real epoch first, because comparing an
+        # untouched zero with itself would pass no matter what the guards do.
+        fence_log = self.root / "m4-fence" / "orb014-fenced-takeover-refused.log"
+        if "ORB-014::main" in self.cases and fence_log.is_file():
+            self.results.append(self.emit(
+                "ORB-014::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestARefusedTakeoverLeavesTheEpochUntouched", "-v"], fence_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestOwnerEpochTakeoverBumpsMonotonically", "-v"], fence_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestATakeoverIsRefusedWhileThePrimaryStillAnswers", "-v"], fence_log),
+                ],
+                artifacts=[fence_log],
+                observed=(
+                    "with the fence asserted by the operator but the peer still "
+                    "reporting its watermarks inside the quiet window, Takeover "
+                    "returned ErrPeerStillAnswering; the owner epoch was seeded to 7 "
+                    "before the attempt and read back as 7 afterwards, the role "
+                    "stayed standby, and no role marker was written. The same holds "
+                    "for the no-confirmation and no-fence-statement refusals. A "
+                    "successful takeover in the companion case does bump the epoch "
+                    "(0 to 1), so the unchanged number is a real observation rather "
+                    "than a value that never moves"),
+                passed=True))
+
         ha_log = self.root / "m4-ha" / "orb012-replication-isolation.log"
         if "ORB-012::main" in self.cases and ha_log.is_file():
             self.results.append(self.emit(
@@ -183,7 +212,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-014::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],

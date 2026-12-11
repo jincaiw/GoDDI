@@ -5796,3 +5796,30 @@ alpine 容器运行当前候选（linux/arm64），组成真实 ADR-0013 author/
 **注**：该子用例的 DHCP 部分（备应保持零 DHCP 输出）在本对中未覆盖
 （容器对未启用 DHCP），已按实测范围如实记录。ORB-013/014（持续围栏、
 围栏假成功）可在同一容器对上继续实施。
+
+## 1im1. V3.8 围栏假成功下的拒绝接管与 epoch 不变（ORB-014 认领）（2026-12-12，任务 task/v38-local-complete）
+
+ORB-014 断言："拒绝接管，epoch 不变"。接管实现存在于
+`internal/dhcp/ha/role.go`，三道保护：`ErrNoConfirmation`（未确认）、
+`ErrUnfencedPrimary`（未声明旧主不可写）、`ErrPeerStillAnswering`（对端仍在窗口
+内答话）、`ErrUnexplainedGap`（缺口未确认）。
+
+**核查发现真实缺口**：原有测试断言了"拒绝"与"角色不变"，但**没有断言
+epoch 不变**——而这正是 ORB-014 的断言本身。补上
+`TestARefusedTakeoverLeavesTheEpochUntouched`。
+
+**并且发现自己的第一版测试是空洞的**：初版直接读 standby 的
+`metaOwnerEpoch`，实测值为 **0**，于是 `before == after` 是 0==0 恒真，
+无论接管逻辑怎么写都会通过——一个看起来有覆盖、实际什么都没证明的测试。
+修正：先把 epoch 播种为 7，断言拒绝后仍为 7；同时确认"成功接管会把 epoch
+0→1"（`TestOwnerEpochTakeoverBumpsMonotonically`），所以这个数字确实会动，
+不变才是真实观测。
+
+**覆盖的三条拒绝路径**：围栏声明为真但对端仍在答话、未确认、未声明围栏。
+三者都验证了 epoch 不变 + 角色仍为 standby。
+
+**认领**：ORB-014::main（M4 由 18/19 → **19/18**）。
+累计 `PASS_LOCAL 636 / BLOCKED 198 / 834`。
+
+**注**：ORB-013（持续虚拟围栏 + 无旧主 DHCP 输出）**未认领**——其中
+"无旧主 DHCP 输出"需要真实 DHCP 双机，本轮只覆盖了"证据不足拒绝接管"这一半。
