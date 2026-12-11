@@ -6861,3 +6861,21 @@ marks as a gateway"。
 
 剩余 DHCP 审查 MEDIUM：M3（v6 hint 落排除区）、M5（v6 绑定永不过期）、
 M7（重复 DECLINE 不延长隔离）。
+
+## 1im45. V3.8 重复 DECLINE 不延长隔离（M7）修复（2026-12-12，任务 task/v38-local-complete）
+
+**缺口**：`MarkLeaseConflict` 的 UPDATE 状态守卫只列 `active/offered`。
+对已处于 `conflict` 的行更新匹配 0 行——而调用方把 0 行读作**静默成功**，
+于是**持续 DECLINE 循环在首个隔离期到期后立刻重新释放地址**，循环继续。
+WAL 店本就会延长，两个存储现在一致。
+
+**修复**：状态守卫加入 `conflict`。
+
+**回归测试** `TestARepeatedDeclineExtendsTheQuarantine`：两次 DECLINE 间隔
+1 秒，断言第二次的 `lease_end` **严格晚于**第一次，且状态仍为 conflict、
+地址仍不是候选。**反向验证**：恢复旧守卫后两次时间戳完全相同
+（`2026-12-12T00:22:49Z then 2026-12-12T00:22:49Z`）。
+
+**一次自我纠错**：首次反向验证我误删了一个占位符，得到的是 SQL 参数错误而非
+行为差异——那不是有效验证。重做为"只改状态列表、不动参数个数"，才得到真实
+的行为对比。

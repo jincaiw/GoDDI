@@ -796,12 +796,19 @@ func (m *Manager) MarkLeaseConflict(id string) error {
 		return nil
 	}
 
+	// A repeated DECLINE on an address that is already quarantined must extend
+	// the quarantine. Leaving 'conflict' out of this guard made the update match
+	// zero rows, which the caller reads as a silent success -- so a sustained
+	// decline loop re-freed the address after the first quarantine expired, and
+	// the loop resumed. The WAL store already extended it; the two stores now
+	// agree.
 	res, err := m.db.Exec(`
 		UPDATE dhcp_leases SET status=?, lease_end=?, last_seen=datetime('now')
-		WHERE id=? AND status IN (?, ?) AND generation=?`,
+		WHERE id=? AND status IN (?, ?, ?) AND generation=?`,
 		string(LeaseStatusConflict),
 		now.Add(declineQuarantine).Format("2006-01-02T15:04:05Z"),
-		id, string(LeaseStatusActive), string(LeaseStatusOffered), before.Generation)
+		id, string(LeaseStatusActive), string(LeaseStatusOffered), string(LeaseStatusConflict),
+		before.Generation)
 	if err != nil {
 		return fmt.Errorf("failed to mark lease as conflict: %w", err)
 	}
