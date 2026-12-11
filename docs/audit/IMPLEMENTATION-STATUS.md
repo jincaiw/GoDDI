@@ -6049,3 +6049,23 @@ R9-009 断言："仅专用代理复制可达"。
 
 **认领**：R9-009::main（M4 由 24/13 → **25/12**）。
 累计 `PASS_LOCAL 644 / BLOCKED 190 / 834`。
+
+## 1im11. V3.8 备端零 DHCP 包（MAC-008 认领，容器级证据）（2026-12-12，任务 task/v38-local-complete）
+
+MAC-008 断言："主 durable 续服，mirror 零 DHCP 包"。
+
+**先纠正自己的一个错误假设**：我最初想写一个"把真实 Mirror 装成 lease
+replicator"的测试，结果编译不通过——核查生产接线后发现**备端根本不装
+replicator**，而是**完全不启动 DHCP 监听**。我的测试前提与生产不符，删掉了。
+
+**改为从真实部署取证**（更有力）：
+- A（primary）`netstat -lnu` → `0.0.0.0:67`（绑定 DHCP 端口）
+- B（standby）`netstat -lnu` → **无任何 :67 监听**
+- B 启动日志：`DHCP HA: this node is a standby; it will not serve clients`
+
+**这比"状态谓词说不会应答"强得多**：备端零包的原因是**它没有 socket**，
+而不是它收到包后决定不回。主端是唯一监听的节点，其 ACK 又受"mirror 已持有
+该绑定"的门禁约束（ack-gate 与 durable-gate 测试覆盖）。
+
+**认领**：MAC-008::main（M4 由 25/12 → **26/11**）。
+累计 `PASS_LOCAL 645 / BLOCKED 189 / 834`。

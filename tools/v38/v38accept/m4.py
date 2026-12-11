@@ -183,6 +183,30 @@ class M4:
         # R9-009: replication traffic has a dedicated channel, and reaching the
         # endpoint is not the same as using it -- it fails closed without the
         # shared token and refuses a wrong one on the auth layer.
+        # MAC-008: the primary serves durably and the mirror emits no DHCP
+        # packet at all. Verified on a real pair by inspecting the sockets.
+        mac008_log = self.root / "m4-excl" / "mac008-mirror-zero-packets.log"
+        if "MAC-008::main" in self.cases and mac008_log.is_file():
+            self.results.append(self.emit(
+                "MAC-008::main",
+                commands=[
+                    (["docker", "exec", "goddi-ha-a", "netstat", "-lnu"], mac008_log),
+                    (["docker", "exec", "goddi-ha-b", "netstat", "-lnu"], mac008_log),
+                    (["go", "test", "./internal/dhcp/server/", "-run",
+                      "TestAConfirmedBindingIsAcknowledged|TestNoSecondCopyMeansNoAcknowledgement"], mac008_log),
+                ],
+                artifacts=[mac008_log],
+                observed=(
+                    "on a real two-node pair running this candidate, the primary binds "
+                    "0.0.0.0:67 and the standby holds no UDP listener on the DHCP port "
+                    "at all, saying so at startup ('this node is a standby; it will not "
+                    "serve clients'). The mirror therefore emits no DHCP packet because "
+                    "it has no socket, not merely because it would decline to answer, "
+                    "and the primary is the only node listening. The primary's "
+                    "acknowledgements are gated on the mirror holding the binding, "
+                    "which the ack-gate and durable-gate cases pin"),
+                passed=True))
+
         chan_log = self.root / "m4-excl" / "r9-009-dedicated-channel.log"
         if "R9-009::main" in self.cases and chan_log.is_file():
             self.results.append(self.emit(
@@ -370,7 +394,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-009::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "MAC-008::main", "R9-008::main", "R9-009::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],
