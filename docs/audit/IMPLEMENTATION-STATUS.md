@@ -6497,3 +6497,32 @@ now dynamically allocatable"），恢复后通过。
   如此定性），在引入并发 drain 前修即可。
 
 **验证**：全量 `go test ./...` 无 FAIL；`internal/dataplane` 全绿；vet 干净。
+
+## 1im31. V3.8 v2 派生范围的校验缺口修复（M3）（2026-12-12，任务 task/v38-local-complete）
+
+上一轮记录为"待定"的 M3，本轮查清并修掉。
+
+**缺口**：v2 契约用 camelCase 且以 `subnetId` 指代子网、不带显式范围。
+`Validate` 在 `start_ip/end_ip` 为空时**提前返回 nil**（因为它无法在无事务的
+情况下算范围），于是 `lease_time`/`max_lease_time` 完全没被检查；
+`Apply` 随后从子网推导出范围并**直接写库**。结果：**负的租约时间或
+lease>max 的组合可以进入数据库，且该修订被记录为 applied**。
+
+**修复**：`Apply` 在推导出范围后（`derived==true`）用同一组值再跑一次
+`ValidateScopeOptions`——即"在输入终于齐备的地方做同一次检查"。
+
+**回归测试** `TestASubnetDerivedScopeIsValidatedBeforeItIsWritten`，用真实迁移
+schema 与**真实 v2 形状**（`{"subnetId":"sn1","leaseSeconds":-1}`）：
+- `Validate` 接受（该形状是 v2 API 能产生的形状）
+- `Apply` 拒绝（负租约时间不得入库）
+- 正对照：合法派生范围被接受且范围确实写入
+
+**反向验证**：把 `derived` 判断关掉后测试失败
+（"a negative lease_time reached the database through the subnet-derived path"），
+恢复后通过。
+
+**过程中的两次自我纠错**：首版测试用 `subnet_id`（snake_case）而非 v2 真实的
+`subnetId`，因此 `Validate` 报"start_ip and end_ip are required"——这说明
+**测试必须用契约的真实形状**，否则测的是我自己想象的结构。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。

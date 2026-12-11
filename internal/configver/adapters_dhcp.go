@@ -158,6 +158,7 @@ func (*DHCPScopeAdapter) Apply(tx *sql.Tx, id string, content json.RawMessage) e
 	// A scope with no explicit range gets the subnet's usable host range. That
 	// is what the subnet-derived path produces, and it is derived rather than
 	// invented: the same function the IPAM generator uses computes it.
+	derived := false
 	if c.StartIP == "" || c.EndIP == "" {
 		start, end, err := subnet.UsableHostRange(c.Subnet)
 		if err != nil {
@@ -165,6 +166,25 @@ func (*DHCPScopeAdapter) Apply(tx *sql.Tx, id string, content json.RawMessage) e
 				id, c.Subnet, err)
 		}
 		c.StartIP, c.EndIP = start, end
+		derived = true
+	}
+
+	// Validate again now that the range exists. Validate returns early when the
+	// draft carries no range -- it cannot compute one without the transaction --
+	// so a v2 draft naming the subnet by id would otherwise reach the database
+	// with unchecked lease timers and an unchecked derived range. This is the
+	// same check, run at the point where its inputs are finally known.
+	if derived {
+		if err := scope.ValidateScopeOptions(scope.ScopeOptions{
+			Name:         c.Name,
+			Subnet:       c.Subnet,
+			StartIP:      c.StartIP,
+			EndIP:        c.EndIP,
+			LeaseTime:    &c.LeaseTime,
+			MaxLeaseTime: &c.MaxLeaseTime,
+		}); err != nil {
+			return fmt.Errorf("scope %s: %w", id, err)
+		}
 	}
 
 	// An empty string is stored as NULL for the optional columns, matching what
