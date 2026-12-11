@@ -6135,3 +6135,29 @@ validation is planned for a later release"）。
 证明这不是空断言，而是真实的缺陷回归防线。
 
 全量 `go test ./...` 无 FAIL；gofmt/vet 干净。
+
+## 1im15. V3.8 信任锚配置入口（DNSSEC 校验在真实部署可生效）（2026-12-12，任务 task/v38-local-complete）
+
+**复查自己上一轮的接线又发现同一类缺陷**：`SetTrustAnchors` 有方法、有测试，
+但**没有任何生产调用者，也没有配置键**——即真实部署中信任锚永远为空，
+DNSSEC 校验仍然永不生效。这和"校验器写好了但没接线"是同一类问题，
+只是缺口上移了一层。
+
+**补齐**：
+1. 配置键 `dns.dnssec.trust_anchors`（条目格式
+   `<zone>|<keytag>|<algorithm>|<base64 pubkey>`），支持环境变量
+   `GODDI_DNS_DNSSEC_TRUST_ANCHORS`（逗号分隔）
+2. 解析器 `ParseTrustAnchor`：严格解析，**tag 必须与公钥实际 tag 一致**
+   （防"贴错 key"导致解析器静默不信任任何签名）；空条目跳过、
+   **malformed 条目使启动失败**而非静默跳过——静默丢锚会把校验解析器变成
+   "验证什么都没有"的空转
+3. bootstrap 接线：解析失败即拒绝启动；非空则 `SetTrustAnchors`
+4. 8 个测试（合法 spec 用真实生成的密钥对构造，tag 由密钥本身得出，
+   不用魔法常量）
+
+**行为**：不配置时完全不变（fail-closed 默认）；配置后递归应答按三态判定。
+
+**验证**：`dnssecvalidate` 全绿、`config` 包全绿、全量 `go test ./...` 无 FAIL。
+
+至此 DNSSEC 校验在真实部署中真正可用：配置锚点 → 启动解析 → 递归校验 →
+prefetch 与前向路径一致。

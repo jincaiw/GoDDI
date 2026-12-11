@@ -42,6 +42,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/dns/client"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssec"
+	"github.com/jincaiw/GoDDI/internal/dns/dnssecvalidate"
 	"github.com/jincaiw/GoDDI/internal/dns/dnsview"
 	"github.com/jincaiw/GoDDI/internal/dns/dynamic_update"
 	"github.com/jincaiw/GoDDI/internal/dns/filter"
@@ -413,6 +414,21 @@ func runServer(configPath string) error {
 				"error", err)
 		}
 		dnsSrv.SetViewStore(viewStore)
+
+		// DNSSEC validation. The anchors are parsed at startup and refused if
+		// malformed: a dropped anchor would leave the resolver verifying nothing
+		// while the operator believes it validates. An empty list keeps the
+		// server unvalidating, which is the fail-closed default.
+		anchors, aerr := dnssecvalidate.ParseTrustAnchors(cfg.DNS.DNSSEC.TrustAnchors)
+		if aerr != nil {
+			return fmt.Errorf("parsing dns.dnssec.trust_anchors: %w", aerr)
+		}
+		if len(anchors) > 0 {
+			dnsSrv.SetTrustAnchors(anchors)
+			slog.Info("dns_server: DNSSEC validation enabled",
+				"anchors", len(anchors),
+				"zones", len(cfg.DNS.DNSSEC.TrustAnchors))
+		}
 
 		// Query rate limiting (QPS + RRL). Values can be hot-updated via
 		// the dns_rate_limit_qps setting.

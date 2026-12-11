@@ -116,6 +116,18 @@ type DNSSECConfig struct {
 	// Enabled allows zones to be marked DNSSEC-enabled. Defaults to false
 	// until real signing (RRSIG/NSEC) is implemented.
 	Enabled bool `yaml:"enabled"`
+
+	// TrustAnchors configures this server to validate the answers it receives
+	// from upstreams, using the DNSSEC validator. Each entry names one anchor:
+	//
+	//	<zone>|<key tag>|<algorithm number>|<base64 public key>
+	//
+	// An empty list leaves the server unvalidating, which is the state every
+	// deployment was in before this existed: without an anchor nothing can be
+	// verified, and the validator reports every answer insecure rather than
+	// claiming a security it cannot back. Validation is off until an operator
+	// states which keys they trust.
+	TrustAnchors []string `yaml:"trust_anchors"`
 }
 
 // DNSConfig holds DNS server configuration.
@@ -426,6 +438,7 @@ func ApplyEnvOverrides(cfg *Config) {
 	setEnvInt("GODDI_DNS_RATE_LIMIT_CLIENT_QPS", &cfg.DNS.RateLimit.ClientQPS)
 	setEnvInt("GODDI_DNS_RATE_LIMIT_RRL_THRESHOLD", &cfg.DNS.RateLimit.RRLThreshold)
 	setEnvBool("GODDI_DNS_DNSSEC_ENABLED", &cfg.DNS.DNSSEC.Enabled)
+	setEnvStringSlice("GODDI_DNS_DNSSEC_TRUST_ANCHORS", &cfg.DNS.DNSSEC.TrustAnchors)
 	setEnvBool("GODDI_DNS_ALLOW_PRIVATE_UPSTREAM", &cfg.DNS.AllowPrivateUpstream)
 	setEnvStringSlice("GODDI_SECURITY_TRUSTED_PROXY_CIDRS", &cfg.Security.TrustedProxyCIDRs)
 	setEnvStringSlice("GODDI_SECURITY_ADMIN_ALLOW_CIDRS", &cfg.Security.AdminAllowCIDRs)
