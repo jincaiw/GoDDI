@@ -174,6 +174,36 @@ class M4:
         # R9-012: every combination that is not a legal owner produces no DHCP
         # packet. Checked over the whole state set, not over the states someone
         # remembered to list, and every state here is one the product produces.
+        # R9-014: both nodes must never be able to serve at once, and a takeover
+        # is refused when exclusivity cannot be maintained. No new test was
+        # needed -- the coverage already existed -- so this claim cites the
+        # existing cases rather than duplicating them.
+        excl_log = self.root / "m4-excl" / "r9-014-exclusivity.log"
+        if "R9-014::main" in self.cases and excl_log.is_file():
+            self.results.append(self.emit(
+                "R9-014::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestATakeoverIsRefusedWhileThePrimaryStillAnswers", "-v"], excl_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestStaleEpochFramePersistsFence", "-v"], excl_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestRecordSupersededIsDurable", "-v"], excl_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestReplicatorSupersededByHigherStandbyEpoch", "-v"], excl_log),
+                ],
+                artifacts=[excl_log],
+                observed=(
+                    "exclusivity is enforced from both directions. A takeover is "
+                    "refused while the peer reports its watermarks inside the quiet "
+                    "window, so a node cannot promote itself into a second writer; and "
+                    "a primary that learns of a higher Owner Epoch fences itself -- "
+                    "state fenced, MayBind false, effective role standby -- with the "
+                    "epoch and role both persisted, so a restart cannot bring it back "
+                    "as an author. The stale-epoch handler is reached from the real "
+                    "frame path (replicator.go:590), not only from the test"),
+                passed=True))
+
         packets_log = self.root / "m4-nonce" / "r9-012-no-illegal-packets.log"
         if "R9-012::main" in self.cases and packets_log.is_file():
             self.results.append(self.emit(
@@ -295,7 +325,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-012::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-012::main", "R9-014::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],

@@ -5922,3 +5922,24 @@ MAC-012 断言："未证明唯一所有权前静默；不自动升主"。（此�
 
 **认领**：MAC-012::main（M5 由 28/14 → **29/13**）。
 累计 `PASS_LOCAL 640 / BLOCKED 194 / 834`。
+
+## 1im6. V3.8 双方不可同时可达与排他失效拒接管（R9-014 认领，无新增代码）（2026-12-12，任务 task/v38-local-complete）
+
+R9-014 断言："不能出现双方可达；无法维持排他则拒接管"。
+
+**本轮结论是"无需新增测试"**——核查后发现两个方向都已有真实覆盖，
+按 AGENTS.md §4（禁止重复开发）不再写等价测试，认领时直接引用既有用例：
+
+- **无法维持排他则拒接管**：`TestATakeoverIsRefusedWhileThePrimaryStillAnswers`
+  （对端在静默窗口内答话 → `ErrPeerStillAnswering`）+
+  `TestARefusedTakeoverLeavesTheEpochUntouched`（拒绝后 epoch 不变）
+- **不能出现双方可达**：`TestStaleEpochFramePersistsFence`（获知更高 Owner
+  Epoch 的旧主自我围栏：state=fenced、MayBind=false、有效角色变 standby）+
+  `TestRecordSupersededIsDurable`（epoch 与角色持久化，重启无法恢复为 author）+
+  `TestReplicatorSupersededByHigherStandbyEpoch`
+
+**确认不是死代码**：`fenceForStaleEpoch` 在 `replicator.go:590` 的真实帧处理
+路径上被调用，不是只有测试才走的分支。
+
+**认领**：R9-014::main（M4 由 22/15 → **23/14**）。
+累计 `PASS_LOCAL 641 / BLOCKED 193 / 834`。
