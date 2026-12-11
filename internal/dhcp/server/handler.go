@@ -845,6 +845,31 @@ func (s *Server) isInfrastructureAddress(sc *scope.Scope, ip net.IP) (bool, stri
 			return true, fmt.Sprintf("IP %s is the scope gateway", ip)
 		}
 	}
+	// The subnet's network and broadcast addresses are never a host binding.
+	//
+	// A generated pool excludes them (UsableHostRange), but an operator-typed
+	// range does not have to: validation permits start_ip = network address and
+	// end_ip = broadcast. Nothing else on the request path skips them either, so
+	// a client could bind either one. RFC 3021 /31 and /32 have no broadcast and
+	// no reserved network address, so they are left alone.
+	if sc != nil && sc.Subnet != "" {
+		if _, ipNet, err := net.ParseCIDR(sc.Subnet); err == nil {
+			ones, bits := ipNet.Mask.Size()
+			if bits == 32 && ones < 31 {
+				if ip.Equal(ipNet.IP) {
+					return true, fmt.Sprintf("IP %s is the subnet's network address", ip)
+				}
+				broadcast := make(net.IP, len(ipNet.IP))
+				copy(broadcast, ipNet.IP)
+				for i := range broadcast {
+					broadcast[i] |= ^ipNet.Mask[i]
+				}
+				if ip.Equal(broadcast) {
+					return true, fmt.Sprintf("IP %s is the subnet's broadcast address", ip)
+				}
+			}
+		}
+	}
 	return false, ""
 }
 

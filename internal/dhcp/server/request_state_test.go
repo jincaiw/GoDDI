@@ -640,3 +640,42 @@ func TestAPingCheckedScopeStillAllocatesWhenTheProbeIsInconclusive(t *testing.T)
 		t.Fatalf("a ping-checked scope offered no address: the probe's inconclusive result stopped allocation")
 	}
 }
+
+// M2: a subnet's network and broadcast addresses are never a host binding.
+//
+// A generated pool excludes them, but validation permits an operator-typed range
+// whose start_ip is the network address and whose end_ip is the broadcast, and
+// nothing on the request path skipped them. Combined with the RENEWING create
+// path — which deliberately skips the pool bounds for statically configured hosts
+// — any client could bind either one.
+func TestNetworkAndBroadcastAddressesAreRefused(t *testing.T) {
+	s, db := newDHCPTestServer(t)
+
+	// Widen the pool so it covers the subnet's edges, as an operator-typed range
+	// legitimately can.
+	if _, err := db.Exec(`UPDATE dhcp_scopes SET start_ip = '192.0.2.0', end_ip = '192.0.2.255' WHERE id = 'scope-1'`); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, ip := range []string{"192.0.2.0", "192.0.2.255"} {
+		req := selectingRequest(t, testMAC(41), ip)
+		resp, err := s.HandleRequest(req, "eth0", net.ParseIP(testServerIP))
+		if err != nil {
+			t.Fatalf("HandleRequest for %s: %v", ip, err)
+		}
+		if resp == nil || resp.MessageType() != dhcpv4.MessageTypeNak {
+			t.Fatalf("%s answered %v, want a NAK: it is not a host address", ip, resp)
+		}
+	}
+
+	// An ordinary host address in the same widened pool is still served, so the
+	// guard is not simply refusing everything.
+	ok := selectingRequest(t, testMAC(42), "192.0.2.50")
+	respOK, err := s.HandleRequest(ok, "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleRequest for a host address: %v", err)
+	}
+	if respOK == nil || respOK.MessageType() == dhcpv4.MessageTypeNak {
+		t.Fatalf("a host address in the same pool was refused: %v", respOK)
+	}
+}

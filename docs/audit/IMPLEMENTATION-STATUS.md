@@ -6786,3 +6786,23 @@ MAX(COALESCE(...), ?), revision = revision + 1`）。`hold_update_guard`
   ping check 的范围必须仍能分配。**反向验证**：恢复"跳过"行为后该测试失败。
 
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+## 1im42. V3.8 网络/广播地址可被绑定（M2）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 审查 MEDIUM 中会真正发错地址的一项。
+
+**缺口**：`ValidateScopeOptions` 允许 `start_ip` 是子网网络地址、`end_ip` 是
+广播地址（运营者手填范围时合理），而 `FindAvailableIP` 与 REQUEST 路径
+**都不排除**它们。生成范围经 `UsableHostRange` 会排除，但手填范围不会。
+叠加 RENEWING 形态刻意跳过池边界（为静态主机保留），**任何客户端都能绑定
+网络地址或广播地址**。
+
+**修复**：`isInfrastructureAddress` 增加子网网络/广播判断——
+`ones < 31` 时排除（RFC 3021 的 /31 与 /32 没有广播地址，故跳过）。
+该函数是 REQUEST 路径已有的"基础设施地址"守卫，网络/广播本就属于同类。
+
+**回归测试** `TestNetworkAndBroadcastAddressesAreRefused`：把手填范围放宽到
+子网边界后，`.0` 与 `.255` 必须 NAK；**正对照**同范围内的普通主机地址仍被服务。
+**反向验证**：移除守卫后 `.0` 收到 **ACK**（`your_ip=192.0.2.0`）。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
