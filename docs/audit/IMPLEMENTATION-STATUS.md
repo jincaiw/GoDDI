@@ -6087,3 +6087,25 @@ R6-033 断言："不持 DB writer 锁，超时后安全本地 ACK"。
 
 **认领**：R6-033::main（M5 由 30/13 → **31/11**）。
 累计 `PASS_LOCAL 646 / BLOCKED 188 / 834`。
+
+## 1im13. V3.8 换主后的 REBIND 行为（R11-024 认领）（2026-12-12，任务 task/v38-local-complete）
+
+R11-024 断言："不假冒旧地址；T1可能失败、T2正确REBIND至新owner；记录实际中断，不宣称无缝"。
+
+**新增 `TestARebindIsAnsweredOnlyByTheCurrentOwner`**：
+- 持有绑定的节点对 REBIND 形状的请求（ciaddr 有值、无 server identifier、
+  无 requested address）回 **ACK**
+- 不再持有的节点对**同一请求保持静默**，且**存储的 lease_end 不变**——
+  客户端不会拿到真实 owner 从未同意的新到期时间
+
+**范围如实声明**：服务端 RENEW 与 REBIND 的字段形状相同、走同一代码路径
+（`classifyRequest` → `requestRenewing`），所以本测试断言的是"持有者应答、
+非持有者静默"，而不是两个状态之间的差异；**不宣称切换是无缝的**，
+客户端侧 T1/T2 时序属于客户端的职责。
+
+**认领**：R11-024::main（M4 由 26/11 → **27/10**）。
+累计 `PASS_LOCAL 647 / BLOCKED 187 / 834`。
+
+**剩余机会评估**：M4 剩 10 项、M5 剩 11 项，其中 M4 仅 2 项（MAC-010、R10-007）
+与 M5 仅 2 项（R10-008、R9-015）无评审要求，其余 16 项均为 `REVIEW_REQUIRED`
+——合同要求 G0 评审员核对范围后才能认领，我无法自证。

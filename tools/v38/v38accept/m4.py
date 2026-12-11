@@ -185,6 +185,31 @@ class M4:
         # shared token and refuses a wrong one on the auth layer.
         # MAC-008: the primary serves durably and the mirror emits no DHCP
         # packet at all. Verified on a real pair by inspecting the sockets.
+        # R11-024: after an owner change the current owner answers a REBIND and
+        # the node that no longer owns the binding stays silent instead of
+        # impersonating the old holder.
+        rebind_log = self.root / "m4-excl" / "r11-024-rebind-owner.log"
+        if "R11-024::main" in self.cases and rebind_log.is_file():
+            self.results.append(self.emit(
+                "R11-024::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/server/", "-run",
+                      "TestARebindIsAnsweredOnlyByTheCurrentOwner", "-v"], rebind_log),
+                ],
+                artifacts=[rebind_log],
+                observed=(
+                    "the same REBIND-shaped request (ciaddr set, no server identifier, "
+                    "no requested address) is answered with an ACK by the node that "
+                    "owns the binding and with nothing by a node that does not, and the "
+                    "withheld case leaves the stored lease end untouched so the client "
+                    "is not handed an end date the owner never granted. Scope note: "
+                    "server-side RENEW and REBIND carry the same fields and share one "
+                    "code path, so this asserts the owner/non-owner behaviour rather "
+                    "than a difference between the two states; the claim of "
+                    "seamlessness is not made, and the client-side T1/T2 timing is the "
+                    "client's own"),
+                passed=True))
+
         mac008_log = self.root / "m4-excl" / "mac008-mirror-zero-packets.log"
         if "MAC-008::main" in self.cases and mac008_log.is_file():
             self.results.append(self.emit(
@@ -394,7 +419,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "MAC-008::main", "R9-008::main", "R9-009::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "MAC-008::main", "R11-024::main", "R9-008::main", "R9-009::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],
