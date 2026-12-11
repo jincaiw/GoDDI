@@ -6312,3 +6312,24 @@ healthy→unhealthy→healthy 的往复中计数。**服务死掉后一直不恢
 **未发布**：`git push` 仍不可达（GitHub 连续第三天 connection refused），
 且按 AGENTS.md 要求发布需 CI 全绿 + 人工批准。本地提交就绪，网络与批准具备后
 执行 `git push origin main && git tag v0.27.1 && git push origin v0.27.1`。
+
+## 1im23. V3.8 DNS 限速器测试缺失与 IPv6 zone 剥离缺陷（第 8 个缺陷）（2026-12-12，任务 task/v38-local-complete）
+
+`internal/dns/server/ratelimit.go` 是 DNS 监听器的 DoS/反射防护（SEC06），
+**此前完全没有任何测试**——一个静默失效或把客户端混作一谈的限速器比没有更糟：
+它看起来在工作，实际要么放过洪水，要么误伤无关客户端。
+
+**新增 9 个测试**：禁用时全放行；突发耗尽后拒绝；**一个客户端打满不牵连另一个**
+（keying 错误会让攻击者靠大声量瘫痪所有人）；令牌补充且不超过突发上限；
+RRL 禁用；RRL 超阈后每隔一个扣留（slip=2）；RRL key 区分不同应答且大小写不敏感；
+空闲桶与过期窗口被清扫（避免唯一源泛洪撑爆内存）。
+
+**测试直接抓到一个真实缺陷**：`normalizeClientIP` 的注释声称"剥离 IPv6 zone"，
+但 `net.ParseIP` **不接受** `fe80::1%en0`，于是函数原样返回——zone 根本没被剥掉。
+后果：同一客户端换 zone（或带/不带 zone）会落到不同令牌桶，既能把洪水分摊到多个桶，
+也会让桶表增长。
+
+**修复**：解析前先按 `%` 截断。`TestNormaliseClientIPStripsTheZone` 在修复前失败、
+修复后通过——真实的回归防线。
+
+全量 `go test ./...` 无 FAIL；`go vet` 干净。

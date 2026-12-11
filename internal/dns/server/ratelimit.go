@@ -191,8 +191,18 @@ func ResponseKey(qname string, qtype uint16, resp *dns.Msg) string {
 }
 
 // normalizeClientIP strips IPv6 zone info so the limiter keys cleanly.
+//
+// The zone has to be removed before the address is parsed: net.ParseIP rejects a
+// "fe80::1%en0" literal, so the previous version fell through and returned the
+// string unchanged -- the same client arriving with a different zone (or with
+// and without one) got a separate bucket, which both spreads a flood across
+// buckets and grows the bucket map.
 func normalizeClientIP(ipStr string) string {
-	if ip := net.ParseIP(ipStr); ip != nil {
+	host := ipStr
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	if ip := net.ParseIP(host); ip != nil {
 		return ip.String()
 	}
 	return ipStr
