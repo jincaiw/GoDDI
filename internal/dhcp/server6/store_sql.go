@@ -168,9 +168,15 @@ func (s *SQLStore) NextAddress(duid []byte, iaid [4]byte, hint net.IP) (net.IP, 
 		if hint != nil && hint.To16() != nil && within(hint, p) {
 			// A hint is a preference, never a right: honour it only when it is
 			// free, and otherwise fall through to normal allocation.
+			//
+			// The pool's own exclusions have to be checked here too. takenRanges
+			// does not carry them -- v6alloc merges them internally when it
+			// chooses -- so a hint inside an operator exclusion was honoured, and
+			// the exclusion the operator wrote was bypassed by the client simply
+			// naming the address.
 			h := netip.AddrFrom16([16]byte(hint.To16()))
 			ip := net.IP(h.AsSlice())
-			if !inRanges(h, taken) {
+			if !inRanges(h, taken) && !excludedBy(h, p) {
 				return ip, nil
 			}
 		}
@@ -184,6 +190,21 @@ func (s *SQLStore) NextAddress(duid []byte, iaid [4]byte, hint net.IP) (net.IP, 
 		return net.IP(got.AsSlice()), nil
 	}
 	return nil, nil
+}
+
+// excludedBy reports whether an address falls inside one of the pool's
+// operator-declared exclusions.
+//
+// The exclusions live on the pool in v6pool's own Range type, which v6alloc
+// merges internally when it chooses a candidate; a hint never goes through that
+// path, so it has to ask directly.
+func excludedBy(a netip.Addr, p v6pool.Pool) bool {
+	for _, ex := range p.Exclusions {
+		if !a.Less(ex.Lo) && !ex.Hi.Less(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // NextPrefix selects a delegated prefix from the first PD pool that has room.

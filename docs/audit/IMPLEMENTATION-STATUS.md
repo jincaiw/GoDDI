@@ -6904,3 +6904,26 @@ v4 有 `ExpireLeases` 与 30 秒 `leaseExpiryLoop`，v6 两者皆无。
 pool: the pool leaks one address per lease"。
 
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+## 1im47. V3.8 v6 hint 绕过运营者排除区（M3）修复（2026-12-12，任务 task/v38-local-complete）
+
+**第四轮 DHCP 审查的最后一项 MEDIUM，至此全部修复。**
+
+**缺口**：`NextAddress` 对客户端自带 hint 只查 `takenRanges`——而
+`takenRanges` **不含 pool exclusions**（`v6alloc.NextAddress` 选址时才在内部
+合并）。hint 路径绕过了那次合并，于是**客户端只要点名排除区内的地址就能拿到它**，
+运营者写的排除被一句话绕过。
+
+**修复**：hint 判定增加 `excludedBy(h, p)`——直接遍历池自身的
+`Exclusions`（v6pool 的 Range 类型）。自由 hint 仍被尊重（正对照）。
+
+**回归测试** `TestAHintInsideAnExclusionIsNotHonoured`：排除 `.10-.12` 后，
+hint `.11` 不得被发出且池仍有空闲地址；**正对照** hint 自由地址 `.15` 仍被尊重。
+**反向验证**：移除 `excludedBy` 后测试报
+"an excluded address was handed out because the client asked for it"。
+
+**一次全量运行中的偶发失败**（`TestRealHTTPM6EvidenceSecurityUser`）在单包
+隔离运行与两次全量重跑中均未复现——并行测试包间的端口竞争，与本次改动无关，
+如实记录。
+
+全量 `go test ./...` 两次运行均零失败；vet/gofmt 干净。
