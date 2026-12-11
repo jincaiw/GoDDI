@@ -392,12 +392,15 @@ function menuChange(value: string) { emit('menuChange', value); }
     <TMenu v-if="horizontal" :value="active" theme="light" class="td-top-menu" @change="menuChange">
       <template v-for="item in navItems" :key="item.key">
         <TSubmenu v-if="item.children && item.children.length" :value="item.key">
+          <template #icon><TIcon :name="item.icon" /></template>
           <template #title>{{ $t(item.labelKey as any) }}</template>
           <TMenuItem v-for="child in item.children" :key="child.key" :value="child.key">
+            <template #icon><TIcon :name="child.icon" /></template>
             {{ $t(child.labelKey as any) }}
           </TMenuItem>
         </TSubmenu>
         <TMenuItem v-else :value="item.key">
+          <template #icon><TIcon :name="item.icon" /></template>
           {{ $t(item.labelKey as any) }}
         </TMenuItem>
       </template>

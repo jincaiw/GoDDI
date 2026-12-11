@@ -85,7 +85,7 @@ export const NAV: NavItem[] = [
       { key: 'dhcp_leases', labelKey: 'route.dhcp_leases', icon: 'time', permission: { resource: 'dhcp', action: 'read' } },
       { key: 'dhcp_reservations', labelKey: 'route.dhcp_reservations', icon: 'bookmark', permission: { resource: 'dhcp', action: 'read' } },
       { key: 'dhcp_options', labelKey: 'route.dhcp_options', icon: 'setting', permission: { resource: 'dhcp', action: 'read' } },
-      { key: 'dhcp_ha', labelKey: 'route.dhcp_ha', icon: 'connection', permission: { resource: 'dhcp', action: 'read' } }
+      { key: 'dhcp_ha', labelKey: 'route.dhcp_ha', icon: 'swap', permission: { resource: 'dhcp', action: 'read' } }
     ]
   },
   {
@@ -96,7 +96,7 @@ export const NAV: NavItem[] = [
       { key: 'ipam_spaces', labelKey: 'route.ipam_spaces', icon: 'earth', permission: { resource: 'ipam', action: 'read' } },
       { key: 'ipam_subnets', labelKey: 'route.ipam_subnets', icon: 'fork', permission: { resource: 'ipam', action: 'read' } },
       { key: 'ipam_addresses', labelKey: 'route.ipam_addresses', icon: 'location', permission: { resource: 'ipam', action: 'read' } },
-      { key: 'ipam_retirement-archive', labelKey: 'route.ipam_retirement-archive', icon: 'archive', permission: { resource: 'ipam', action: 'read' } }
+      { key: 'ipam_retirement-archive', labelKey: 'route.ipam_retirement-archive', icon: 'history', permission: { resource: 'ipam', action: 'read' } }
     ]
   },
   {
