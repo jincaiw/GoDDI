@@ -6250,3 +6250,24 @@ R9-015 断言："提交前不激活；提交后对账，不回退"。
 
 **M4/M5 无评审要求项已基本穷尽**：M4 剩 MAC-010（语义不明）与 R10-007
 （引用了产品不存在的 `permissionPolicy`）；M5 剩余全部为 `REVIEW_REQUIRED`。
+
+## 1im20. V3.8 全量复测（候选 c102d607，2026-12-12，任务 task/v38-local-complete）
+
+本轮对 26 轮的全部改动（DNSSEC 三态校验+接线+锚点配置、prefetch 校验、
+auto-failover tie-break、以及 6 个缺陷修复）做了一次完整复测：
+
+- `gofmt` / `go vet ./...` 干净
+- 前端 `pnpm typecheck` 0 错误、`pnpm lint` 0 warning
+- `make verify-e2e` 全绿
+- 浏览器 **40 套件 `TOTAL_FAILS=0`**
+- `go test ./...` 无 FAIL
+- 证据链重建：`INDEX_BUILT: 3063`，`PARTIAL_OK`，`GATE_VERIFY_OK`
+
+**当前诚实基线**：候选 `c102d607e0133142`，
+`PASS_LOCAL 649 / BLOCKED 185 / 834`（M0 16、M1 28、M2 71、M3 58、
+M4 27、M5 33、M6 410、M7 6、M8 0、M9 0）。
+
+**M8 soak 的时间账**（必须说清楚）：窗口需要 259200 秒，当前已跑约 100 分钟。
+按本会话的轮次节奏（每轮约 2–3 分钟推进），剩余 229 轮无法覆盖剩余约 70 小时。
+**除非会话持续远超轮次预算，M8 的 3 项 soak 在本目标周期内不会达到认领条件。**
+soak 进程继续运行，任何中断都会由 harness 如实记为失败。
