@@ -317,36 +317,24 @@ onMounted(loadAll);
           <template #actions>
             <TButton size="small" @click="loadTop">{{ t('common.refresh') }}</TButton>
           </template>
-          <TRow :gutter="[8, 8]">
-            <TCol :xs="6" :xl="12">
-              <TCard :bordered="false" :subtitle="t('dashboard.rcodeNoError')" class="inner-card">
-                <div class="inner-card__content">
-                  <div class="inner-card__content-title">{{ topStats.rcodes.noerror }}</div>
-                  <div class="inner-card__content-footer">
-                    <span>{{ t('dashboard.statsTotal') }}</span>
-                    <span class="trend-tag">{{ topStats.rcodes.total }}</span>
-                  </div>
-                </div>
-              </TCard>
-            </TCol>
-            <TCol :xs="6" :xl="12">
-              <TCard :bordered="false" :subtitle="t('dashboard.topBlocked')" class="inner-card">
-                <div class="inner-card__content">
-                  <div class="inner-card__content-title">{{ topStats.top_blocked.length }}</div>
-                  <div class="inner-card__content-footer">
-                    <span>{{ t('dashboard.statsBlocked') }}</span>
-                    <span class="trend-tag">{{ topStats.rcodes.nxdomain }}</span>
-                  </div>
-                </div>
-              </TCard>
-            </TCol>
-          </TRow>
-          <div class="rcode-grid">
-            <div v-for="(value, key) in topStats.rcodes" :key="key" class="rcode-item">
-              <span class="rcode-label">{{ rcodeLabel(String(key)) }}</span>
-              <b class="rcode-value">{{ value }}</b>
+          <div class="export-tiles">
+            <div class="export-tile">
+              <span class="export-tile__label">{{ t('dashboard.rcodeNoError') }}</span>
+              <span class="export-tile__value">{{ topStats.rcodes.noerror }}</span>
+              <span class="export-tile__meta">{{ t('dashboard.statsTotal') }} {{ topStats.rcodes.total }}</span>
+            </div>
+            <div class="export-tile">
+              <span class="export-tile__label">{{ t('dashboard.topBlocked') }}</span>
+              <span class="export-tile__value">{{ topStats.top_blocked.length }}</span>
+              <span class="export-tile__meta">{{ t('dashboard.statsBlocked') }} {{ topStats.rcodes.nxdomain }}</span>
             </div>
           </div>
+          <ul class="rcode-list">
+            <li v-for="(value, key) in topStats.rcodes" :key="key" class="rcode-row">
+              <span class="rcode-label">{{ rcodeLabel(String(key)) }}</span>
+              <span class="rcode-value">{{ value }}</span>
+            </li>
+          </ul>
         </TCard>
       </TCol>
     </TRow>
@@ -417,6 +405,47 @@ onMounted(loadAll);
 .overview-panel :deep(.t-card__body) { padding: 0; }
 .export-panel { display: flex; flex-direction: column; }
 .export-panel :deep(.t-card__body) { margin-top: var(--td-comp-margin-s); }
-.inner-card { margin-top: var(--td-comp-margin-s); margin-bottom: var(--td-comp-margin-l); }
-.inner-card :deep(.t-card__header) { padding-bottom: 0; }
+/* Output overview right rail: two labelled tiles over a tidy response-code
+   breakdown. Everything runs on TDesign tokens so dark mode follows. */
+.export-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--td-comp-margin-s);
+  margin-top: var(--td-comp-margin-s);
+}
+.export-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--td-comp-margin-xxs);
+  min-width: 0;
+  padding: var(--td-comp-paddingTB-s) var(--td-comp-paddingLR-s);
+  background: var(--td-bg-color-secondarycontainer);
+  border-radius: var(--td-radius-medium);
+}
+.export-tile__label { font: var(--td-font-body-small); color: var(--td-text-color-secondary); }
+.export-tile__value { font: var(--td-font-headline-medium); color: var(--td-text-color-primary); }
+.export-tile__meta {
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-placeholder);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rcode-list {
+  list-style: none;
+  margin: var(--td-comp-margin-l) 0 0;
+  padding: 0;
+}
+.rcode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--td-comp-margin-s);
+  min-height: 34px;
+  border-bottom: 1px solid var(--td-border-level-2-color);
+  font: var(--td-font-body-medium);
+}
+.rcode-row:last-child { border-bottom: 0; }
+.rcode-label { color: var(--td-text-color-secondary); }
+.rcode-value { color: var(--td-text-color-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 </style>
