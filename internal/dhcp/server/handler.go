@@ -543,6 +543,22 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 			fmt.Sprintf("IP %s is held by another client", requestedIP)), nil
 	}
 
+	// An address reserved for another client is not available, even though no
+	// lease holds it yet. The reservation lookup above resolves only the
+	// requester's own identity, so a reservation belonging to somebody else was
+	// invisible by address: a REQUEST naming a reserved-but-never-leased address
+	// found no held lease and the operator's reservation was handed out.
+	if s.reservMgr != nil {
+		reserved, err := s.reservMgr.GetReservationByIP(sc.ID, requestedIP.String())
+		if err != nil {
+			return nil, fmt.Errorf("failed to query reservation for IP %s: %w", requestedIP, err)
+		}
+		if reserved != nil && !strings.EqualFold(reserved.MACAddress, mac) {
+			return s.buildNAKWithMsg(msg, serverIP,
+				fmt.Sprintf("IP %s is reserved for another client", requestedIP)), nil
+		}
+	}
+
 	// The pool bounds govern allocation, not the confirmation of a binding
 	// the client already has, so a statically configured host may renew an
 	// in-subnet/out-of-pool address. When the operator has chosen

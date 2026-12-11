@@ -6604,3 +6604,27 @@ DECLINE → REQUEST → 必须 NAK 且墓碑仍是 conflict。
 剩余 5 个 HIGH（H2 REQUEST 忽略他人预约与池边界、H3 WAL 店 check-then-admit
 竞态、H4 v6 Commit 无地址唯一性、H5 范围重叠不校验、H6 hold 模型使续租永远
 失败）将逐轮修复并如实记录。
+
+## 1im35. V3.8 REQUEST 路径无视他人预约（H2）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 核心审查的第 2 个 HIGH。
+
+**缺口**：`findScopedReservation` 只解析**请求者自己的**身份预约；属于
+**其他客户端**的预约按地址从不检查。SELECTING 的 REQUEST 指向
+"已预约但从未租出"的地址时 `held==nil` → `CreateLease` 成功——**运营者的
+预约被静默交给任意客户端**。RENEWING 形态更刻意跳过池边界检查
+（为静态主机保留），同样落进 `held==nil` 分支。
+
+**修复**：REQUEST 提交前用新增的 `GetReservationByIP(scopeID, ip)` 检查
+"该地址是否已被启用预约"，若 MAC 不匹配即 NAK "reserved for another client"。
+
+**回归测试** `TestAnAddressReservedForAnotherClientIsRefused`：
+他人预约的池内地址 → NAK 且不写租约；**预约持有者本人仍被服务**（守卫不得
+误伤）。**反向验证**：移除检查后显示 **ACK** 把他人预约地址发给了任意客户端
+（`your_ip=192.0.2.101, msg_type=ACK`）。
+
+**一处测试修正**：首版用了池外地址 `.120`，正对照因此因"池外"被拒而非守卫
+误伤——测试必须落在池内才能证明"守卫不误伤预约持有者"。
+
+剩余 4 个 HIGH（H3 WAL 竞态、H4 v6 唯一性、H5 范围重叠、H6 hold 模型）
+逐轮处理。

@@ -51,6 +51,33 @@ type ReservationFilter struct {
 	PageSize   int    `json:"page_size,omitempty"`
 }
 
+// GetReservationByIP returns the enabled reservation holding ip in a scope,
+// whichever client it belongs to.
+//
+// The REQUEST path used to resolve only the requester's own identity, so a
+// reservation belonging to another client was invisible by address: a REQUEST
+// naming a reserved-but-never-leased address found no held lease, and the
+// operator's reservation was handed to an arbitrary client.
+func (m *Manager) GetReservationByIP(scopeID, ip string) (*Reservation, error) {
+	r := &Reservation{}
+	var hostname sql.NullString
+	err := m.db.QueryRow(`
+		SELECT id, scope_id, ip_address, mac_address, hostname, enabled,
+			created_at, updated_at
+		FROM dhcp_reservations
+		WHERE scope_id = ? AND ip_address = ? AND enabled = 1 LIMIT 1`,
+		scopeID, ip).Scan(&r.ID, &r.ScopeID, &r.IPAddress, &r.MACAddress, &hostname,
+		&r.Enabled, &r.CreatedAt, &r.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to look up a reservation by address: %w", err)
+	}
+	r.Hostname = hostname.String
+	return r, nil
+}
+
 // Manager provides CRUD operations for DHCP reservations.
 type Manager struct {
 	db *sql.DB

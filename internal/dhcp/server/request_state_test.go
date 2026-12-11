@@ -567,3 +567,49 @@ func TestAQuarantinedAddressIsNakedOnRequestNotRebound(t *testing.T) {
 		t.Fatalf("tombstone status after the request = %s, want conflict", got)
 	}
 }
+
+// An address reserved for another client must not be handed out just because no
+// lease holds it yet.
+//
+// The reservation lookup resolves the requester's own identity, so a reservation
+// belonging to somebody else was invisible by address: a REQUEST naming a
+// reserved-but-never-leased address found no held lease, and the operator's
+// reservation went to whoever asked first.
+func TestAnAddressReservedForAnotherClientIsRefused(t *testing.T) {
+	s, db := newDHCPTestServer(t)
+
+	// Reserve an address for a client that is not the one about to ask.
+	const reservedIP = "192.0.2.101"
+	if _, err := db.Exec(`
+		INSERT INTO dhcp_reservations (id, scope_id, ip_address, mac_address, hostname, enabled)
+		VALUES ('res-1', 'scope-1', ?, 'aa:bb:cc:dd:ee:99', 'printer', 1)`, reservedIP); err != nil {
+		t.Fatalf("insert reservation: %v", err)
+	}
+
+	// A different client asks for it in SELECTING state.
+	req := selectingRequest(t, testMAC(21), reservedIP)
+	resp, err := s.HandleRequest(req, "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleRequest: %v", err)
+	}
+	if resp == nil || resp.MessageType() != dhcpv4.MessageTypeNak {
+		t.Fatalf("an address reserved for another client answered %v, want a NAK", resp)
+	}
+	var rows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_leases WHERE ip_address = ?`, reservedIP).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("a lease was written for a reserved address (%d rows)", rows)
+	}
+
+	// The reservation's own client is still served: the guard must not block it.
+	own := selectingRequest(t, testMAC(0x99), reservedIP)
+	respOwn, err := s.HandleRequest(own, "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleRequest for the reservation's client: %v", err)
+	}
+	if respOwn == nil || respOwn.MessageType() == dhcpv4.MessageTypeNak {
+		t.Fatalf("the reservation's own client was refused: %v", respOwn)
+	}
+}
