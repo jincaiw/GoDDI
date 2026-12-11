@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.27.0 — 2026-12-11
+
+- Console UI/UX hardening from human-driven browser passes (real Chromium/WebKit, zh-CN + en-US, four layouts). Navigation: DHCP → HA Status and IPAM → Retirement Archive now render real TDesign icons (their previous symbols do not exist in the vendored icon set and drew nothing), the top-menu layout gained the missing icon slot for all 36 entries, and collapsed-sidebar group triggers are real buttons with localized accessible names (previously unnamed images to screen readers) that open on Enter/Space.
+- Dashboard: the DNS stats chart is a purpose-built SVG component (round y-ticks, smooth area/line for total vs cached, hover guide with a value tooltip, designed empty state) replacing the sparse-data ECharts rendering; the output-overview right rail gained styled stat tiles and a divider-separated response-code breakdown (its classes previously had no stylesheet at all); the first KPI card no longer uses a solid brand block and the four cards align edge-to-edge with the chart card.
+- Accessibility and consistency guards from the earlier round remain green: 576/576 navigation icons drawn across engines/layouts/locales (independent re-verification), 24/24 collapsed triggers with accessible names, keyboard navigation 4/4, contrast findings closed via the TDesign token bridge.
+- Gates for this release: make verify = verify: OK, 40 browser suites TOTAL_FAILS=0, e2e exit 0, route-audit/keyboard/theme/contracts/docs/i18n guards 0. Full evidence in docs/audit/IMPLEMENTATION-STATUS.md (§1bp–§1bq) and the per-task artifacts.
+
+
+
 ## v0.26.0 — 2026-12-10
 
 - Console gains four contract pages: the job centre (/settings/jobs, reading the real v2 jobs surface with lifecycle and commit state in separate columns), global associated search in the header (menu hits plus real IPAM data, each labelled by source, navigating to /ipam/addresses), resolver settings (/dns/resolver, read-only, stating that no resolver ACL is persisted) and cluster operations (/cluster, read-only solo facts with the inventory endpoints declared unavailable).
