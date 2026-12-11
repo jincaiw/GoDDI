@@ -69,6 +69,11 @@ func TestAutoFailoverFiresOnlyWhenEnabled(t *testing.T) {
 		c.PeerAddressBackup = ""
 		c.AutoFailover = auto
 		c.AutoFailoverWindows = windows
+		// The node that promotes is the one the operator marked preferred; a
+		// zero priority never promotes, on or off.
+		if auto {
+			c.Priority = 5
+		}
 		c.PeerStaleAfter = 50 * time.Millisecond
 		store := openStore(t, "auto-"+map[bool]string{true: "on", false: "off"}[auto])
 		m, err := NewMirror(c, store)

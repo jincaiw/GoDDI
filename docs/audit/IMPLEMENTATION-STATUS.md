@@ -5968,3 +5968,35 @@ R9-013 断言："仅连续合法 owner 可续服"。
 
 **认领**：R9-013::main（M4 由 23/14 → **24/13**）。
 累计 `PASS_LOCAL 642 / BLOCKED 192 / 834`。
+
+## 1im8. V3.8 auto-failover 优先级 tie-break 从未实现的缺陷修复（2026-12-12，任务 task/v38-local-complete）
+
+**发现一个真实的安全相关缺陷**：`DHCPHAConfig.Priority` 在两处文档明确写着
+"Priority breaks a tie when both nodes could serve: the higher number is
+preferred"、"higher wins"，`Mirror.Run` 的注释也说"only when ... this node is
+the higher priority of the pair"。但**代码中不存在任何优先级比较**——
+`Priority` 只流进配置和一个日志字段。`Watermarks` 也不携带优先级，节点无从
+得知对端的数字。
+
+**后果**：auto-failover 开启的对称分区中，**两个备端都会升主**——正是
+tie-break 要防的 split brain。低优先级节点升主即"错误升主"（ORB-016 所指）。
+
+**修复**：
+1. `Watermarks` 增加 `Priority`（附加 JSON 字段，旧对端读作 0）
+2. hello 携带本节点优先级
+3. `Mirror.mayAutoPromote()`：对端已告知优先级 → 本节点必须**严格更高**才升主；
+   对端未告知（旧版本或从未说过）→ 仅当本节点优先级 > 0（运营者明确标记）才升主；
+   优先级 ≤ 0 一律不升主（fail-closed）
+
+**测试中途发现并修正了自己的实现缺陷**：初版用 `link.snapshot()` 的
+`up` 位判断"对端是否已知"——但会话失败时 `markDown()` 会把它置假，导致
+"失败后忘记对端优先级"的荒谬行为（低优先级节点恰在分区中升主，正是要防的
+场景）。改为总是使用**最后告知的**对端优先级：链路断了不等于对端说过的话
+失效。
+
+**新增 `TestAutoPromotionRespectsThePriorityTieBreak` 四分支**：
+低于对端永不升主 / 高于对端升主 / 零优先级即使对端消失也不升主 /
+静默对端时标记节点可升主。全部通过。
+
+**验证**：全量 `go test ./...` 无 FAIL；gofmt/vet 干净。已有两个升主测试
+补上了 `Priority=5`（运营者标记首选节点），这是行为改变的如实体现。

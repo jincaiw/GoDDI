@@ -275,6 +275,36 @@ func (m *Mirror) LinkSnapshot() (up bool, lastSeen time.Time) {
 // The standby is the side that dials. A standby that restarts has to
 // re-establish the mirror to be useful at all, and a dial loop with backoff is
 // the only shape in which its own restart is recovered from without an operator.
+// mayAutoPromote reports whether this standby is the one entitled to take over.
+//
+// The configured Priority is documented as the tie-break when both nodes could
+// serve, higher wins. That only means something if the loser knows the winner's
+// number, so the peer's priority travels in its hello; when the peer has never
+// been heard from there is nothing to compare against, and the rule falls back
+// to "only a node the operator marked as preferred may promote itself". Either
+// way a node that is not the higher priority does not promote, which is what
+// keeps a symmetric partition from producing two authors.
+func (m *Mirror) mayAutoPromote() bool {
+	if m.cfg.Priority <= 0 {
+		// Not marked preferred. Without a positive priority an operator has
+		// not expressed a preference, and guessing one is how both nodes end
+		// up promoting.
+		return false
+	}
+	// The peer's priority is the last one it announced, whether the link is
+	// still up or not: a session that just failed does not erase what the peer
+	// told us, and forgetting it here would let the loser promote precisely in
+	// the partition the tie-break exists for.
+	_, _, peer := m.link.snapshot()
+	if peer.Priority == 0 {
+		// The peer is an older build that does not send its priority, or has
+		// never spoken. A positive local priority is the operator's statement,
+		// so it is honoured; the epoch/fence checks still guard the result.
+		return true
+	}
+	return m.cfg.Priority > peer.Priority
+}
+
 // SetAutoPromote installs the callback auto-failover invokes when this standby
 // has lost the primary on every path for the configured number of windows. It is
 // only wired when ha.auto_failover is deliberately enabled; leaving it nil keeps
@@ -303,7 +333,7 @@ func (m *Mirror) Run(ctx context.Context) error {
 		// dead primary; the threshold counts consecutive failed windows across
 		// every path, which is what "both cables gone and the peer silent"
 		// looks like.
-		if m.cfg.AutoFailover && m.onPromote != nil && failures >= windows {
+		if m.cfg.AutoFailover && m.onPromote != nil && failures >= windows && m.mayAutoPromote() {
 			slog.Error("HA: auto-failover threshold reached; attempting promotion",
 				"node_id", m.cfg.NodeID, "windows", windows, "priority", m.cfg.Priority,
 				"peer_paths", m.cfg.PeerAddrs())
@@ -516,6 +546,7 @@ func (m *Mirror) handshake(conn net.Conn) error {
 			AppliedSeq:      m.AppliedSeq(),
 			AckedSeq:        0,
 			FactsAppliedSeq: m.FactsAppliedSeq(),
+			Priority:        m.cfg.Priority,
 		},
 	}); err != nil {
 		return err

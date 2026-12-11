@@ -89,6 +89,12 @@ type Watermarks struct {
 	FactsAppliedSeq int64  `json:"facts_applied_seq"`
 	FactsAckedSeq   int64  `json:"facts_acked_seq"`
 	UptimeMS        int64  `json:"uptime_ms"`
+	// Priority is the sender's configured tie-break. It travels so the other
+	// side can tell whether it is the higher-priority node before promoting
+	// itself: without it, two standbys in a symmetric partition both believe
+	// they are entitled to take over and the pair ends up with two authors.
+	// An older peer omits it and reads as 0.
+	Priority int `json:"priority,omitempty"`
 }
 
 // Frame is one message. The optional fields are not a union by accident: each

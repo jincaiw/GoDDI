@@ -30,6 +30,7 @@ func TestARefusedPromotionKeepsTryingRatherThanGivingUpOrForcing(t *testing.T) {
 	c.AutoFailover = true
 	c.AutoFailoverWindows = 1
 	c.PeerStaleAfter = 50 * time.Millisecond
+	c.Priority = 5 // the operator marks this node as the one that may promote
 
 	store := openStore(t, "promotion-refusal")
 	m, err := NewMirror(c, store)
