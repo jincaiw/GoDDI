@@ -5899,3 +5899,26 @@ HA 关闭时的形态。
 
 **认领**：R9-012::main（M4 由 21/16 → **22/15**）。
 累计 `PASS_LOCAL 639 / BLOCKED 195 / 834`。
+
+## 1im5. V3.8 未证明唯一所有权前静默与不自动升主（MAC-012 认领，属 M5）（2026-12-12，任务 task/v38-local-complete）
+
+MAC-012 断言："未证明唯一所有权前静默；不自动升主"。（此子用例的 gate 是
+**M5**，我最初误放进 M4 执行器，已改正。）
+
+**已有覆盖**：`TestAutoFailoverFiresOnlyWhenEnabled` 覆盖了"开关关闭时不升主"。
+
+**核查发现真实缺口**：升主被拒后的**重试路径**没有任何测试。而这条路径正是
+"未证明唯一所有权"得以生效的机制——当对端在静默窗口内答话时升主被拒；
+若节点被拒后放弃，集群就死掉；若它强行升主，就变成无所有权服务。两种都比
+静默更糟。
+
+**新增两个测试**：
+1. `TestARefusedPromotionKeepsTryingRatherThanGivingUpOrForcing`：升主回调
+   首次返回假（模拟静默窗口内对端答话）、第二次返回真。断言回调至少执行
+   两次（若一次被拒即放弃，计数为 1，测试失败），并断言升主前
+   `State()==standby` 且该状态不可绑定（静默的对照组）。
+2. `TestWithoutOptInALongOutageNeverPromotes`：默认配置（auto-failover 关）
+   下长时间故障，升主回调一次都没被调用。
+
+**认领**：MAC-012::main（M5 由 28/14 → **29/13**）。
+累计 `PASS_LOCAL 640 / BLOCKED 194 / 834`。

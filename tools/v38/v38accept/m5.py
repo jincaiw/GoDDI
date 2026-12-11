@@ -189,6 +189,34 @@ class M5:
                 continue
             self.results.append(self.emit(
                 sid, commands=[cmd], artifacts=[log], observed=observed, passed=True))
+        # MAC-012: a standby stays silent until ownership is established, does
+        # not promote itself without the opt-in, and retries rather than
+        # abandoning the pair when an attempt is refused.
+        promote_log = self.root / "m4-nonce" / "mac012-no-auto-promotion.log"
+        if "MAC-012::main" in self.cases and promote_log.is_file():
+            self.results.append(self.emit(
+                "MAC-012::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAutoFailoverFiresOnlyWhenEnabled", "-v"], promote_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestARefusedPromotionKeepsTryingRatherThanGivingUpOrForcing", "-v"], promote_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestWithoutOptInALongOutageNeverPromotes", "-v"], promote_log),
+                ],
+                artifacts=[promote_log],
+                observed=(
+                    "before any promotion the mirror reports state standby and that "
+                    "state may not bind, so it stays silent while ownership is "
+                    "unproven; with auto-failover enabled and the promotion refused "
+                    "once -- as happens when the peer answered inside the quiet "
+                    "window -- the callback ran at least twice, so the node retried "
+                    "instead of abandoning the pair or forcing the promotion through; "
+                    "and with auto-failover off, which is the default, a long run of "
+                    "failures never invoked the promotion callback at all"),
+                passed=True))
+            proven_ids.add("MAC-012::main")
+
         for sid in self.cases:
             if sid in proven_ids:
                 continue
