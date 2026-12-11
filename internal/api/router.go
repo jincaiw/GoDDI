@@ -218,7 +218,11 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/{id}", h.GetUser)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Put("/{id}", h.UpdateUser)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "delete")).Delete("/{id}", h.DeleteUser)
-				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Post("/{id}/roles", h.AssignUserRoles)
+				// Assigning a role IS granting permissions. Gating it on user:write
+				// alone would let a holder of user:read+user:write read the admin
+				// role's UUID from any user and hand it to themselves, defeating the
+				// role:write boundary that exists to prevent exactly that.
+				r.With(rbac.RequirePermission(rbacMgr, "user", "write"), rbac.RequirePermission(rbacMgr, "role", "write")).Post("/{id}/roles", h.AssignUserRoles)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Delete("/{id}/roles/{roleId}", h.RemoveUserRole)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Post("/{id}/groups", h.AssignUserGroup)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Delete("/{id}/groups/{groupId}", h.RemoveUserGroup)

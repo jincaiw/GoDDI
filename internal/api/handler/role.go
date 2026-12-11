@@ -182,10 +182,35 @@ func (h *Handlers) DeleteRole(w http.ResponseWriter, r *http.Request) {
 }
 
 // AssignRolePermissions handles POST /api/v1/roles/{id}/permissions
+
+// refuseBuiltinPermissionChange rejects permission changes to a built-in role.
+//
+// Built-in roles are part of the deployment contract: viewer's read set and
+// admin's write set are what make the permission model safe by default. A
+// role:write holder who could rewrite them could add user:write to every viewer
+// or strip every admin's write access. UpdateRole and DeleteRole already refuse
+// built-in roles; these paths were the gap.
+func (h *Handlers) refuseBuiltinPermissionChange(w http.ResponseWriter, roleID string) bool {
+	role, err := h.rbacMgr.GetRole(roleID)
+	if err != nil {
+		response.NotFound(w, "角色不存在")
+		return true
+	}
+	if role.IsBuiltin {
+		response.Forbidden(w, "不能修改内建角色的权限集")
+		return true
+	}
+	return false
+}
+
 func (h *Handlers) AssignRolePermissions(w http.ResponseWriter, r *http.Request) {
 	roleID := chi.URLParam(r, "id")
 	if roleID == "" {
 		response.BadRequest(w, "缺少角色ID")
+		return
+	}
+
+	if h.refuseBuiltinPermissionChange(w, roleID) {
 		return
 	}
 
@@ -234,6 +259,10 @@ func (h *Handlers) SetRolePermissions(w http.ResponseWriter, r *http.Request) {
 		response.BadRequest(w, "缺少角色ID")
 		return
 	}
+
+	if h.refuseBuiltinPermissionChange(w, roleID) {
+		return
+	}
 	var req struct {
 		PermissionIDs []string `json:"permission_ids"`
 	}
@@ -269,6 +298,10 @@ func (h *Handlers) RemoveRolePermission(w http.ResponseWriter, r *http.Request) 
 	permID := chi.URLParam(r, "permId")
 	if roleID == "" || permID == "" {
 		response.BadRequest(w, "缺少角色ID或权限ID")
+		return
+	}
+
+	if h.refuseBuiltinPermissionChange(w, roleID) {
 		return
 	}
 

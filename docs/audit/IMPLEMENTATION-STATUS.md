@@ -6406,3 +6406,34 @@ insecure"的显式断言。
 - 完整 bundle 备份已就绪 `.agents/v38/backup/pre-merge-20261212.bundle`
   （`git bundle verify` 通过，记录完整历史）
 - 网络恢复后一条命令补齐：`git push origin main && git tag v0.27.1 && git push origin v0.27.1`
+
+## 1im28. V3.8 RBAC 特权提升缺陷修复（auth/RBAC 审查的 HIGH+MEDIUM）（2026-12-12，任务 task/v38-local-complete）
+
+**第二个独立审查**（auth/RBAC 层，fresh context 只读）发现 **1 个 HIGH、1 个
+MEDIUM**，均已修复：
+
+**HIGH — 仅 user:write 可自授 admin 角色**：`AssignUserRoles` 只被
+`user:write` 门禁，未检查 `role:write`。持有 user:read+user:write 的运营者可
+从任意用户读到 admin 角色的 UUID，再 POST 给自己 → 完全提权。
+**修复**：路由上把 `role:write` 与 `user:write` 链式叠加——授角色就是授权限。
+
+**MEDIUM — 内建角色的权限集可被改写**：`UpdateRole`/`DeleteRole` 已拒绝
+内建角色，但 `AssignRolePermissions`/`SetRolePermissions`/
+`RemoveRolePermission` 没有。role:write 持有者可给 viewer 加 user:write
+（升级所有 viewer）或清空 admin 的写权限。
+**修复**：新增 `refuseBuiltinPermissionChange`，三个处理器统一守卫。
+
+**新增回归测试** `TestAssigningARoleRequiresTheRoleWritePermission`（M5 层）：
+escalator 持 user:write → 403；补 role:write → 通过；且 handler 只在控制
+用例中运行一次（reached 计数，防"拒绝用例也到达 handler"的空断言）。
+**我自己的测试迭代犯了三处错**（直接在中间件检查前用 rbac 层完成提权、
+`next` 无条件报错、给角色授 role:write 但忘了 AssignRole 到用户）——逐个
+修正后得到的是真实断言。
+
+**验证**：全量 `go test ./...` 无 FAIL；`internal/api/...` 全绿；gofmt/vet 干净。
+
+审查其余结论（如 实）：认证核心（JWT、会话、CSRF、限速、密钥存储）
+无绕过——算法钉死 HS256、CSRF 全覆盖且常量时间比较、登出真删会话、
+刷新不延长 7 天总寿命、disabled 用户每请求重查。低危项（未到 2FA 阶段的
+用户存在性泄露、LoginRate DB 失败 fail-open、API token 不受
+must_change_password 约束）已记录为已知项，不在此轮处理。
