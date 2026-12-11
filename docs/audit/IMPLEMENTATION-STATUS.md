@@ -5644,3 +5644,24 @@ M4/M5/M6/M7/M8/M9 的阻塞原因与上轮一致。
 
 **验证**：`dnssecvalidate` 9 个测试全绿（含 2 个新测试：折叠规则、空 answer
 不置 AD）；13 个 DNS 包全绿；全量 `go test ./...` 无 FAIL。
+
+## 1ilv. V3.8 DNSSEC 三态真实签名验证（2026-12-12，任务 task/v38-local-complete）
+
+上轮完成接线但明确说明"接线≠有真实校验证据"。本轮补上真实密码学验证：
+
+**真实签名区三态测试**（`internal/dns/dnssecvalidate/realzone_e2e_test.go`）：
+- 用 ECDSAP256SHA256 生成真实 KSK，对两个真实 A 记录签名
+- secure：两条记录均验证通过 → 置 AD、正常应答
+- bogus：篡改其中一条 A 记录 → 整条响应 bogus → **不服务，SERVFAIL，AD 清零**
+- insecure：无信任锚 → 不声称安全 → 正常应答但 AD 清零
+
+**服务端接线测试**（`internal/dns/server/validate_upstream_test.go`）：
+- 无锚点时 `validateUpstream` 完全放行，rcode 不变、AD 不被误置（默认行为不变）
+- 有锚点时三态分别落到 服务/拒服务(SERVFAIL)/服务但 AD 清零
+
+**验证**：`dnssecvalidate` 10 个测试、`server` 包全绿；全量 `go test ./...`
+无 FAIL；gofmt/vet 干净。
+
+**说明**：ORB-010/T020 仍不认领。本轮证明的是"校验器在真实签名上正确工作、
+且已接入递归路径"，但子用例要求的是**解析器从真实上游拿到真实签名响应**的
+端到端证据，还差一个真实签名的上游服务器实例。
