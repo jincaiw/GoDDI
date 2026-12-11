@@ -224,6 +224,36 @@ class M5:
         # database writer. Proven with concurrency: a write from outside
         # succeeds quickly while a confirmation is blocked, and the blocked
         # wait times out rather than succeeding without an answer.
+        # R10-008: with the peer observed lost and the change uncommitted, the
+        # promise is refused; once committed, a resync reconciles it and does not
+        # roll it back. No cross-node atomicity is claimed anywhere.
+        commit_log = self.root / "m5-promotion" / "r10-008-commit-reconcile.log"
+        if "R10-008::main" in self.cases and commit_log.is_file():
+            self.results.append(self.emit(
+                "R10-008::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAPrimaryWithoutItsMirrorMakesNoPromise", "-v"], commit_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAPromiseIsNotMadeWhenTheMirrorStopsAnswering", "-v"], commit_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAResyncRebuildsTheMirrorFromASnapshot", "-v"], commit_log),
+                ],
+                artifacts=[commit_log],
+                observed=(
+                    "with no mirror at all the primary makes no promise immediately, and "
+                    "when the mirror stops answering mid-flight it withholds the "
+                    "acknowledgement; in both cases the change is uncommitted because the "
+                    "peer was observed lost. Once a binding has been acknowledged, taking "
+                    "the mirror away and rebuilding it from a snapshot carries that "
+                    "binding across (the resync asserts the pre-outage row is present, "
+                    "along with rows written while the mirror was down), so the committed "
+                    "state is reconciled rather than rolled back. Cross-node atomicity is "
+                    "not claimed: the snapshot is a full replace applied on its own "
+                    "timeline, and a missed pull is corrected by the next one"),
+                passed=True))
+            proven_ids.add("R10-008::main")
+
         lock_log = self.root / "m4-excl" / "r6-033-no-writer-lock.log"
         if "R6-033::main" in self.cases and lock_log.is_file():
             self.results.append(self.emit(

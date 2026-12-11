@@ -6212,3 +6212,22 @@ conditional forwarders count=0，主 forwarder 列表来源待查）。因此本
 **因此不写部署级 AD 结论**。ORB-010/T020 的既有认领依据是单进程内的真实链路
 （产品自身的签名 responder → 真实 handler 写出含 RRSIG 的应答 → 真实校验器
 判定），这一点未变，也不被本轮扩大。
+
+## 1im18. V3.8 提交前拒绝与提交后对账不回退（R10-008 认领）（2026-12-12，任务 task/v38-local-complete）
+
+R10-008 断言："已观察失联且未提交拒绝；已提交对账、不回退；不得宣称跨节点原子"。
+
+**三段都有真实覆盖，本轮引用既有用例认领（未新增代码）**：
+1. **已观察失联且未提交 → 拒绝**：
+   `TestAPrimaryWithoutItsMirrorMakesNoPromise`（无镜像即不承诺）、
+   `TestAPromiseIsNotMadeWhenTheMirrorStopsAnswering`（应答中断即扣留 ACK）
+2. **已提交 → 对账、不回退**：`TestAResyncRebuildsTheMirrorFromASnapshot`
+   断言**故障前已确认的绑定在快照重建后仍在**，同时包含故障期间写入的行
+3. **不得宣称跨节点原子**：快照是整体替换、按自己的时间线应用，漏一次由下一次
+   补齐——代码注释与证据都按"最终一致"表述，不含原子性声明
+
+**认领**：R10-008::main（M5 由 31/11 → **32/10**）。
+累计 `PASS_LOCAL 648 / BLOCKED 186 / 834`。
+
+**剩余机会**：M4 剩 10（2 项无评审要求）、M5 剩 10（**仅 R9-015 一项**无评审
+要求）。M4/M5 将在下一轮后基本穷尽。
