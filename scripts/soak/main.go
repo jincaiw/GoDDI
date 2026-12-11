@@ -109,6 +109,41 @@ func main() {
 		fmt.Fprintf(os.Stderr, "soak: create output dir: %v\n", err)
 		os.Exit(1)
 	}
+	// One writer per output directory, enforced. Two runs sharing an out dir
+	// truncate each other's samples file while the other keeps appending at its
+	// own offset, which leaves a hole in the file and makes every later sample
+	// unreadable -- the evidence looks like a clean partial run instead of the
+	// corruption it is. This was observed, so the lock is not theoretical.
+	lockPath := filepath.Join(*outDir, "soak.lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Fprintf(os.Stderr,
+			"soak: another run already owns %s (remove %s only if no run is active): %v\n",
+			*outDir, lockPath, err)
+		os.Exit(3)
+	}
+	fmt.Fprintf(lock, "pid=%d started=%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339))
+	_ = lock.Close()
+	defer os.Remove(lockPath)
+
+	// Publish an initial verdict before the window starts. Signal handlers cover
+	// SIGINT/SIGTERM, but SIGKILL cannot be caught, and a killed run that leaves
+	// no summary at all is indistinguishable from one that never ran. With this
+	// in place an aborted run leaves passed=false and an explicit note, and the
+	// final write only ever replaces it once the window has actually closed.
+	summaryPath := filepath.Join(*outDir, "summary.json")
+	initial := summary{
+		StartedAt:            time.Now().UTC(),
+		RequestedSeconds:     duration.Seconds(),
+		IntervalSeconds:      interval.Seconds(),
+		MaxGapAllowedSeconds: maxGap.Seconds(),
+		Passed:               false,
+		Notes:                []string{"run started; no verdict yet"},
+	}
+	if b, err := json.MarshalIndent(initial, "", "  "); err == nil {
+		_ = os.WriteFile(summaryPath, append(b, '\n'), 0o644)
+	}
+
 	samplesPath := filepath.Join(*outDir, "samples.jsonl")
 	f, err := os.Create(samplesPath)
 	if err != nil {
@@ -219,7 +254,7 @@ finished:
 		fmt.Fprintf(os.Stderr, "soak: marshal summary: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.WriteFile(filepath.Join(*outDir, "summary.json"), append(body, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(summaryPath, append(body, '\n'), 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "soak: write summary: %v\n", err)
 		os.Exit(1)
 	}

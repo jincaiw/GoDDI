@@ -5743,3 +5743,25 @@ harness。本轮补上：`scripts/soak`。
 
 **仍未认领任何 M8 项**：259200s 尚未跑满，按 harness 自己
 `durationSatisfied` 的判定，现在 passed 必须为 false。
+
+## 1ilz. V3.8 soak 并发写入事故与两项健壮性修复（2026-12-12，任务 task/v38-local-complete）
+
+**事故**：S1 长跑启动时因命令重试，实际起了**两个** soak 进程写同一个输出目录。
+第二个进程 `os.Create` 截断了 `samples.jsonl`，第一个进程继续在原偏移追加，
+文件里留下一个空洞（第 5 行空白）。**证据文件被静默破坏**，看起来像"跑了 4 个
+干净样本"，实际是并发写坏。原始损坏文件归档在
+`.agents/v38/evidence/m8-soak/incidents/double-writer-20261212.jsonl`。
+
+**修复一：输出目录独占锁**。启动时以 `O_CREATE|O_EXCL` 创建 `soak.lock`，
+已存在则明确报错退出（exit 3）并提示"仅当确认无运行中才可删除锁文件"。
+实测：第二个实例被拒，第一个不受影响。
+
+**修复二：启动即写"未完成"结论**。此前只在结束时写 `summary.json`，被 SIGKILL
+时（信号不可捕获）什么都不留，于是"没跑过"与"跑了没问题"无法区分。
+现在启动时就写 `passed=false` + note `run started; no verdict yet`，结束时才
+覆盖为最终结论。任何中途死亡都会留下诚实的"未完成"。
+
+**S1 长跑已以单实例重新启动**：窗口 259200s、间隔 60s、max-gap 120s，
+锁在位，两个修复都已生效。
+
+**仍未认领任何 M8 项。**
