@@ -5689,3 +5689,32 @@ M4/M5/M6/M7/M8/M9 的阻塞原因与上轮一致。
 
 M3 剩余 5 项：T008/T021/T022/R11-014/T112，分别需冷缓存真实迭代、
 真实 QUIC 客户端、失效恢复滞回、referral 行为、更高 revision 签名。
+
+## 1ilx. V3.8 真实 soak harness（M8 基础，2026-12-12，任务 task/v38-local-complete）
+
+M8 全部 25 项此前一律 BLOCKED，理由写的是"需要 72/168 小时 soak，数分钟不是
+soak"。这个理由是对的，但缺少的是**能真跑 72 小时的工具**——仓库里没有 soak
+harness。本轮补上：`scripts/soak`。
+
+**它为什么不是"假装长稳"**：
+- 按固定间隔（默认 60s，上限 120s）采样，间隔超限即判定 gapSatisfied=false
+- 从**控制面数据库**直接读安全不变量，而不是只看 HTTP 健康：
+  - IPAM 同子网同 IP 重复分配（双分配）
+  - DHCP 同 IP 多条 active 租约（双分配）
+  - active 租约指向已不存在的 scope（孤儿租约）
+  - 地址指向已不存在的子网（孤儿地址）
+- 健康态从坏转好计为一次意外重启，超过 0 即判定失败
+- **时长不足一律判失败**：observedSeconds < requestedSeconds 时 passed=false
+
+**已验证的两条路径**：
+- 正例：8s / 8s，5 个样本，max gap 2s，0 重启，0 违规 → passed=true
+- 负例（关键）：请求 3600s、实际只跑 8s 后 SIGTERM → summary 仍写出，
+  `durationSatisfied=false, passed=false`，notes 记录"interrupted by terminated
+  at 8s; the window was not completed"
+
+第二条是刻意设计的：被中断时不留 summary 会让"没跑过"和"跑了没问题"无法区分，
+而消除这种模糊正是 soak 存在的意义。首次实现确实有这个缺陷（`go run` 被杀后
+无 summary），已改为信号处理 + 强制落盘。
+
+**注意**：harness 只是工具。M8 的三类 soak 子用例（MAC-016、ORB-023、R9-025
+的 S1/H2）仍需真实跑满 259200s / 604800s 才能认领，本轮**未认领任何 M8 项**。
