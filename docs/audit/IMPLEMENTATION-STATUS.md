@@ -6526,3 +6526,31 @@ schema 与**真实 v2 形状**（`{"subnetId":"sn1","leaseSeconds":-1}`）：
 **测试必须用契约的真实形状**，否则测的是我自己想象的结构。
 
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+## 1im32. V3.8 回滚激活门槛（M2）修复——区分"可重新考虑"与"可直接激活"（2026-12-12，任务 task/v38-local-complete）
+
+上上轮记录为"需产品决策"的 M2，本轮从技术合理性出发直接实施。
+
+**缺口**：`Rollback`（直接激活）接受 `persisted`/`staged` 修订——两者都**从未被
+数据面确认**。"恢复"它们等于激活一个**从未有人运行过的配置**，与该端点自己
+的文档（"只有真正到达资源的修订才能回滚"）直接矛盾。而 `RollbackToDraft`
+（只建草稿、不激活）也用同一个门槛，导致"修订可被重新考虑"与"可被直接激活"
+混为一谈。
+
+**既有测试证明了这两种语义本就并存**：`adapters_records_test.go` 断言
+`persisted` 的 creation **应当**可回滚（"记录它的唯一理由"）——那是草稿路径。
+所以正确修复不是收紧 `restorable()`，而是**拆开两个谓词**：
+
+- `activatable()`（仅 `applied`）→ `Rollback` 直接激活
+- `restorable()`（persisted/staged/applied）→ `RollbackToDraft` 重新考虑
+
+**回归测试** `TestRollbackRefusesToActivateARevisionThatNeverServed`：
+staged 修订直接回滚被拒；同一修订走草稿路径成功建草稿。
+**反向验证**：把 `activatable` 换回 `restorable` 后测试失败
+（"a staged revision was activated directly, though no data plane ever confirmed it"）。
+
+**另一处测试修正**：`TestRollback_RespectsConcurrencyGuard` 原本依赖 staged
+通过状态门槛才到并发守卫——修正为先 DrainOutbox 使修订 applied，
+让该测试真正测它想测的并发守卫。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。

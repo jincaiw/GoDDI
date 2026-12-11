@@ -1147,6 +1147,13 @@ func TestRollback_RespectsConcurrencyGuard(t *testing.T) {
 
 	publishScope(t, svc, "scope-1", 0, scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
 	publishScope(t, svc, "scope-1", 1, scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.99" }))
+	// The direct rollback path only accepts a revision a data plane confirmed,
+	// so drain the outbox: this test is about the concurrency guard, and it must
+	// reach that guard rather than stopping at the status check.
+	forceDue(t, db)
+	if _, err := svc.DrainOutbox(10); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
 
 	// Whoever holds the old revision must not be able to roll the resource
 	// back underneath the newer writer.
@@ -1677,5 +1684,49 @@ func TestUnfreezingRestoresPublishing(t *testing.T) {
 	}
 	if err := svc.Unfreeze(ResourceDHCPScope, "scope-1", "alice"); err == nil {
 		t.Fatal("unfreezing a resource that is not frozen was accepted")
+	}
+}
+
+// M2: a revision that was recorded but never confirmed by a data plane must not
+// be published straight to live. "Restoring" it would activate a configuration
+// nobody ever ran -- the direct rollback endpoint's own contract forbids it --
+// while the draft path still lets a human reconsider that content.
+func TestRollbackRefusesToActivateARevisionThatNeverServed(t *testing.T) {
+	db := newTestDB(t)
+	svc, _ := newScopeService(t, db)
+	seedScope(t, db, "scope-1")
+
+	// Published but never drained: the revision is staged, not applied.
+	publishScope(t, svc, "scope-1", 0, scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.200" }))
+	publishScope(t, svc, "scope-1", 1, scopeContent(t, func(c *DHCPScopeContent) { c.EndIP = "192.0.2.99" }))
+
+	target, err := svc.GetByNumber(ResourceDHCPScope, "scope-1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Status != StatusStaged {
+		t.Fatalf("revision 1 is %s, want staged (nothing drained it)", target.Status)
+	}
+
+	// The direct path refuses.
+	if _, err := svc.Rollback(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+		ToRevision: 1, ExpectedRevision: 2,
+	}); err == nil {
+		t.Fatal("a staged revision was activated directly, though no data plane ever confirmed it")
+	}
+
+	// The draft path still allows reconsidering it, which is the difference the
+	// two gates exist to express.
+	drafts := &recordingDrafts{}
+	svc.SetDraftCreator(drafts)
+	if _, err := svc.RollbackToDraft(RollbackRequest{
+		ResourceType: ResourceDHCPScope, ResourceID: "scope-1",
+		ToRevision: 1, ExpectedRevision: 2,
+	}); err != nil {
+		t.Fatalf("the draft path refused a staged revision: %v", err)
+	}
+	if len(drafts.calls) == 0 {
+		t.Fatal("the draft path did not create a draft")
 	}
 }

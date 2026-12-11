@@ -145,11 +145,15 @@ func (s Status) Valid() bool {
 	return ok
 }
 
-// restorable reports whether a revision's content can be rolled back to.
+// restorable reports whether a revision's content may be reconsidered.
 //
-// `failed` is excluded even though it was written: it never reached the data
-// plane, so its content was never a configuration anyone ran. Rolling back to
-// it would restore something that never existed in service.
+// This is the gate for the draft path, which does not activate anything: a
+// rollback-to-draft hands the content to the draft/validate/publish flow so a
+// human can decide. A recorded creation qualifies, because reconsidering it is
+// the only reason to record one.
+//
+// `failed` is excluded even here: it never reached the data plane, so its
+// content was never a configuration anyone ran.
 func (s Status) restorable() bool {
 	switch s {
 	case StatusPersisted, StatusStaged, StatusApplied:
@@ -157,6 +161,16 @@ func (s Status) restorable() bool {
 	}
 	return false
 }
+
+// activatable reports whether a revision's content may be published directly,
+// skipping the draft flow.
+//
+// Only `applied` qualifies. `persisted` and `staged` are recorded but never
+// confirmed by a data plane, so publishing one straight to live would activate a
+// configuration nobody ever ran -- which is exactly what the direct rollback
+// endpoint's own contract forbids. Those revisions can still be reconsidered
+// through the draft path, where validation and a human decision come first.
+func (s Status) activatable() bool { return s == StatusApplied }
 
 // Revision is one published (or previewed) configuration of a resource.
 type Revision struct {

@@ -363,10 +363,12 @@ func (s *Service) Rollback(req RollbackRequest) (*PublishResult, error) {
 		return nil, err
 	}
 
-	// Only a revision that actually reached the resource can be rolled back
-	// to. A failed release was never serving traffic, so "restoring" it would
-	// publish a configuration nobody ever ran.
-	if !target.Status.restorable() {
+	// Only a revision that actually reached the resource may be published
+	// directly. A persisted or staged revision was recorded but never confirmed
+	// by a data plane, so "restoring" it would publish a configuration nobody
+	// ever ran -- the draft path exists for those, because a rollback is a
+	// decision to reconsider, not a decision to activate.
+	if !target.Status.activatable() {
 		return nil, fmt.Errorf(
 			"%w: revision %d is %s and was never serving traffic",
 			ErrInvalidRevision, req.ToRevision, target.Status)
