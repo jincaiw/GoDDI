@@ -252,7 +252,7 @@ func checkInvariants(path string) (invariantCounts, error) {
 	// allocation: the second client was told an address another client holds.
 	if err := db.QueryRow(`SELECT COUNT(*) FROM (
 		SELECT subnet_id, ip_address FROM ipam_addresses
-		WHERE status IN ('allocated','assigned','reserved')
+		WHERE status IN ('used','static','reserved','dhcp')
 		GROUP BY subnet_id, ip_address HAVING COUNT(*) > 1)`).Scan(&out.DuplicateAllocation); err != nil {
 		return out, err
 	}
@@ -262,6 +262,12 @@ func checkInvariants(path string) (invariantCounts, error) {
 		GROUP BY ip_address HAVING COUNT(*) > 1)`).Scan(&out.DuplicateLease); err != nil {
 		return out, err
 	}
+	// The bound-address statuses are the product's own vocabulary
+	// (internal/ipam/address/status.go): an address a client holds is used, static,
+	// reserved or dhcp. Querying for a status the product never writes would make
+	// every check pass by finding nothing, which is the failure mode this harness
+	// exists to prevent -- the first version did exactly that.
+	//
 	// A lease whose scope disappeared would keep an address bound to nothing.
 	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_leases l
 		LEFT JOIN dhcp_scopes s ON s.id = l.scope_id
@@ -277,7 +283,7 @@ func checkInvariants(path string) (invariantCounts, error) {
 		return out, err
 	}
 	if err := db.QueryRow(`SELECT COUNT(*) FROM ipam_addresses
-		WHERE status IN ('allocated','assigned','reserved')`).Scan(&out.addresses); err != nil {
+		WHERE status IN ('used','static','reserved','dhcp')`).Scan(&out.addresses); err != nil {
 		return out, err
 	}
 	return out, nil

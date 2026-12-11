@@ -5718,3 +5718,28 @@ harness。本轮补上：`scripts/soak`。
 
 **注意**：harness 只是工具。M8 的三类 soak 子用例（MAC-016、ORB-023、R9-025
 的 S1/H2）仍需真实跑满 259200s / 604800s 才能认领，本轮**未认领任何 M8 项**。
+
+## 1ily. V3.8 soak harness 的状态词表缺陷与真实 S1 长跑启动（2026-12-12，任务 task/v38-local-complete）
+
+**修复 harness 自身的一个致命缺陷**：首版不变量查询写的是
+`status IN ('allocated','assigned','reserved')`，但产品真实的状态词表是
+`available/used/static/reserved/gateway/excluded/conflict/dhcp/unknown`
+（`internal/ipam/address/status.go`）。"allocated"和"assigned"根本不存在，
+于是查询永远返回 0 行、双分配永远"检测不到"——**一个永远通过的不变量检查
+比没有检查更糟**。已改为 `used/static/reserved/dhcp` 并在代码注释里写明
+这条词表来自产品本身。
+
+**真实 S1 长跑已启动**（不是模拟）：
+- 专用实例 `/tmp/goddi-soak-s1`，30 小时不重启
+- 数据：`soak.test` 区 20 条 A 记录（DNS 可解析，已验证返回 192.0.2.11）、
+  DHCP scope `soak-scope`、IPAM 子网 10.90.0.0/24 下 **40 个 used 地址**
+- 持续负载：`/tmp/soak-load.sh` 每 5 秒打 10 次 DNS 查询，每次记录
+  queries/answered 计数
+- 采样：`/tmp/soakbin` 每 60s 采样一次，窗口 259200s（72h），max-gap 120s
+- 证据目录 `.agents/v38/evidence/m8-soak/s1/`
+
+**前 60 秒实测**：2 个样本、healthy=true、`allocatedAddresses=40`、
+四类违规全 0。这证明 harness 确实读到了真实对象，而不是查了个空表。
+
+**仍未认领任何 M8 项**：259200s 尚未跑满，按 harness 自己
+`durationSatisfied` 的判定，现在 passed 必须为 false。
