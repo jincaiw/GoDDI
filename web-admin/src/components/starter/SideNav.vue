@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick } from 'vue';
+import { useAppStore } from '@/store/modules/app';
 import { $t } from '@/locales';
 import { accessibleNav, NAV } from '@/components/starter/nav';
 import { useAuthStore } from '@/store/modules/auth';
@@ -9,7 +10,23 @@ defineProps<{ active: string; collapsed: boolean; expanded: string[] }>();
 const emit = defineEmits<{ (e: 'change', value: string): void; (e: 'expand', value: string[]): void; (e: 'home'): void }>();
 
 const authStore = useAuthStore();
+const appStore = useAppStore();
 const navItems = computed(() => accessibleNav(NAV, (resource, action) => authStore.hasPermission(resource, action)));
+
+// TDesign opens the collapsed popup on hover. Button activation opens the
+// same group in the expanded sidebar so its links are in the tab order.
+async function openCollapsedGroup(event: MouseEvent) {
+  const trigger = event.currentTarget as HTMLButtonElement;
+  const aside = trigger.closest('aside');
+  const key = trigger.closest('li')?.getAttribute('data-nav-group');
+  appStore.setSiderCollapse(false);
+  // TDesign restores its own expanded set when leaving popup mode, so open the
+  // group through its title button after the expanded sidebar has rendered.
+  await nextTick();
+  const title = aside?.querySelector<HTMLButtonElement>(`[data-nav-group="${key}"] button[aria-expanded]`);
+  if (title?.getAttribute('aria-expanded') === 'false') title.click();
+  title?.focus();
+}
 </script>
 
 <template>
@@ -28,8 +45,19 @@ const navItems = computed(() => accessibleNav(NAV, (resource, action) => authSto
       @expand="(v: string[]) => emit('expand', v)"
     >
       <template v-for="item in navItems" :key="item.key">
-        <TSubmenu v-if="item.children" :value="item.key">
-          <template #icon><TIcon :name="item.icon" /></template>
+        <TSubmenu v-if="item.children" :key="String(collapsed)" :value="item.key" :data-nav-group="item.key">
+          <template #icon>
+            <button
+              v-if="collapsed"
+              type="button"
+              class="menu-key-target menu-key-target--icon"
+              :aria-label="$t(item.labelKey as any)"
+              @click.stop="openCollapsedGroup($event)"
+            >
+              <TIcon :name="item.icon" aria-hidden="true" />
+            </button>
+            <TIcon v-else :name="item.icon" />
+          </template>
           <template #title>
             <button
               v-if="!collapsed"
