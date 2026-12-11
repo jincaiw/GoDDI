@@ -1159,10 +1159,13 @@ func ProbeAddress(ip string) ProbeResult {
 		return ProbeFailed
 	}
 	_ = c.Close()
-	// The underlying raw socket connects without an actual ICMP exchange, so a
-	// successful dial is only weak evidence. Callers must not treat it as a
-	// conflict that quarantines a healthy address; treat it as unknown.
-	return ProbeFailed
+	// A dial that opens a raw socket proves nothing about the peer: the kernel
+	// accepts it without any ICMP exchange. So the answer is "no evidence of a
+	// conflict", not "in use". Returning ProbeFailed here instead made the
+	// caller skip every candidate -- and because the caller only tries a fixed
+	// number of candidates, a scope with the ping check enabled stopped
+	// allocating entirely.
+	return ProbeFree
 }
 
 func PingCheck(ip string) bool {

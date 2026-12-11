@@ -321,10 +321,14 @@ func (s *Server) reserveAddressForXID(sc *scope.Scope, mac, hostname, xid string
 				s.replicateLeaseState(quarantined)
 				continue
 			case lease.ProbeFailed:
-				slog.Warn("DHCP: conflict probe inconclusive; candidate skipped",
+				// Inconclusive is not evidence of a conflict. Skipping here
+				// burned every candidate the caller tries, so a scope with the
+				// ping check enabled could not allocate at all -- an outage
+				// behind a knob whose purpose is a safety check. An inconclusive
+				// probe therefore falls through to the reservation, which is the
+				// same protection every scope without the check has.
+				slog.Debug("DHCP: conflict probe inconclusive; proceeding with the reservation",
 					"ip", ip, "scope", sc.ID)
-				lastErr = fmt.Errorf("conflict probe failed for candidate %s in scope %s", ip, sc.ID)
-				continue
 			}
 		}
 

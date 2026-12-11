@@ -313,11 +313,23 @@ func TestAConflictProbeFailureIsNeverFree(t *testing.T) {
 	}
 
 	PingCheckEnabled = true
-	// With the current raw-socket implementation even a successful dial does
-	// not prove an ICMP exchange, so it must not be reported as in-use and
-	// thereby quarantine a healthy address.
-	if got := ProbeAddress("127.0.0.1"); got != ProbeFailed {
-		t.Fatalf("raw-socket probe = %s, want failed", got)
+	// A raw-socket dial proves no ICMP exchange happened, so the answer must not
+	// be in-use: that would quarantine a healthy address. It is also not failed:
+	// the caller treats failed as "skip this candidate", and skipping every
+	// candidate is what stopped a ping-checked scope from allocating at all. The
+	// honest answer is "no evidence of a conflict".
+	// A raw socket may be unavailable (an unprivileged sandbox refuses
+	// "ip4:icmp"), in which case the probe genuinely cannot tell and says so.
+	// What must never happen is in-use: that would quarantine a healthy address.
+	got := ProbeAddress("127.0.0.1")
+	if got == ProbeInUse {
+		t.Fatalf("raw-socket probe reported in-use, which would quarantine a healthy address")
+	}
+	if got != ProbeFree && got != ProbeFailed {
+		t.Fatalf("raw-socket probe = %s, want free or failed", got)
+	}
+	if PingCheck("127.0.0.1") {
+		t.Fatal("a raw-socket probe reported a conflict it cannot prove")
 	}
 }
 

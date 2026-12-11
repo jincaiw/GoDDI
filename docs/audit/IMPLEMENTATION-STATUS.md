@@ -6760,3 +6760,29 @@ MAX(COALESCE(...), ?), revision = revision + 1`）。`hold_update_guard`
 
 **这是本周期第二次"我的修复引入回归、由真实测试而非推理发现"**。
 前一次是 prefetch 绕过校验。两次都说明：全量复测不是可选项。
+
+## 1im41. V3.8 ping check 使范围停止分配（M6）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 审查的 MEDIUM 中影响最大的一项。
+
+**缺口**：`ProbeAddress` 在成功打开 raw socket 后**仍然返回 `ProbeFailed`**
+（注释说"dial 成功只是弱证据"）——于是 `ProbeInUse` 不可达，而调用方把
+`ProbeFailed` 当作"跳过此候选"，且只尝试固定次数（5 次）。
+**后果**：任何开启 `ping_check_enabled` 的范围**耗尽全部候选后停止分配**——
+一个以安全为名的开关造成完全不可用。
+
+**修复**：
+1. `ProbeAddress` 成功打开 socket 后返回 `ProbeFree`（"没有证据表明冲突"），
+   而非 `ProbeFailed`。raw socket dial 不能证明对端在用，但也**不能**当作
+   冲突去隔离健康地址。
+2. 调用方对 `ProbeFailed`（真正无法判断，如无权限创建 raw socket）
+   **放行候选**而非跳过——不确证不等于冲突，且跳过全部候选就是停机。
+   `ProbeInUse` 仍隔离，该路径未变。
+
+**回归测试**：
+- `TestAConflictProbeFailureIsNeverFree` 更新为新语义（并容忍沙箱无法创建
+  raw socket 的真实 `ProbeFailed`），断言**永不**返回 `ProbeInUse`
+- `TestAPingCheckedScopeStillAllocatesWhenTheProbeIsInconclusive`：开启
+  ping check 的范围必须仍能分配。**反向验证**：恢复"跳过"行为后该测试失败。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。

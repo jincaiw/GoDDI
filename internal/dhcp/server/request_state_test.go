@@ -613,3 +613,30 @@ func TestAnAddressReservedForAnotherClientIsRefused(t *testing.T) {
 		t.Fatalf("the reservation's own client was refused: %v", respOwn)
 	}
 }
+
+// M6: an inconclusive conflict probe must not stop a scope from allocating.
+//
+// The ping check is a safety knob, but the caller treats ProbeFailed as "skip
+// this candidate" and only tries a fixed number of candidates. With the probe
+// unable to return anything but failed, every candidate was skipped and a scope
+// with ping_check_enabled could not hand out an address at all — an outage
+// behind a knob whose purpose is a safety check.
+func TestAPingCheckedScopeStillAllocatesWhenTheProbeIsInconclusive(t *testing.T) {
+	s, db := newDHCPTestServer(t)
+
+	// Turn the check on for this scope.
+	if _, err := db.Exec(`UPDATE dhcp_scopes SET ping_check_enabled = 1 WHERE id = 'scope-1'`); err != nil {
+		t.Fatal(err)
+	}
+	old := lease.PingCheckEnabled
+	lease.PingCheckEnabled = true
+	t.Cleanup(func() { lease.PingCheckEnabled = old })
+
+	offer, err := s.HandleDiscover(discoverMsg(t, testMAC(31)), "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleDiscover: %v", err)
+	}
+	if offer == nil || offer.YourIPAddr == nil || offer.YourIPAddr.IsUnspecified() {
+		t.Fatalf("a ping-checked scope offered no address: the probe's inconclusive result stopped allocation")
+	}
+}
