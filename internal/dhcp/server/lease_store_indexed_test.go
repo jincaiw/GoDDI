@@ -29,6 +29,7 @@ func (s *indexedProbeStore) GetLease(string) (*lease.Lease, error) { s.calls++; 
 func (s *indexedProbeStore) GetQuarantinedLeaseByIP(string) (*lease.Lease, error) {
 	return nil, nil
 }
+func (s *indexedProbeStore) FencedStatusOf(string) (string, error) { return "", nil }
 func (s *indexedProbeStore) GetLeaseByMAC(string) (*lease.Lease, error) {
 	s.calls++
 	return s.value, nil

@@ -46,6 +46,7 @@ type LeaseStore interface {
 	GetLeaseByMAC(mac string) (*lease.Lease, error)
 	GetHeldLeaseByIP(ip string) (*lease.Lease, error)
 	GetQuarantinedLeaseByIP(ip string) (*lease.Lease, error)
+	FencedStatusOf(ip string) (string, error)
 	FindAvailableIP(scopeID string) (string, error)
 
 	ReleaseLease(id string) error

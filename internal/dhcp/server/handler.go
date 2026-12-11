@@ -536,6 +536,16 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 			fmt.Sprintf("IP %s is quarantined after a conflict", requestedIP)), nil
 	}
 
+	// An address IPAM has fenced off is not a client binding, whichever path
+	// reaches it. The allocator skips these when choosing a candidate, but a
+	// client that names the address directly never goes through the allocator.
+	if status, ferr := s.leaseMgr.FencedStatusOf(requestedIP.String()); ferr != nil {
+		return nil, fmt.Errorf("failed to query the IPAM fence for IP %s: %w", requestedIP, ferr)
+	} else if status != "" {
+		return s.buildNAKWithMsg(msg, serverIP,
+			fmt.Sprintf("IP %s is %s in IPAM and cannot be assigned", requestedIP, status)), nil
+	}
+
 	// Look up whatever currently holds the address: a confirmed binding or an
 	// outstanding reservation both make it unavailable to another client.
 	held, err := s.leaseMgr.GetHeldLeaseByIP(requestedIP.String())

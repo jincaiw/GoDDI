@@ -401,6 +401,57 @@ func readAll(ctx context.Context, db *sql.DB, t table) ([][]interface{}, error) 
 }
 
 // apply rewrites the replica inside one transaction on the store.
+// projectFencedAddresses replaces the lease store's copy of the addresses IPAM
+// has fenced off. The read is a plain SELECT on the control database: the fenced
+// set is small, and a set membership test is what the allocator needs, so the
+// rows are materialised here and the store table is replaced wholesale.
+//
+// A control database without IPAM (the table does not exist) means "nothing is
+// fenced", which is the truth for a v6-only or non-IPAM deployment, so the
+// absence is treated as an empty set rather than a failure.
+func (r *Replicator) projectFencedAddresses(tx *sql.Tx) error {
+	rows, err := r.control.Query(`
+		SELECT ip_address, status, subnet_id FROM ipam_addresses
+		WHERE status IN ('gateway', 'excluded', 'reserved', 'static', 'conflict')`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			if _, err := tx.Exec(`DELETE FROM ipam_fenced_addresses`); err != nil {
+				return fmt.Errorf("dataplane: clearing the IPAM fence projection: %w", err)
+			}
+			return nil
+		}
+		return fmt.Errorf("dataplane: reading fenced IPAM addresses: %w", err)
+	}
+	defer rows.Close()
+
+	type fencedRow struct{ ip, status, subnet string }
+	var out []fencedRow
+	for rows.Next() {
+		var f fencedRow
+		var subnet sql.NullString
+		if err := rows.Scan(&f.ip, &f.status, &subnet); err != nil {
+			return fmt.Errorf("dataplane: scanning a fenced address: %w", err)
+		}
+		f.subnet = subnet.String
+		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("dataplane: reading fenced IPAM addresses: %w", err)
+	}
+
+	if _, err := tx.Exec(`DELETE FROM ipam_fenced_addresses`); err != nil {
+		return fmt.Errorf("dataplane: clearing the IPAM fence projection: %w", err)
+	}
+	for _, f := range out {
+		if _, err := tx.Exec(`
+			INSERT INTO ipam_fenced_addresses (ip_address, status, subnet_id)
+			VALUES (?, ?, ?)`, f.ip, f.status, f.subnet); err != nil {
+			return fmt.Errorf("dataplane: projecting the IPAM fence for %s: %w", f.ip, err)
+		}
+	}
+	return nil
+}
+
 func (r *Replicator) apply(d Domain, tables []table, rows map[string][][]interface{}, revision int64) (
 	applied bool, retained []string, dropped int, changedPrimaryZones []string, err error,
 ) {
@@ -438,6 +489,16 @@ func (r *Replicator) apply(d Domain, tables []table, rows map[string][][]interfa
 	if d == DomainDHCP {
 		dropped, err = dropOrphanLeases(tx)
 		if err != nil {
+			return false, nil, 0, nil, err
+		}
+		// Project the addresses IPAM has fenced off into the lease store.
+		//
+		// The allocator's availability query reads this store and nothing else;
+		// ipam_addresses lives in the control database and carries the only
+		// record that an address is a gateway, excluded, reserved, static or in
+		// conflict. Without this projection the two sides never speak and the
+		// disagreement was reported after a client already had the address.
+		if err := r.projectFencedAddresses(tx); err != nil {
 			return false, nil, 0, nil, err
 		}
 	}

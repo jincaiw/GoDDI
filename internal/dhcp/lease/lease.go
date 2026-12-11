@@ -1015,6 +1015,40 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 // occupies. TestTheFirstFreeAddressIsTheOneBruteForceWouldFind pins that
 // against a reference implementation so an optimisation cannot quietly change
 // which address a client is given.
+// FencedStatusOf reports the IPAM status that fences this address, or "" when
+// the address is not fenced or the projection is absent.
+//
+// The allocator already skips fenced addresses when choosing a candidate; the
+// REQUEST path needs the same answer for an address a client names directly,
+// which never goes through the allocator.
+func (m *Manager) FencedStatusOf(ip string) (string, error) {
+	if !m.hasFencedProjection() {
+		return "", nil
+	}
+	var status string
+	err := m.db.QueryRow(`SELECT status FROM ipam_fenced_addresses WHERE ip_address = ?`, ip).Scan(&status)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the IPAM fence for %s: %w", ip, err)
+	}
+	return status, nil
+}
+
+// hasFencedProjection reports whether the lease store carries the projected set
+// of IPAM-fenced addresses.
+//
+// The table is created by the dataplane migrations, so a deployment that has run
+// them always has it. A store without it is one where IPAM is not linked, and the
+// allocator must behave exactly as it did before the projection existed rather
+// than fail every allocation.
+func (m *Manager) hasFencedProjection() bool {
+	var one int
+	err := m.db.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses'`).Scan(&one)
+	return err == nil && one == 1
+}
+
 func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	// Get scope range.
 	var startIP, endIP string
@@ -1044,11 +1078,21 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	// The held-status placeholder list comes from heldStatuses so a status can
 	// never be excluded from allocation without also being excluded here.
 	statusPlaceholders, statusArgs := heldStatusPlaceholders()
+	// The third arm is the IPAM projection: an address an operator fenced off in
+	// IPAM is not a candidate, even though no lease holds it. It is read only if
+	// the projection exists, because a deployment without IPAM linked has no such
+	// table and the absence means "nothing fenced", not "an error".
+	fencedArm := ""
+	if m.hasFencedProjection() {
+		fencedArm = `
+		UNION
+		SELECT ip_address FROM ipam_fenced_addresses`
+	}
 	heldQuery := `SELECT ip_address FROM dhcp_leases
 			WHERE scope_id = ? AND status IN (` + statusPlaceholders + `)
 		UNION
 		SELECT ip_address FROM dhcp_reservations
-			WHERE scope_id = ? AND enabled = 1`
+			WHERE scope_id = ? AND enabled = 1` + fencedArm
 
 	args := append([]interface{}{scopeID}, statusArgs...)
 	args = append(args, scopeID)

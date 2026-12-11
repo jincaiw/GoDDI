@@ -73,6 +73,12 @@ func (s *IndexedLeaseStore) GetQuarantinedLeaseByIP(ip string) (*lease.Lease, er
 	return s.primary.GetQuarantinedLeaseByIP(ip)
 }
 
+// FencedStatusOf delegates to the primary: the IPAM projection is a table, and
+// the in-memory index does not carry it.
+func (s *IndexedLeaseStore) FencedStatusOf(ip string) (string, error) {
+	return s.primary.FencedStatusOf(ip)
+}
+
 func (s *IndexedLeaseStore) FindAvailableIP(scopeID string) (string, error) {
 	if !s.Ready() {
 		return s.primary.FindAvailableIP(scopeID)

@@ -6806,3 +6806,35 @@ MAX(COALESCE(...), ?), revision = revision + 1`）。`hold_update_guard`
 **反向验证**：移除守卫后 `.0` 收到 **ACK**（`your_ip=192.0.2.0`）。
 
 全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
+
+## 1im43. V3.8 IPAM 围栏地址投影（M1）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 审查 MEDIUM 中会真正发错地址的一项。
+
+**缺口**：`FindAvailableIP` 的可用性查询只读 `dhcp_leases` 与
+`dhcp_reservations`。`ipam_addresses` 在控制库，是运营者记录
+"该地址是网关/排除/保留/静态/冲突"的唯一地方——**IPAM 里被围栏的地址若在
+池内，会被发给客户端**，分歧只事后上报。代码自己的注释
+（linkage.go:850-860）就承认"两边从不说话"。
+
+**修复**：控制面到租约面的投影。
+1. 迁移 029：lease 库新增 `ipam_fenced_addresses`（ip_address PK,
+   status, subnet_id）
+2. `projectFencedAddresses`：同步时从 control 的 `ipam_addresses` 读
+   围栏状态行，整体替换 lease 库的投影表；**在同步事务内**执行
+   （不是独立事务——half-applied 规则适用于它）
+3. `FindAvailableIP` 的可用查询加第三臂 `UNION SELECT ip_address FROM
+   ipam_fenced_addresses`（表不存在时视为空集——非 IPAM 部署行为不变）
+4. `FencedStatusOf` + REQUEST 路径守卫：客户端点名围栏地址时 NAK
+   （分配器只覆盖"选候选"，点名的请求不经过分配器）
+
+**第一版方向性错误**：我把投影表放进了 control 迁移——但分配器读的是
+lease 库。真正需要的路径是"control 读 → lease 写"，已按此重做。
+`ipam_addresses` 缺表时视为空集（v6-only/非 IPAM 部署的真实情况）。
+
+**回归测试**：分配器跳过围栏地址取下一个（`192.0.2.10` 是 gateway →
+分配 `.11`）；`FencedStatusOf` 查询；**无投影部署行为不变**（分配首个地址）。
+**反向验证**：移除第三臂后测试报 "the allocator offered an address IPAM
+marks as a gateway"。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。

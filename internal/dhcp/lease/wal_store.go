@@ -364,6 +364,11 @@ func (s *WALLeaseStore) GetLeaseByMAC(mac string) (*Lease, error) {
 	return l, nil
 }
 
+// FencedStatusOf reports the IPAM fence on an address. The WAL store keeps its
+// leases in memory and in the log, and holds no IPAM projection, so nothing is
+// fenced from its point of view.
+func (s *WALLeaseStore) FencedStatusOf(string) (string, error) { return "", nil }
+
 func (s *WALLeaseStore) GetHeldLeaseByIP(ip string) (*Lease, error) {
 	if held, ok := s.heldIn(ip, LeaseStatusActive, LeaseStatusOffered); ok {
 		return held, nil

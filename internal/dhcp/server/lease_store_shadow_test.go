@@ -33,6 +33,7 @@ func (s *shadowStore) GetLease(string) (*lease.Lease, error)                  { 
 func (s *shadowStore) GetLeaseByMAC(string) (*lease.Lease, error)             { return s.read() }
 func (s *shadowStore) GetHeldLeaseByIP(string) (*lease.Lease, error)          { return s.read() }
 func (s *shadowStore) GetQuarantinedLeaseByIP(string) (*lease.Lease, error)   { return nil, nil }
+func (s *shadowStore) FencedStatusOf(string) (string, error)                  { return "", nil }
 func (s *shadowStore) FindAvailableIP(string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
