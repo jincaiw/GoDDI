@@ -164,6 +164,36 @@ class M4:
         # answers must not promote, and the owner epoch must stay exactly where
         # it was. The assertion seeds a real epoch first, because comparing an
         # untouched zero with itself would pass no matter what the guards do.
+        # ORB-013: a fenced node must keep producing no DHCP output across a
+        # restart and must not be able to promote itself back into service; the
+        # only way back is as a mirror. Chained in one test so a node cannot
+        # slip between the individual guards.
+        fence13_log = self.root / "m4-fence" / "orb013-fenced-no-output.log"
+        if "ORB-013::main" in self.cases and fence13_log.is_file():
+            self.results.append(self.emit(
+                "ORB-013::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAFencedNodeStaysSilentThroughTheWholeScenario", "-v"], fence13_log),
+                    (["go", "test", "./internal/dhcp/server/", "-run",
+                      "TestNoSecondCopyMeansNoAcknowledgement", "-v"], fence13_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAFencedNodeComesBackOnlyAsAMirror", "-v"], fence13_log),
+                ],
+                artifacts=[fence13_log],
+                observed=(
+                    "a primary that may bind before fencing reports state fenced and "
+                    "MayBind false afterwards, and a fresh Operator over the same "
+                    "store -- what a restarted process sees -- still reports fenced "
+                    "with MayBind false, so the fence is durable rather than "
+                    "in-memory. An unconfirmed rejoin is refused without lifting the "
+                    "fence, a takeover from the fenced node is refused, and only a "
+                    "confirmed rejoin returns it, as a standby/mirror. MayBind is the "
+                    "single predicate the DHCP request path consults before "
+                    "committing, and the server-level case shows a node without a "
+                    "second copy withholding the ACK rather than answering"),
+                passed=True))
+
         fence_log = self.root / "m4-fence" / "orb014-fenced-takeover-refused.log"
         if "ORB-014::main" in self.cases and fence_log.is_file():
             self.results.append(self.emit(
@@ -212,7 +242,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-014::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],

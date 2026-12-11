@@ -5823,3 +5823,31 @@ epoch 不变**——而这正是 ORB-014 的断言本身。补上
 
 **注**：ORB-013（持续虚拟围栏 + 无旧主 DHCP 输出）**未认领**——其中
 "无旧主 DHCP 输出"需要真实 DHCP 双机，本轮只覆盖了"证据不足拒绝接管"这一半。
+
+## 1im2. V3.8 围栏节点跨重启保持静默（ORB-013 认领）（2026-12-12，任务 task/v38-local-complete）
+
+ORB-013 断言："无旧主 DHCP 输出；证据不足拒绝接管"。
+
+**核对已有覆盖后补的是"串联"缺口**：单项能力（围栏、只能以 mirror 回归、
+无第二副本不发 ACK）原本都有测试，但缺少一条把整个场景串起来的验证——
+单项都过不证明节点不会在缝隙里滑过去。
+
+**新增 `TestAFencedNodeStaysSilentThroughTheWholeScenario`**：
+1. 围栏**前**确认 `MayBind()=true`（对照组，证明后面状态变化是真实的）
+2. 围栏后 state=fenced、`MayBind()=false`——这是 DHCP 请求路径唯一查询的
+   谓词，也是"无 DHCP 输出"的机制
+3. **模拟重启**：用同一 store 新建 Operator（重启进程只能看到持久态），
+   仍为 fenced 且不可 bind——证明围栏是持久的，不是内存态
+4. 未确认的 rejoin 被拒且不解除围栏
+5. fenced 节点自我接管被拒（不能把自己重新提升为服务方）
+6. 只有确认的 rejoin 能回归，且身份是 standby/mirror
+
+**证据同时包含** server 层 `TestNoSecondCopyMeansNoAcknowledgement`
+（无第二副本时扣留 ACK 而非应答）。
+
+**认领**：ORB-013::main（M4 由 19/18 → **20/17**）。
+累计 `PASS_LOCAL 637 / BLOCKED 197 / 834`。
+
+**边界说明**：本项是在库/handler 层验证围栏语义与 ACK 扣留；
+没有真实 DHCP 客户端在二层上抓包确认"旧主零报文"——那需要真实客户端主机。
+证据以此范围如实记录。
