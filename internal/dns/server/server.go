@@ -492,6 +492,15 @@ func (s *Server) Prefetch(qname string, qtype uint16) error {
 		return fmt.Errorf("prefetch %s/%d: nil upstream response", qname, qtype)
 	}
 
+	// The DNSSEC verdict applies here too. Prefetch writes straight into the
+	// shared cache, and a cache entry is served without being validated again,
+	// so a bogus answer that slipped in this way would be handed to clients for
+	// the life of the TTL. The forward path already refuses bogus answers; the
+	// background refresh must not be the one place that does not.
+	if serve, _ := s.validateUpstream(nil, resp); !serve {
+		return fmt.Errorf("prefetch %s/%d: response failed DNSSEC validation", qname, qtype)
+	}
+
 	// Prefetch has no client context. Use a public sentinel so rebinding
 	// protection rejects private-address responses before they can enter the
 	// shared cache; client-specific enforcement still runs on every hit.

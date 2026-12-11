@@ -6109,3 +6109,29 @@ R11-024 断言："不假冒旧地址；T1可能失败、T2正确REBIND至新owne
 **剩余机会评估**：M4 剩 10 项、M5 剩 11 项，其中 M4 仅 2 项（MAC-010、R10-007）
 与 M5 仅 2 项（R10-008、R9-015）无评审要求，其余 16 项均为 `REVIEW_REQUIRED`
 ——合同要求 G0 评审员核对范围后才能认领，我无法自证。
+
+## 1im14. V3.8 prefetch 绕过 DNSSEC 校验的缺陷修复（2026-12-12，任务 task/v38-local-complete）
+
+**这是我自己上一轮接线留下的缺口**，本轮复查时发现：
+
+`Prefetch` 是缓存的后台刷新回调，它调用 `resolveForward` 后**直接
+`s.cache.Set(...)`**，没有走 `validateUpstream`。而缓存命中路径明确不重新校验
+（代码注释："cached entries do not carry RRSIGs … Full chain-of-trust
+validation is planned for a later release"）。
+
+**后果**：恶意或损坏的上游只要在预取窗口返回一次 bogus 应答，该数据就会进入
+共享缓存并在整个 TTL 内被**免检**发给客户端。前向路径会拒绝 bogus，但缓存
+写入这条旁路没有——一个校验如果只有一条路径生效，它就不是校验。
+
+**修复**：`Prefetch` 在写缓存前调用 `validateUpstream`，bogus 则返回错误且
+不缓存。
+
+**回归防线（已反向验证）**：`TestPrefetchRefusesToCacheABogusAnswer` 让假上游
+返回"签名真实但覆盖的记录已被篡改"的应答，断言预取报错且缓存无条目；
+`TestPrefetchCachesAValidSignedAnswer` 是正对照（同一路径缓存有效签名应答，
+否则拒绝用例会因预取整体失效而假通过）。
+
+**我临时撤销修复验证了第一条测试确实会失败**（bogus 被缓存），再恢复——
+证明这不是空断言，而是真实的缺陷回归防线。
+
+全量 `go test ./...` 无 FAIL；gofmt/vet 干净。
