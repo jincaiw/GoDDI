@@ -149,7 +149,13 @@ func (s *HoldStore) Acquire(tx *sql.Tx, spaceID, bindingID string, ip net.IP, sa
 	if spaceID == "" || bindingID == "" {
 		return nil, fmt.Errorf("hold: space and binding are required")
 	}
-	reuseMs := safeReuse.UTC().UnixMilli()
+	// The promise is stored at whole-second precision, matching the lease row
+	// it is derived from. A sub-second component would make the stored moment
+	// strictly later than the lease's own end, and a release that proves itself
+	// from the row -- truncated to seconds by the column format -- could then
+	// never satisfy it: the hold would survive the release and the overlap
+	// trigger would keep the address fenced for ever.
+	reuseMs := safeReuse.UTC().Truncate(time.Second).UnixMilli()
 	h := &Hold{
 		HoldID: holdID(bindingID, 1), SpaceID: spaceID, Family: 4,
 		Lo: lo, Hi: hi, BindingID: bindingID, SafeReuseMs: &reuseMs, Revision: 1,
@@ -177,7 +183,13 @@ func (s *HoldStore) Extend(tx *sql.Tx, bindingID string, safeReuse time.Time) er
 	if bindingID == "" {
 		return fmt.Errorf("hold: binding is required")
 	}
-	reuseMs := safeReuse.UTC().UnixMilli()
+	// The promise is stored at whole-second precision, matching the lease row
+	// it is derived from. A sub-second component would make the stored moment
+	// strictly later than the lease's own end, and a release that proves itself
+	// from the row -- truncated to seconds by the column format -- could then
+	// never satisfy it: the hold would survive the release and the overlap
+	// trigger would keep the address fenced for ever.
+	reuseMs := safeReuse.UTC().Truncate(time.Second).UnixMilli()
 	res, err := tx.Exec(`
 		UPDATE resource_hold
 		   SET safe_reuse_ms = MAX(COALESCE(safe_reuse_ms, 0), ?),

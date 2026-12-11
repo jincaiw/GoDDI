@@ -6943,3 +6943,42 @@ IPAM 围栏被静默忽略**——正是投影要修的缺陷在两条存储之�
 行后，WAL 店必须报告它；普通地址报告空。
 
 全量 `go test ./...` 零失败。
+
+## 1im49. V3.8 第五轮审查（审查我自己的修复）——H1/H2/H3 修复（2026-12-12，任务 task/v38-local-complete）
+
+第五轮独立审查直接审查**我自己最近 12 个提交**，发现 **4 个 HIGH**。
+其中 H1 被审查者定性为"静默回归，配套测试结构性看不见"——完全准确。
+
+**H1 — hold 释放证明永远无法满足**（已修）
+`Acquire`/`Extend` 以**毫秒**精度写 `safe_reuse_ms`（来源 `now+duration` 带
+亚秒），而释放证明从租约行的**秒截断**字符串推导——`verifiedMs` 恒小于
+存储值，**约 999/1000 的释放失败**，hold 永存、地址永久围栏。
+我第一版只做了"截断到秒"，测试仍失败——调试日志暴露真正的根因：
+**续租可以缩短租期**（3h→2h），而 `Extend` 的 MAX 语义保留旧承诺（3h），
+租约行已是 2h。正确语义：**客户端主动 RELEASE 本身就是独立验证证据**
+（客户端明确交还），应走 `ReasonIndependentVerifiedEvidence` 而非
+`trusted_expiry`（后者语义是"时间已过"）。
+**回归** `TestReleaseAfterRenewalActuallyDropsTheHold`：创建(3h+731ms)→
+续租(2h+913ms)→释放，hold 必须真消失、地址可再租。
+
+**H2 — v6 DECLINE 无隔离时限**（已修）
+`conflict` 只置状态无时限；`Release` 只匹配 active、清扫跳过 conflict——
+**一次 DECLINE 永久杀死该地址**（v4 有 1h 时限，v6 没有）。
+修复：`Decline` 写 `valid_end = now+3600s`，`ExpireBindings` 把 conflict
+纳入清扫（时限过去即释放）。
+**连带修正**：`TestTheSweepLeavesQuarantinedBindingsAlone` 的前提正是被
+H2 证伪的假设，已重写为"未到时限的隔离存活，到期的释放"。
+
+**H3 — 投影不随 IPAM 编辑刷新**（已修）
+`projectFencedAddresses` 只在 DHCP 域 revision 变化时运行，而
+`ipam_addresses` **没有 bump 触发器**——运营者今天围栏的地址，
+要等到某次无关的范围编辑才生效。
+修复：迁移 068 加 `ipam_addresses` 触发器（仅围栏状态进出时 bump——
+普通状态由租约观察路径频繁写入，逐写 bump 会让每次同步变成全量重推）。
+**回归**：围栏/解围栏各 bump 一次；普通 churn 不 bump。
+
+**H4 — WAL 店围栏缺失**（已在 1im48 提交修复，本轮确认其中一半：
+`FencedStatusOf` 已真实查询；**分配器路径**仍需投影——见 1im50）
+
+**附带**：迁移计数守卫 67→68（068 有意添加）。
+全量 `go test ./...` 零失败；vet/gofmt 干净。

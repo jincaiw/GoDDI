@@ -69,8 +69,12 @@ func TestAnExpiredBindingReturnsItsAddressToThePool(t *testing.T) {
 	}
 }
 
-// A quarantine is not a lease that ran out, so the sweep must leave it alone.
-func TestTheSweepLeavesQuarantinedBindingsAlone(t *testing.T) {
+// A quarantine whose horizon has not passed survives the sweep; one whose
+// horizon has passed is released like any expired lease. (This test originally
+// asserted that a quarantined row is never swept at all, which is the premise the
+// fifth review falsified: without a horizon a declined address left its pool for
+// ever.)
+func TestTheSweepRespectsAQuarantinesHorizon(t *testing.T) {
 	control := newSQLTestDB(t, "control")
 	dataplane := newSQLTestDB(t, "dp")
 	applyControlMigrations(t, control)
@@ -89,12 +93,13 @@ func TestTheSweepLeavesQuarantinedBindingsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The quarantine stands: its horizon is an hour away.
 	if _, err := dataplane.Exec(`
 		INSERT INTO dhcp_v6_bindings
 			(id, scope_id, address, prefix_len, duid, iaid, ia_kind,
 			 lease_start, valid_end, preferred_end, status, generation)
 		VALUES ('d1', 'v6', '2001:db8:1::10', 128, '01', 1, 'na',
-			datetime('now','-2 hours'), datetime('now','-1 hour'), datetime('now','-1 hour'), 'conflict', 1)`); err != nil {
+			datetime('now'), datetime('now','+1 hour'), datetime('now','+1 hour'), 'conflict', 1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ExpireBindings(); err != nil {
@@ -105,6 +110,20 @@ func TestTheSweepLeavesQuarantinedBindingsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if status != "conflict" {
-		t.Fatalf("a quarantined binding became %q; the sweep must not release a quarantine", status)
+		t.Fatalf("a live quarantine became %q; the sweep must respect its horizon", status)
+	}
+
+	// The horizon passes: the sweep releases it, as v4 does for an expired lease.
+	if _, err := dataplane.Exec(`UPDATE dhcp_v6_bindings SET valid_end = datetime('now','-1 minute')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ExpireBindings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := dataplane.QueryRow(`SELECT status FROM dhcp_v6_bindings WHERE id='d1'`).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "expired" {
+		t.Fatalf("an expired quarantine stayed %q; the address would never return to the pool", status)
 	}
 }

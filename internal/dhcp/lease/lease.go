@@ -731,9 +731,12 @@ func (m *Manager) ReleaseLease(id string) error {
 	//
 	// Nothing released holds, so a hold outlived the binding it described and the
 	// overlap trigger then refused every future lease on that address: one
-	// released lease made an address unallocatable for good. The release is
-	// evidenced by the lease row itself -- the client gave the address up -- which
-	// is the trusted-expiry case the audit table exists for.
+	// released lease made an address unallocatable for good. A client-initiated
+	// release is independent verified evidence -- the client said, in its own
+	// message, that it no longer holds the address -- not trusted expiry, which
+	// is the reason for a hold whose time simply ran out. A renewal can also have
+	// shortened the lease below the hold's existing moment, in which case no
+	// timestamp derived from the row could ever prove expiry.
 	m.releaseHoldFor(before, released)
 	return nil
 }
@@ -759,15 +762,12 @@ func (m *Manager) releaseHoldFor(before, after *Lease) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	// The safe-reuse moment has passed: the client has given the address up.
-	reason := ReasonTrustedExpiry
+	// The client's own release message is the evidence; the lease identity binds
+	// it to this hold.
+	reason := ReasonIndependentVerifiedEvidence
 	verifiedAt := time.Now().UTC()
-	if after != nil {
-		if end, perr := time.Parse("2006-01-02T15:04:05Z", after.LeaseEnd); perr == nil {
-			verifiedAt = end
-		}
-	}
-	if err := m.holds.Release(tx, holdID(before.ID, 1), reason, nil, verifiedAt); err != nil {
+	evidence := []byte(before.ID + "|" + before.MACAddress + "|" + before.IPAddress)
+	if err := m.holds.Release(tx, holdID(before.ID, 1), reason, evidence, verifiedAt); err != nil {
 		if errors.Is(err, ErrHoldNotFound) {
 			return
 		}

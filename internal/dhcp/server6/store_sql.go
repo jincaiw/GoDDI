@@ -562,8 +562,14 @@ func (s *SQLStore) Release(duid []byte, iaid [4]byte, kind string) error {
 // DECLINE as a release re-created the decline loop. 'conflict' is outside that
 // set, so the address leaves the candidate pool.
 func (s *SQLStore) Decline(duid []byte, iaid [4]byte, kind string) error {
+	// The quarantine needs a horizon, not just a status. One hour, the same as the
+	// v4 declineQuarantine. 'conflict' leaves the
+	// candidate pool because bindingRanges counts it as taken, and Release only
+	// matches active, so without a horizon nothing ever moved the row out: one
+	// DECLINE removed the address from every pool containing it, for ever.
 	_, err := s.DB.Exec(`
-		UPDATE dhcp_v6_bindings SET status='conflict'
+		UPDATE dhcp_v6_bindings SET status='conflict',
+			valid_end = datetime('now', '+3600 seconds')
 		WHERE duid = ? AND iaid = ? AND ia_kind = ? AND status IN ('active','offered')`,
 		strings.ToUpper(fmt.Sprintf("%x", duid)),
 		int(iaid[0])<<24|int(iaid[1])<<16|int(iaid[2])<<8|int(iaid[3]), kind)
@@ -585,11 +591,13 @@ func (s *SQLStore) Decline(duid []byte, iaid [4]byte, kind string) error {
 // 'conflict' rows are left alone: a quarantine has its own horizon and is not a
 // lease that simply ran out.
 func (s *SQLStore) ExpireBindings() (int, error) {
+	// 'conflict' is in the sweep set: its horizon is in valid_end, exactly like a
+	// lease's, so an expired quarantine releases the address the same way an
+	// expired lease does. Without it a declined address never came back.
 	res, err := s.DB.Exec(`
 		UPDATE dhcp_v6_bindings SET status='expired'
-		WHERE status IN ('active','offered')
+		WHERE status IN ('active','offered','conflict')
 		  AND valid_end <> ''
-		  AND valid_end <> '0xffffffff'
 		  AND datetime(valid_end) < datetime('now')`)
 	if err != nil {
 		return 0, fmt.Errorf("expire v6 bindings: %w", err)
