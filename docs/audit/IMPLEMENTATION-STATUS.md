@@ -5851,3 +5851,25 @@ ORB-013 断言："无旧主 DHCP 输出；证据不足拒绝接管"。
 **边界说明**：本项是在库/handler 层验证围栏语义与 ACK 扣留；
 没有真实 DHCP 客户端在二层上抓包确认"旧主零报文"——那需要真实客户端主机。
 证据以此范围如实记录。
+
+## 1im3. V3.8 实例 nonce 唯一性与旧 proof 失效（R9-008 认领）（2026-12-12，任务 task/v38-local-complete）
+
+R9-008 断言："每次实例 nonce 不同，旧 proof 无效"。
+
+**核查发现零覆盖**：`newHelloNonce()` 与 `validateHelloFreshness()` 在
+`internal/dhcp/ha/protocol.go` 中实现，并**接入两侧真实握手路径**
+（`mirror.go:540`、`replicator.go:616`），但**没有任何测试**覆盖它们。
+
+**新增 `TestEachInstanceNonceIsUniqueAndOldProofIsRejected`**：
+- 512 次取样无重复，且每个 nonce 均 ≥16 字节（校验器要求的下限）
+- 新生成的 hello 被接受（对照组）
+- 五类拒绝路径：时间戳超出 skew 窗口（旧 proof）、时间戳同样距离的未来、
+  缺 nonce、nonce 短于 16 字节、缺时间戳
+
+**发现并如实记录的设计边界**：`validateHelloFreshness` 仅在
+`cfg.TLS != nil` 时调用。代码注释说明理由——TLS 通道已完成对端认证，
+nonce/时间戳只用于限界重放；非 TLS 链路本身不认证，加 nonce 收益有限。
+因此**明文 HA 部署没有这条防重放保护**，这是设计取舍而非缺陷，已在证据中写明。
+
+**认领**：R9-008::main（M4 由 20/17 → **21/16**）。
+累计 `PASS_LOCAL 638 / BLOCKED 196 / 834`。

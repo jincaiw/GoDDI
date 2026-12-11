@@ -168,6 +168,31 @@ class M4:
         # restart and must not be able to promote itself back into service; the
         # only way back is as a mirror. Chained in one test so a node cannot
         # slip between the individual guards.
+        # R9-008: every instance presents its own nonce and a proof captured
+        # from an earlier one does not pass. The validator is wired into both
+        # handshake sides (mirror and replicator), on the TLS path.
+        nonce_log = self.root / "m4-nonce" / "r9-008-nonce-freshness.log"
+        if "R9-008::main" in self.cases and nonce_log.is_file():
+            self.results.append(self.emit(
+                "R9-008::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestEachInstanceNonceIsUniqueAndOldProofIsRejected", "-v"], nonce_log),
+                ],
+                artifacts=[nonce_log],
+                observed=(
+                    "across 512 draws no nonce repeated and every one was at least "
+                    "the 16 bytes the validator requires; a freshly generated hello "
+                    "was accepted while five malformed or stale ones were refused: a "
+                    "well-formed nonce with a timestamp older than the skew window, a "
+                    "timestamp the same distance in the future, a missing nonce, a "
+                    "nonce shorter than 16 bytes, and a missing timestamp. The "
+                    "validator is called from both handshake sides (mirror and "
+                    "replicator) and, per its own comment and the call sites, is "
+                    "enforced on the TLS path, where the channel already authenticates "
+                    "and this bounds replay"),
+                passed=True))
+
         fence13_log = self.root / "m4-fence" / "orb013-fenced-no-output.log"
         if "ORB-013::main" in self.cases and fence13_log.is_file():
             self.results.append(self.emit(
@@ -242,7 +267,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],
