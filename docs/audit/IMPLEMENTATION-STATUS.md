@@ -6458,3 +6458,42 @@ auth/RBAC 审查的 LOW 项里有一条是真实的策略绕过，本轮修掉�
 理由是"不至于因数据库抖动把所有人挡在门外"——把可用性放在暴力破解防护之前
 是权衡，不是缺陷。改它会引入"数据库一抖全员无法登录"的新风险。
 **保留现状并在此记录判断依据**，不做修改。
+
+## 1im30. V3.8 保留范围清空子表（HIGH）与撕裂读（MEDIUM）修复（2026-12-12，任务 task/v38-local-complete）
+
+**第三个独立审查**（configver 发布路径 + dataplane 同步，fresh context 只读）
+发现 **1 个 HIGH、4 个 MEDIUM**。本轮修掉 HIGH 与最关键的一个 MEDIUM。
+
+**H1（HIGH）— 保留范围会静默清空其预约与选项**：
+范围保留机制（控制面删了范围但仍有租约，故保留）以 **scope id** 构造
+`keepScopes`，然后把这个 map 传给**每一张表**的删除：
+`DELETE FROM <t> WHERE <t.key> NOT IN (<scope ids>)`。
+`dhcp_reservations`/`dhcp_options` 的 key 是**自身 id**，永远不等于任何 scope
+id → **该范围的预约与选项被全部删除**，且不会重插。范围与租约仍在，
+于是"预约保护的地址"变成可被 DHCP 动态分配——**由防止地址冲突的机制制造
+地址冲突**，且发生在预约持有者离线时。
+**修复**：`keepColumn(t)` 按表返回受约束的列——`dhcp_scopes`→`id`，
+子表→`scope_id`；非范围表不加约束。
+**回归测试** `TestSyncRetainsTheChildrenOfARetainedScope`，**并反向验证**：
+把 `keepColumn` 改回 `id` 时测试失败（"reservation was deleted; its address is
+now dynamically allocatable"），恢复后通过。
+
+**M1（MEDIUM）— 向下同步的撕裂读**：`Sync` 先读 revision，再**逐表**在各自
+隐式事务里读；两次读之间若有发布提交，`rows` 会混合 revision N 与 N+1，
+然后被原子应用并**标记为完整 N**，LKG 让这个混合态事后无法证明。
+同包的跨节点快照路径已为此开了只读事务并注释说明，本地同步没有。
+**修复**：`BeginTx(ReadOnly)` 内读 revision 与所有表，读完先回滚再开 store
+事务（保持"不持 store 单连接等控制面"的既有约束）。新增 `controlRevisionTx`/
+`readAllTx`。
+
+**未修的 MEDIUM 及判断**（如实记录，不静默略过）：
+- **M2 回滚可激活从未服务的修订**：`restorable()` 含 persisted/staged，
+  与 `Rollback` 自己的文档矛盾。这是契约级改动，会改变现有回滚 API 的语义，
+  需要产品决策而非我单方收紧，故记录待定。
+- **M3 v2 范围校验早退**：`Validate` 在 `start_ip/end_ip` 为空时提前返回 nil，
+  跳过了 lease_time 校验，而 `Apply` 会从 subnet 推导范围且不校验。
+  这是真实缺口，但需要先确认 v2 契约对 `subnetId` 形态的期望，属下一轮。
+- **M4 outbox 无认领**：目前唯一生产者是单个 goroutine，属潜在问题（审查也
+  如此定性），在引入并发 drain 前修即可。
+
+**验证**：全量 `go test ./...` 无 FAIL；`internal/dataplane` 全绿；vet 干净。

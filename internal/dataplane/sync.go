@@ -231,11 +231,31 @@ func (r *Replicator) Sync(ctx context.Context, d Domain) (SyncResult, error) {
 		return res, fmt.Errorf("dataplane: unknown replication domain %q", d)
 	}
 
-	remote, err := r.controlRevision(d)
+	local, err := r.localRevision(d)
 	if err != nil {
 		return res, err
 	}
-	local, err := r.localRevision(d)
+
+	// Read the revision and every table inside one read transaction.
+	//
+	// Each QueryContext on a pool may take a different connection and observe a
+	// different commit, so a publish landing between two reads would produce a
+	// configuration that never existed on the control plane -- some tables from
+	// revision N, some from N+1 -- which would then be applied atomically and
+	// stamped as a complete N, with the LKG marker making the mix unprovable
+	// afterwards. The cross-node copy path opens a read transaction for exactly
+	// this reason; the local sync needs the same guarantee.
+	//
+	// The transaction is closed before the store transaction opens: holding the
+	// store's single connection while waiting on the control database would stall
+	// every DHCP request behind a management-plane read.
+	readTx, err := r.control.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return res, fmt.Errorf("%w: opening a snapshot read: %v", ErrControlUnavailable, err)
+	}
+	defer readTx.Rollback()
+
+	remote, err := controlRevisionTx(ctx, readTx, d)
 	if err != nil {
 		return res, err
 	}
@@ -244,19 +264,20 @@ func (r *Replicator) Sync(ctx context.Context, d Domain) (SyncResult, error) {
 		return res, nil
 	}
 
-	// Read everything before opening a transaction on the store. Holding the
-	// store's single connection while waiting on the control database would
-	// stall every DHCP request behind a management-plane read.
 	rows := make(map[string][][]interface{}, len(tables))
 	for _, t := range tables {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		got, err := readAll(ctx, r.control, t)
+		got, err := readAllTx(ctx, readTx, t)
 		if err != nil {
 			return res, err
 		}
 		rows[t.name] = got
+	}
+	// Release the control read before touching the store.
+	if err := readTx.Rollback(); err != nil && err != sql.ErrTxDone {
+		return res, fmt.Errorf("dataplane: closing the snapshot read: %w", err)
 	}
 
 	applied, retained, dropped, changedZones, err := r.apply(d, tables, rows, remote)
@@ -303,6 +324,50 @@ func (r *Replicator) localRevision(d Domain) (int64, error) {
 // closed before the next statement runs: SQLite runs on a single connection per
 // handle, and issuing another statement while a cursor is open waits on the
 // connection that cursor holds -- with no error and no timeout.
+// controlRevisionTx reads the domain's revision on an open transaction, so the
+// value and the rows read beside it come from the same commit.
+func controlRevisionTx(ctx context.Context, tx *sql.Tx, d Domain) (int64, error) {
+	var rev int64
+	err := tx.QueryRowContext(ctx, `SELECT revision FROM dataplane_revision WHERE domain = ?`, string(d)).Scan(&rev)
+	if err != nil {
+		if isUnavailable(err) || err == sql.ErrNoRows {
+			return 0, fmt.Errorf("%w: reading the %s revision: %v", ErrControlUnavailable, d, err)
+		}
+		return 0, fmt.Errorf("dataplane: reading the %s revision: %w", d, err)
+	}
+	return rev, nil
+}
+
+// readAllTx is readAll on an open transaction.
+func readAllTx(ctx context.Context, tx *sql.Tx, t table) ([][]interface{}, error) {
+	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(t.columns, ", "), t.name)
+	if t.name == "ipam_subnets" {
+		query += " WHERE lifecycle_state = 'active'"
+	}
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading %s: %v", ErrControlUnavailable, t.name, err)
+	}
+	defer rows.Close()
+
+	var out [][]interface{}
+	for rows.Next() {
+		vals := make([]interface{}, len(t.columns))
+		ptrs := make([]interface{}, len(t.columns))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, fmt.Errorf("dataplane: scanning %s: %w", t.name, err)
+		}
+		out = append(out, vals)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("%w: reading %s: %v", ErrControlUnavailable, t.name, err)
+	}
+	return out, nil
+}
+
 func readAll(ctx context.Context, db *sql.DB, t table) ([][]interface{}, error) {
 	query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(t.columns, ", "), t.name)
 	// The data-plane projection keeps only id/space_id/cidr, so retired
@@ -767,8 +832,28 @@ func asInt64(v interface{}) (int64, bool) {
 	return 0, false
 }
 
+// keepColumn reports which column the protected-scope set constrains for a
+// table, or "" when the table's rows are not owned by a scope.
+//
+// The protected set holds scope ids. Applying it to a table keyed by the row's
+// own id would delete every row whose id is not a scope id -- which is every
+// row -- so a retained scope would survive while its reservations and options
+// were wiped, leaving the addresses it reserves allocatable by DHCP while the
+// client holding one is offline. Each table is therefore constrained by the
+// column that actually references a scope.
+func keepColumn(t table) string {
+	switch t.name {
+	case "dhcp_scopes":
+		return "id"
+	case "dhcp_reservations", "dhcp_options":
+		return "scope_id"
+	}
+	return ""
+}
+
 func deleteTable(tx *sql.Tx, t table, keep map[string]bool) error {
-	if len(keep) == 0 {
+	col := keepColumn(t)
+	if len(keep) == 0 || col == "" {
 		if _, err := tx.Exec("DELETE FROM " + t.name); err != nil {
 			return fmt.Errorf("dataplane: clearing %s: %w", t.name, err)
 		}
@@ -784,7 +869,7 @@ func deleteTable(tx *sql.Tx, t table, keep map[string]bool) error {
 		holders = append(holders, "?")
 	}
 	query := fmt.Sprintf("DELETE FROM %s WHERE %s NOT IN (%s)",
-		t.name, t.key, strings.Join(holders, ", "))
+		t.name, col, strings.Join(holders, ", "))
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf("dataplane: clearing %s: %w", t.name, err)
 	}

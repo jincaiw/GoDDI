@@ -573,3 +573,55 @@ func TestStoreMetaIsAbsentBeforeTheTakeover(t *testing.T) {
 		t.Errorf("meta %s = %q before any takeover, want empty", metaMigratedLeases, v)
 	}
 }
+
+// A retained scope must keep its children too.
+//
+// The retention set holds scope ids. Applying it to a table keyed by the row's
+// own id deleted every row of that table -- so a scope survived with live leases
+// while its reservations and options were wiped. The address a reservation
+// protects then became dynamically allocatable while the client holding it was
+// offline, which is an address conflict produced by the mechanism whose only
+// purpose is preventing one.
+func TestSyncRetainsTheChildrenOfARetainedScope(t *testing.T) {
+	control, store, rep := newPair(t)
+	ctx := context.Background()
+
+	insertControlScope(t, control, "s1", "lan", "10.0.0.0/24", "10.0.0.10", "10.0.0.20")
+	if _, err := control.Exec(`INSERT INTO dhcp_reservations (id, scope_id, ip_address, mac_address, hostname, enabled)
+		VALUES ('r1', 's1', '10.0.0.15', 'aa:bb:cc:dd:ee:ff', 'printer', 1)`); err != nil {
+		t.Fatalf("insert reservation: %v", err)
+	}
+	if _, err := control.Exec(`INSERT INTO dhcp_options (id, scope_id, code, value, priority)
+		VALUES ('o1', 's1', 42, '192.0.2.9', 1)`); err != nil {
+		t.Fatalf("insert option: %v", err)
+	}
+	if _, err := rep.Sync(ctx, DomainDHCP); err != nil {
+		t.Fatalf("initial sync: %v", err)
+	}
+	if got := countLocal(t, store, `SELECT COUNT(*) FROM dhcp_reservations WHERE id = 'r1'`); got != 1 {
+		t.Fatalf("the reservation did not reach the local copy (%d rows)", got)
+	}
+
+	// A live lease keeps the scope alive, exactly as in the retention case.
+	insertLease(t, store, "l1", "s1", "10.0.0.10", "active")
+	if _, err := control.Exec(`DELETE FROM dhcp_scopes WHERE id = 's1'`); err != nil {
+		t.Fatalf("delete scope: %v", err)
+	}
+
+	res, err := rep.Sync(ctx, DomainDHCP)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if len(res.RetainedScopes) != 1 {
+		t.Fatalf("retained scopes = %v, want one", res.RetainedScopes)
+	}
+	if got := countLocal(t, store, `SELECT COUNT(*) FROM dhcp_scopes WHERE id = 's1'`); got != 1 {
+		t.Fatal("the retained scope was removed")
+	}
+	if got := countLocal(t, store, `SELECT COUNT(*) FROM dhcp_reservations WHERE id = 'r1'`); got != 1 {
+		t.Error("the retained scope's reservation was deleted; its address is now dynamically allocatable")
+	}
+	if got := countLocal(t, store, `SELECT COUNT(*) FROM dhcp_options WHERE id = 'o1'`); got != 1 {
+		t.Error("the retained scope's option was deleted")
+	}
+}
