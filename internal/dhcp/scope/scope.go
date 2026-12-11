@@ -77,6 +77,12 @@ func (m *Manager) CreateScope(opts ScopeOptions) (*Scope, error) {
 	if err := ValidateScopeOptions(opts); err != nil {
 		return nil, err
 	}
+	enabledForOverlap := opts.Enabled == nil || *opts.Enabled
+	if enabledForOverlap {
+		if err := m.validateNoOverlap(opts, ""); err != nil {
+			return nil, err
+		}
+	}
 
 	leaseTime := 86400
 	if opts.LeaseTime != nil {
@@ -327,6 +333,13 @@ func (m *Manager) UpdateScope(id string, opts ScopeOptions) (*Scope, error) {
 	}
 	if err := ValidateScopeOptions(validateOpts); err != nil {
 		return nil, err
+	}
+	// A range edit can create an overlap just as a new scope can, and the
+	// exclusion has to name this scope so it is not compared with itself.
+	if existing.Enabled {
+		if err := m.validateNoOverlap(validateOpts, id); err != nil {
+			return nil, err
+		}
 	}
 
 	_, err = m.db.Exec(`

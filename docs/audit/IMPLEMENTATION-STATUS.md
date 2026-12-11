@@ -6679,3 +6679,23 @@ schema 层没有任何东西反对。代码注释声称"拒绝覆盖其他客户
 `staticRanges` 静默忽略），排除测试改为自建所需表并注明。
 
 全量 `go test ./...` 无 FAIL；`internal/database` 迁移契约测试通过；vet 干净。
+
+## 1im38. V3.8 DHCP 范围重叠不校验（H5）修复（2026-12-12，任务 task/v38-local-complete）
+
+第四轮 DHCP 核心审查的第 5 个 HIGH。
+
+**缺口**：`ValidateScopeOptions` 只查 CIDR 包含与 start≤end；
+`CreateScope`/`UpdateScope` **从不与既有启用范围比较重叠**。租约唯一性是
+per `(scope_id, ip_address)`，分配器只在单范围内找 held 行——**两个重叠的
+启用范围会把同一地址发给两个客户端，且无任何运行时检测**。
+另：`FindScopeByIP` 无 ORDER BY，重叠时哪个范围胜出是任意的。
+
+**修复**：新增 `validateNoOverlap`（数值比较而非逐字节——`192.0.2.9` 与
+`192.0.2.10` 按字节比较会得出错误顺序，漏掉真实重叠）。
+`CreateScope`（启用时）与 `UpdateScope`（启用时，排除自身）都走此守卫。
+
+**回归测试两个**：重叠被拒、相邻范围允许、**编辑进重叠被拒**、
+无操作编辑不被"与自己重叠"误拒；单地址重叠（`.9` vs `.9-.11`）被抓住。
+**反向验证**：令 `poolOverlap` 恒 false 后两个测试都失败。
+
+全量 `go test ./...` 无 FAIL；vet/gofmt 干净。
