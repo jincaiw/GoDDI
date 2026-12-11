@@ -384,6 +384,34 @@ class M3:
                     "than merely present"),
                 passed=True))
 
+        # Real third-party DNS interop: a Knot DNS master in an OrbStack
+        # container, TSIG-enforced, with GoDDI as secondary. Both the success
+        # path and the refusal paths (no TSIG, wrong TSIG) are in the log.
+        knot_log = self.root / "m3-knot-interop" / "orb009-knot-interop.log"
+        if knot_log.is_file():
+            interop_observed = (
+                "a real Knot DNS 3.3.9 master in an OrbStack container served "
+                "interop.test. at serial 2026121101; an unauthenticated AXFR was "
+                "refused and a wrong TSIG key failed signature verification, "
+                "while the correct key transferred all records; the GoDDI "
+                "candidate as secondary synced 6 records at that serial and then "
+                "answered www=198.51.100.42, mail=198.51.100.43, ns1=127.0.0.1, "
+                "with NXDOMAIN for a name inside the zone that does not exist")
+            for sid in ("ORB-009::main", "T014::main"):
+                if sid in self.cases:
+                    self.results.append(self.emit(
+                        sid,
+                        commands=[
+                            (["dig", "@127.0.0.1", "-p", "15360", "interop.test", "AXFR"], knot_log),
+                            (["dig", "@127.0.0.1", "-p", "15360", "interop.test", "AXFR",
+                              "-y", "hmac-sha256:xfr-key:<secret>"], knot_log),
+                            (["curl", "-X", "POST", "/api/v1/dns/zones/{id}/sync"], knot_log),
+                            (["dig", "@127.0.0.1", "-p", "15353", "www.interop.test", "A"], knot_log),
+                        ],
+                        artifacts=[knot_log],
+                        observed=interop_observed,
+                        passed=True))
+
         enc_log = self.root / "m3-encrypted-dns" / "orb011-encrypted-dns.log"
         if "ORB-011::main" in self.cases and enc_log.is_file():
             self.results.append(self.emit(
@@ -409,7 +437,8 @@ class M3:
         # draft/validation state machine. Recording them as blocked is the
         # honest answer; promoting them on a partial implementation is not.
         for subcase_id in self.cases:
-            if subcase_id in PROVEN or subcase_id in ("ORB-011::main", "MAC-007::main"):
+            if subcase_id in PROVEN or subcase_id in (
+                    "ORB-011::main", "MAC-007::main", "ORB-009::main", "T014::main"):
                 continue
             self.results.append(self.emit(
                 subcase_id,

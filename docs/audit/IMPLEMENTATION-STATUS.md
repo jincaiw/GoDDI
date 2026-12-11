@@ -5572,3 +5572,30 @@ NOTIFY/定时刷新与发布链路是下一项工作。
 
 **对阻塞前提的修正**：M3 的"需独立第三方 DNS 对端"、以及涉及 secondary
 互通的部分（ORB-009、T014、R11-014 的多主机部分）在本机即可实施。
+
+## 1ils. V3.8 Knot 互通的两个数据面缺陷修复与 M3 认领（2026-12-12，任务 task/v38-local-complete）
+
+把"M3 需第三方 DNS 对端"的实证推进到可交付状态，过程中修复两个真实缺陷：
+
+**缺陷一：手动 sync 用了控制面库**
+`SyncSecondaryZone` 用 `transfer.NewSecondarySync(DNSServices.DB)` 建实例，
+但 DNS 平面服务的是数据面库（`dnsDataDB`）。传输结果写到控制面，zone store
+从不读取，表现为"sync 报成功、dig 仍 NXDOMAIN"。修复：有 zone store 时改用
+`DNSServices.ZoneStore.DB()`。
+
+**缺陷二：传输后不重新发布**
+即使库正确，`SecondarySync` 的 reloader 未接线时，`reloadZones()` 静默跳过，
+内存快照仍是旧数据。修复：handler 同时 `SetZoneStore` + `SetZoneReloader`。
+
+**修复后的真实端到端结果**（Knot DNS 3.3.9 master，OrbStack 容器，TSIG）：
+- 无 TSIG 的 AXFR → `Transfer failed`
+- 错误 TSIG → `Couldn't verify signature: tsig indicates error`
+- 正确 TSIG → 全部记录传输成功
+- GoDDI secondary 同步 6 条记录 serial 2026121101
+- GoDDI 应答 `www=198.51.100.42`、`mail=198.51.100.43`、`ns1=127.0.0.1`
+- 区内不存在名 → NXDOMAIN
+
+**认领**：ORB-009::main、T014::main（M3 由 54/9 → **56/7**）。
+累计 `PASS_LOCAL 632 / BLOCKED 202 / 834`。
+
+M3 剩余 7 项仍需 DNSSEC 验证解析器与 views 维度（本构建未实现该子系统）。

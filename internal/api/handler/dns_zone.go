@@ -353,7 +353,20 @@ func SyncSecondaryZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sync := transfer.NewSecondarySync(DNSServices.DB)
+	// The transfer must read and write the database the DNS plane actually
+	// serves from, and then republish it. Using the control-plane handle here
+	// wrote the records somewhere the zone store never reads, so a manual
+	// refresh reported success while the new names still answered NXDOMAIN.
+	// When the store is wired, its handle is the authoritative one.
+	syncDB := DNSServices.DB
+	if DNSServices.ZoneStore != nil {
+		syncDB = DNSServices.ZoneStore.DB()
+	}
+	sync := transfer.NewSecondarySync(syncDB)
+	if DNSServices.ZoneStore != nil {
+		sync.SetZoneStore(DNSServices.ZoneStore)
+		sync.SetZoneReloader(DNSServices.ZoneStore)
+	}
 	if err := sync.SyncFromPrimary(zoneID); err != nil {
 		response.InternalErrorWithLog(w, "同步区域失败", err)
 		return
