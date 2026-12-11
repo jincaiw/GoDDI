@@ -5943,3 +5943,28 @@ R9-014 断言："不能出现双方可达；无法维持排他则拒接管"。
 
 **认领**：R9-014::main（M4 由 22/15 → **23/14**）。
 累计 `PASS_LOCAL 641 / BLOCKED 193 / 834`。
+
+## 1im7. V3.8 续租要求连续合法所有权（R9-013 认领）（2026-12-12，任务 task/v38-local-complete）
+
+R9-013 断言："仅连续合法 owner 可续服"。
+
+**核查发现真实缺口**：`renewingOutOfPoolRequest` 辅助函数已存在，但**从未与
+"不可绑定"组合**——即没有任何测试验证"失去连续所有权时续租必须被扣留"。
+已有的 ACK 门禁测试只覆盖新建绑定（OFFER→REQUEST），不覆盖续租。
+
+**新增 A/B 对照测试**：
+- `TestARenewalIsWithheldWithoutContinuousOwnership`：同一 RFC 2131
+  RENEWING REQUEST，节点不可绑定时**完全不应答**，且**存储的 lease_end
+  不变**——否则客户端会拿到一个真实 owner 从未同意的新到期时间
+- `TestTheSameRenewalIsAnsweredWhenOwnershipHolds`：同一请求、同样数据，
+  仅所有权谓词不同时**会**被应答
+
+**过程中修正了两处我自己的测试缺陷**（不是产品问题）：
+1. 首版用了池外地址 192.0.2.120（测试池是 .100–.102），触发了"池外续租"分支
+2. `testMAC(78)` 产生 `aa:bb:cc:dd:ee:4e`（十进制），而我种子的 MAC 字符串写的
+   是 `...:78`（十六进制），MAC 不匹配导致 NAK
+
+两处都会让测试看似"通过/失败"但结论错误，逐个追到根因后才得到干净结果。
+
+**认领**：R9-013::main（M4 由 23/14 → **24/13**）。
+累计 `PASS_LOCAL 642 / BLOCKED 192 / 834`。

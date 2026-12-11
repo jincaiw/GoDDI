@@ -178,6 +178,30 @@ class M4:
         # is refused when exclusivity cannot be maintained. No new test was
         # needed -- the coverage already existed -- so this claim cites the
         # existing cases rather than duplicating them.
+        # R9-013: a renewal is a promise with a new end date, so only a node
+        # that has continuously been the legal owner may extend one.
+        renew_log = self.root / "m4-excl" / "r9-013-renew-requires-ownership.log"
+        if "R9-013::main" in self.cases and renew_log.is_file():
+            self.results.append(self.emit(
+                "R9-013::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/server/", "-run",
+                      "TestARenewalIsWithheldWithoutContinuousOwnership", "-v"], renew_log),
+                    (["go", "test", "./internal/dhcp/server/", "-run",
+                      "TestTheSameRenewalIsAnsweredWhenOwnershipHolds", "-v"], renew_log),
+                ],
+                artifacts=[renew_log],
+                observed=(
+                    "the same RFC 2131 RENEWING REQUEST is sent twice against one "
+                    "seeded active lease: with the node unable to bind it is answered "
+                    "with nothing at all and the stored lease end is unchanged, so the "
+                    "client is not given a new end date the owner never granted; with "
+                    "ownership held the identical request is answered. The only "
+                    "difference between the two runs is the ownership predicate, which "
+                    "is what makes the withheld case an observation rather than a "
+                    "request that never worked"),
+                passed=True))
+
         excl_log = self.root / "m4-excl" / "r9-014-exclusivity.log"
         if "R9-014::main" in self.cases and excl_log.is_file():
             self.results.append(self.emit(
@@ -325,7 +349,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-012::main", "R9-014::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],
