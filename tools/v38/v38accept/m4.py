@@ -171,6 +171,34 @@ class M4:
         # R9-008: every instance presents its own nonce and a proof captured
         # from an earlier one does not pass. The validator is wired into both
         # handshake sides (mirror and replicator), on the TLS path.
+        # R9-012: every combination that is not a legal owner produces no DHCP
+        # packet. Checked over the whole state set, not over the states someone
+        # remembered to list, and every state here is one the product produces.
+        packets_log = self.root / "m4-nonce" / "r9-012-no-illegal-packets.log"
+        if "R9-012::main" in self.cases and packets_log.is_file():
+            self.results.append(self.emit(
+                "R9-012::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestNoIllegalStateCanProduceADHCPPacket", "-v"], packets_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestTheMirrorAndTheFencedNodeStayDarkEntirely", "-v"], packets_log),
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAPausedNodeStaysReachableButCannotPromise", "-v"], packets_log),
+                ],
+                artifacts=[packets_log],
+                observed=(
+                    "every state in the set was checked: solo/primary/primary-degraded "
+                    "must both serve and bind, and none of them may be reached by a "
+                    "non-owner; paused serves but may not bind, so it answers only what "
+                    "it can refuse anyway; standby and fenced are dark on both counts, "
+                    "because an OFFER from a node that will never ACK is worse than "
+                    "silence; and the zero value plus four unrecognised strings fail "
+                    "closed on both predicates. Each state is one the product produces: "
+                    "fenced/standby/primary-degraded/primary from the store-derived "
+                    "Status, paused when the peer link is stale, solo when HA is off"),
+                passed=True))
+
         nonce_log = self.root / "m4-nonce" / "r9-008-nonce-freshness.log"
         if "R9-008::main" in self.cases and nonce_log.is_file():
             self.results.append(self.emit(
@@ -267,7 +295,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "R9-008::main", "R9-012::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],

@@ -5873,3 +5873,29 @@ nonce/时间戳只用于限界重放；非 TLS 链路本身不认证，加 nonce
 
 **认领**：R9-008::main（M4 由 20/17 → **21/16**）。
 累计 `PASS_LOCAL 638 / BLOCKED 196 / 834`。
+
+## 1im4. V3.8 非法状态组合零 DHCP 包（R9-012 认领）（2026-12-12，任务 task/v38-local-complete）
+
+R9-012 断言："所有非法组合均无 DHCP 包"。
+
+**做法**：不枚举"某人记得的状态"，而是对**整个状态集合**做属性检验。
+"无包"有两条成立途径——监听器不服务（`ServesClients()=false`）或请求路径
+扣留应答（`MayBind()=false`）。断言表述为"两者至少一真"，从而任何
+"既服务又能绑定"的状态都会被抓出来。
+
+**覆盖**：
+- solo / primary / primary-degraded：必须既能服务又能绑定（否则属性因错误
+  理由成立）
+- paused：能服务但**不能绑定**——只回应它本来也能拒绝的请求
+- standby / fenced：两者皆假，**完全静默**（从永不应答的节点收到 OFFER，
+  比收到沉默更糟）
+- 零值与四个未识别字符串（`""`/`unknown`/`primary-ish`/`PRIMARY`）：
+  两个谓词都失败关闭（fail-closed）
+
+**确认这些状态不是死分支**：fenced/standby/primary-degraded/primary 由
+store 派生的 `Status` 产生（role.go:304-321），paused 由
+`Replicator.State()` 在对端链路不新鲜时产生（replicator.go:212），solo 是
+HA 关闭时的形态。
+
+**认领**：R9-012::main（M4 由 21/16 → **22/15**）。
+累计 `PASS_LOCAL 639 / BLOCKED 195 / 834`。
