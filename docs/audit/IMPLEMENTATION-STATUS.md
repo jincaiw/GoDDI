@@ -6733,3 +6733,30 @@ MAX(COALESCE(...), ?), revision = revision + 1`）。`hold_update_guard`
 需显式 `SetHoldStore`，否则测试证明不了任何事。
 
 **第四轮 DHCP 核心审查的 6 个 HIGH 全部修复完毕。**
+
+## 1im40. V3.8 M2 修正——persisted 是"已生效"而非"未生效"（2026-12-12，任务 task/v38-local-complete）
+
+**我上一轮的 M2 修复误伤了真实功能，被全量复测的 e2e 抓到（2 个回滚用例失败）。**
+
+**我错在哪**：照搬了审查的前提——"persisted/staged 都从未被数据面确认"。
+读代码后事实不是这样：
+
+| 状态 | 由谁写入 | 语义 |
+|---|---|---|
+| `applied` | 数据面确认 | 活着 |
+| **`persisted`** | **仅 `RecordCreation` / `RecordState`** | **记录资源"已经拥有"的内容——变更已通过自身路径生效** |
+| `staged` | `Publish` 之后、数据面确认之前 | 没人运行过 |
+| `failed` | 重试耗尽 | 没人运行过 |
+
+**关键事实**：`Publish` **只写 `staged`**（service.go:320 注释与代码一致），
+从不写 `persisted`。所以 `persisted` 不可能表示"排队未生效"。
+
+**修正**：`activatable()` 改为 `persisted | applied`——判据是"内容是否曾经
+活过"，因为再次激活它不可能给客户端一个没人运行过的配置。`staged`/`failed`
+仍不可直接激活，仍可走草稿路径重新考虑。
+
+**验证**：两个 M2 单元测试仍通过（它们用的是 `staged` 修订，正是该被拒的
+那类）；e2e 恢复全绿（bare 4 + fixture 8）。
+
+**这是本周期第二次"我的修复引入回归、由真实测试而非推理发现"**。
+前一次是 prefetch 绕过校验。两次都说明：全量复测不是可选项。

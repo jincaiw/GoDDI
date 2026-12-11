@@ -363,11 +363,13 @@ func (s *Service) Rollback(req RollbackRequest) (*PublishResult, error) {
 		return nil, err
 	}
 
-	// Only a revision that actually reached the resource may be published
-	// directly. A persisted or staged revision was recorded but never confirmed
-	// by a data plane, so "restoring" it would publish a configuration nobody
-	// ever ran -- the draft path exists for those, because a rollback is a
-	// decision to reconsider, not a decision to activate.
+	// Only content that has been live may be published directly.
+	// `persisted` qualifies -- RecordCreation and RecordState write it for
+	// content a resource already has, applied through its own path -- while
+	// `staged` is the state a publish sits in until a data plane confirms it, so
+	// activating it would publish a configuration nobody ever ran. The draft
+	// path exists for those: a rollback is a decision to reconsider, not a
+	// decision to activate.
 	if !target.Status.activatable() {
 		return nil, fmt.Errorf(
 			"%w: revision %d is %s and was never serving traffic",

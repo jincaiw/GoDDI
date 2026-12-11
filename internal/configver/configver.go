@@ -165,12 +165,26 @@ func (s Status) restorable() bool {
 // activatable reports whether a revision's content may be published directly,
 // skipping the draft flow.
 //
-// Only `applied` qualifies. `persisted` and `staged` are recorded but never
-// confirmed by a data plane, so publishing one straight to live would activate a
-// configuration nobody ever ran -- which is exactly what the direct rollback
-// endpoint's own contract forbids. Those revisions can still be reconsidered
-// through the draft path, where validation and a human decision come first.
-func (s Status) activatable() bool { return s == StatusApplied }
+// The distinction is "has this content ever been live", because activating it
+// again cannot hand a client a configuration nobody ran.
+//   - applied: a data plane confirmed it. Yes.
+//   - persisted: written only by RecordCreation and RecordState, both of which
+//     record content a resource already has after an operator-facing write that
+//     applied the change through its own path. The resource is live. Yes.
+//   - staged: the release is queued but no data plane has confirmed anything --
+//     the case a publish lands in and stays in when its release fails. Nobody
+//     ever ran it. No.
+//   - failed: the release exhausted its retries. No.
+//
+// A staged or failed revision can still be reconsidered through the draft path,
+// where validation and a human decision come first.
+func (s Status) activatable() bool {
+	switch s {
+	case StatusPersisted, StatusApplied:
+		return true
+	}
+	return false
+}
 
 // Revision is one published (or previewed) configuration of a resource.
 type Revision struct {
