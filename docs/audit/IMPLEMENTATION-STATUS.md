@@ -5599,3 +5599,21 @@ NOTIFY/定时刷新与发布链路是下一项工作。
 累计 `PASS_LOCAL 632 / BLOCKED 202 / 834`。
 
 M3 剩余 7 项仍需 DNSSEC 验证解析器与 views 维度（本构建未实现该子系统）。
+
+## 1ilt. V3.8 第 1 轮（新目标）状态（2026-12-12）
+
+**本轮完成**：
+1. 证据链重建到当前 HEAD（候选 `ff358819dc2a5d9f`）
+2. 修复两个数据面缺陷（sync 用错库、传输后不重发布）
+3. Knot DNS 真实互通端到端验证并认领 ORB-009、T014
+4. M3 由 54/9 → **56/7**
+
+**最终基线**：`PASS_LOCAL 632 / BLOCKED 202 / 834`，`PARTIAL_OK`、`GATE_VERIFY_OK`。
+浏览器 40 套件 `TOTAL_FAILS=0`，E2E 全绿，`go test ./...` 无 FAIL。
+
+**未完成事项**：提交 `26c85db0` 已进入本地 main，但 `git push` 因网络不可达
+GitHub（`LibreSSL SSL_ERROR_SYSCALL`，curl 访问 github.com/api.github.com 均
+失败）而未能推送。网络恢复后需 `git push origin main`。
+
+M3 剩余 7 项需 DNSSEC 验证解析器与 views 子系统（本构建未实现）。
+M4/M5/M6/M7/M8/M9 的阻塞原因与上轮一致。
