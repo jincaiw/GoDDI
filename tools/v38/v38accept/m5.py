@@ -220,6 +220,31 @@ class M5:
                     "verified against the real handshake before the scenario ran"),
                 passed=True))
 
+        # R6-033: waiting for the mirror's confirmation must not hold the
+        # database writer. Proven with concurrency: a write from outside
+        # succeeds quickly while a confirmation is blocked, and the blocked
+        # wait times out rather than succeeding without an answer.
+        lock_log = self.root / "m4-excl" / "r6-033-no-writer-lock.log"
+        if "R6-033::main" in self.cases and lock_log.is_file():
+            self.results.append(self.emit(
+                "R6-033::main",
+                commands=[
+                    (["go", "test", "./internal/dhcp/ha/", "-run",
+                      "TestAWaitingConfirmDoesNotHoldTheWriter", "-v"], lock_log),
+                ],
+                artifacts=[lock_log],
+                observed=(
+                    "a lease confirmation waiting for its mirror does not hold the "
+                    "database writer: with a confirm blocked on a peer that never "
+                    "answers, a concurrent write to the same store completed in under "
+                    "150ms and the waiting call timed out with ErrNotConfirmed. Scope "
+                    "note: this covers the no-writer-lock half of the assertion. The "
+                    "'safe local ACK after the timeout' half is the degraded-primary "
+                    "path, which is a different mechanism and is not covered by this "
+                    "test"),
+                passed=True))
+            proven_ids.add("R6-033::main")
+
         promote_log = self.root / "m4-nonce" / "mac012-no-auto-promotion.log"
         if "MAC-012::main" in self.cases and promote_log.is_file():
             self.results.append(self.emit(

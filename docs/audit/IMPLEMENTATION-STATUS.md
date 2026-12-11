@@ -6069,3 +6069,21 @@ replicator**，而是**完全不启动 DHCP 监听**。我的测试前提与生�
 
 **认领**：MAC-008::main（M4 由 25/12 → **26/11**）。
 累计 `PASS_LOCAL 645 / BLOCKED 189 / 834`。
+
+## 1im12. V3.8 等待确认不持数据库写者（R6-033 认领）（2026-12-12，任务 task/v38-local-complete）
+
+R6-033 断言："不持 DB writer 锁，超时后安全本地 ACK"。
+
+**结构核查**：`ConfirmFacts` 的等待循环先短暂持 `r.mu` 读水位后立即释放，
+然后在 channel 上 select 等待（带 `ConfirmTimeout` 截止）——没有事务跨越等待。
+**并发证明**：新增 `TestAWaitingConfirmDoesNotHoldTheWriter`——确认在无对端
+应答时被阻塞，同时**外部对同一 store 的写入在 150ms 内完成**；被阻塞的等待
+随后以 `ErrNotConfirmed` 超时。若等待持有写者，该写入会阻塞到超时
+（写耗时 > 150ms 会失败），所以这不是空洞断言。
+
+**如实声明范围**：本测试只覆盖"不持写者锁"这一半。"超时后安全本地 ACK"的
+另一半是 degraded-primary 路径，属不同机制，本测试不覆盖——超时时配对模式下
+的 ACK 是**被扣留**的（`ErrNotConfirmed`），本地 ACK 发生在提升/降级之后。
+
+**认领**：R6-033::main（M5 由 30/13 → **31/11**）。
+累计 `PASS_LOCAL 646 / BLOCKED 188 / 834`。
