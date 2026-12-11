@@ -5617,3 +5617,30 @@ GitHub（`LibreSSL SSL_ERROR_SYSCALL`，curl 访问 github.com/api.github.com �
 
 M3 剩余 7 项需 DNSSEC 验证解析器与 views 子系统（本构建未实现）。
 M4/M5/M6/M7/M8/M9 的阻塞原因与上轮一致。
+
+## 1ilu. V3.8 DNSSEC 校验接入递归路径（T020/ORB-010 代码缺口修复）（2026-12-12，任务 task/v38-local-complete）
+
+**纠正上一轮的错误判断**：上轮称"M3 剩余需 DNSSEC 验证解析器与 views 子系统，
+本构建未实现"。核查后事实是：`internal/dns/dnssecvalidate`（含 7 个测试）与
+`internal/dns/dnsview`（已接入 server）**都存在**。真实缺口是
+`dnssecvalidate` 只有包内测试，**从未被任何生产代码调用**——即校验器写好了
+但没接线，这才是 T020/ORB-010 阻塞的代码级原因。
+
+**本轮补齐**：
+1. `ValidateResponse`：响应级校验，逐 RRset 折叠。任一 RRset bogus → 整条
+   bogus（不能把伪造记录和真实记录一起返回）；全部 secure 才 secure；有一条
+   未签名即 insecure（未证明的数据不能声称安全）；空 answer（NODATA/NXDOMAIN/
+   referral）一律 insecure，不能对没人校验过的数据置 AD。
+2. `signaturesForRRset`：**修复一个真实缺陷**——原先按类型匹配签名，会把同一个
+   RRSIG 套给同类型但不同 owner 的 RRset，导致未签名记录被判定为已签名。
+   改为按 owner name + type 双重匹配。这个缺陷是新写的折叠测试暴露的。
+3. `Server.SetTrustAnchors` + `Server.validateUpstream` + handler Step 7b：
+   把校验接入主递归路径，在缓存之前。bogus → SERVFAIL + EDE 6（DNSSEC Bogus）；
+   secure → 置 AD；其余 → AD 清零。
+4. 新增 EDE 常量 `EDEDNSSECBogus = 6`。
+
+**默认行为不变**：未配置信任锚时 `validateUpstream` 直接放行，响应与之前完全
+一致——未签名的部署不会凭空获得 AD 声称。
+
+**验证**：`dnssecvalidate` 9 个测试全绿（含 2 个新测试：折叠规则、空 answer
+不置 AD）；13 个 DNS 包全绿；全量 `go test ./...` 无 FAIL。

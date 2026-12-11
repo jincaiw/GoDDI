@@ -17,6 +17,7 @@ import (
 	dnsquerylog "github.com/jincaiw/GoDDI/internal/dns"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssec"
+	"github.com/jincaiw/GoDDI/internal/dns/dnssecvalidate"
 	"github.com/jincaiw/GoDDI/internal/dns/dnsview"
 	"github.com/jincaiw/GoDDI/internal/dns/dynamic_update"
 	"github.com/jincaiw/GoDDI/internal/dns/filter"
@@ -35,14 +36,15 @@ type ZoneData struct {
 
 // Server is the core DNS server.
 type Server struct {
-	cfg         *config.Config
-	cache       *cache.Cache
-	filter      *filter.FilterEngine
-	forwarder   *forwarder.ForwarderGroup
-	conditional *forwarder.ConditionalForwarderManager
-	queryLog    *dnsquerylog.QueryLogger
-	zoneStore   *zone.Store
-	viewStore   *dnsview.Store
+	cfg          *config.Config
+	cache        *cache.Cache
+	filter       *filter.FilterEngine
+	forwarder    *forwarder.ForwarderGroup
+	conditional  *forwarder.ConditionalForwarderManager
+	queryLog     *dnsquerylog.QueryLogger
+	zoneStore    *zone.Store
+	viewStore    *dnsview.Store
+	trustAnchors []dnssecvalidate.TrustAnchor
 
 	// Optional modules wired by the bootstrap.
 	rateLimiter   *RateLimiter
@@ -253,6 +255,35 @@ func (s *Server) LogExternalQuery(name string, qtype uint16, rcode, upstream str
 // SetViewStore attaches the split-horizon view store. A nil store, or one with
 // no views loaded, leaves zone visibility unchanged.
 func (s *Server) SetViewStore(v *dnsview.Store) { s.viewStore = v }
+
+// SetTrustAnchors installs the DNSSEC trust anchors used to validate upstream
+// answers. With none configured, validation reports every answer insecure and
+// the response is served exactly as before -- an unsigned deployment does not
+// silently acquire an AD claim it cannot back.
+func (s *Server) SetTrustAnchors(anchors []dnssecvalidate.TrustAnchor) {
+	s.trustAnchors = anchors
+}
+
+// validateUpstream applies the DNSSEC verdict to a forwarded answer and returns
+// whether the answer may be served at all.
+//
+// A bogus answer is not served: SERVFAIL tells the client to try elsewhere
+// instead of caching a negative answer for a name that exists. A secure answer
+// carries AD; anything else goes out with AD clear, so a client never treats an
+// unvalidated answer as a security assertion.
+func (s *Server) validateUpstream(req, resp *dns.Msg) (bool, int) {
+	if resp == nil {
+		return true, dns.RcodeServerFailure
+	}
+	if len(s.trustAnchors) == 0 {
+		return true, resp.Rcode
+	}
+	verdict := dnssecvalidate.ValidateResponse(resp, s.trustAnchors, time.Now().UTC())
+	policy := dnssecvalidate.AnswerPolicy{
+		CheckingDisabled: req != nil && req.CheckingDisabled,
+	}
+	return policy.Apply(resp, verdict)
+}
 
 func (s *Server) SetRecursionEnabled(enabled bool) {
 	s.cfg.DNS.Recursion.Enabled = enabled
@@ -501,6 +532,7 @@ const (
 	EDEBlocked              = 15 // Blocked
 	EDECensored             = 16 // Censored
 	EDEFilteredPolicy       = 17 // Filtered Policy
+	EDEDNSSECBogus          = 6  // DNSSEC Bogus
 )
 
 // specialZonesEnabled reports whether RFC 6303/6761 locally served zones

@@ -340,6 +340,20 @@ func (h *DNSHandler) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		return
 	}
 
+	// Step 7b: DNSSEC verdict on the forwarded answer, before it can be cached
+	// or returned. A bogus answer must not reach the client as if it were good,
+	// and an unvalidated one must not carry AD.
+	if serve, rcode := h.server.validateUpstream(req, resp); !serve {
+		bogus := new(dns.Msg)
+		bogus.SetRcode(req, rcode)
+		AddEDE(bogus, EDEDNSSECBogus, "upstream answer failed DNSSEC validation")
+		h.writeQueryLog(clientIP, clientPort, proto, qname, qtype, "SERVFAIL", start, "", false, true)
+		if err := h.writeResponse(w, req, bogus); err != nil {
+			slog.Debug("dns_handler: write failed", "error", err)
+		}
+		return
+	}
+
 	// Steps 8-9: apply response-only protections before caching or returning
 	// an upstream response.
 	if blockReason := h.responseBlockReason(resp, clientIP); blockReason != "" {

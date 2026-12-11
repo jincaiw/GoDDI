@@ -183,3 +183,51 @@ func TestNoTrustAnchorIsInsecureNotBogus(t *testing.T) {
 		t.Fatalf("state = %s (%s), want insecure", got.State, got.Reason)
 	}
 }
+
+// A response is only secure when every RRset in it verifies. One unsigned
+// RRset is enough to make the whole answer insecure, and one bogus RRset makes
+// it bogus -- serving forged data next to genuine data is the failure the
+// per-RRset checks exist to prevent, and folding them wrong reintroduces it.
+func TestValidateResponseFoldsEveryRRset(t *testing.T) {
+	rrset, sig, anchor, _ := signedFixture(t)
+	now := time.Now().UTC()
+
+	secure := new(dns.Msg)
+	secure.Answer = []dns.RR{rrset[0], sig}
+	if r := ValidateResponse(secure, []TrustAnchor{anchor}, now); !r.Secure() {
+		t.Fatalf("a fully signed answer should be secure, got %s: %s", r.State, r.Reason)
+	}
+
+	// The same signed record plus an unsigned one: the unsigned record proves
+	// nothing, so the answer cannot be called secure.
+	mixed := new(dns.Msg)
+	mixed.Answer = []dns.RR{rrset[0], sig, &dns.A{
+		Hdr: dns.RR_Header{Name: "other.example.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+		A:   []byte{192, 0, 2, 11},
+	}}
+	if r := ValidateResponse(mixed, []TrustAnchor{anchor}, now); r.State != StateInsecure {
+		t.Fatalf("an answer with an unsigned rrset should be insecure, got %s", r.State)
+	}
+
+	// A tampered record with a signature over the original: bogus, and the
+	// whole response must be reported bogus rather than partially trusted.
+	forged := new(dns.Msg)
+	forged.Answer = []dns.RR{&dns.A{
+		Hdr: dns.RR_Header{Name: "www.example.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
+		A:   []byte{203, 0, 113, 99},
+	}, sig}
+	if r := ValidateResponse(forged, []TrustAnchor{anchor}, now); !r.Bogus() {
+		t.Fatalf("a forged answer should be bogus, got %s: %s", r.State, r.Reason)
+	}
+}
+
+// An empty answer (NODATA/NXDOMAIN/referral) carries nothing to validate.
+// Calling it secure would set AD on data nobody checked.
+func TestValidateResponseNeverCallsAnEmptyAnswerSecure(t *testing.T) {
+	_, _, anchor, _ := signedFixture(t)
+	for _, resp := range []*dns.Msg{nil, new(dns.Msg)} {
+		if r := ValidateResponse(resp, []TrustAnchor{anchor}, time.Now().UTC()); r.Secure() {
+			t.Fatalf("an answer with no records must not be secure")
+		}
+	}
+}

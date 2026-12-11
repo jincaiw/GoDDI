@@ -19,6 +19,7 @@ package dnssecvalidate
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/miekg/dns"
@@ -130,6 +131,78 @@ func ValidateRRset(rrset []dns.RR, sigs []*dns.RRSIG, anchors []TrustAnchor, now
 		return Result{State: StateBogus, Reason: fmt.Sprintf("signature does not verify: %v", err)}
 	}
 	return Result{State: StateSecure, Reason: "signature verifies against a trusted key"}
+}
+
+// ValidateResponse validates every RRset in a response's answer section and
+// folds the verdicts into one state.
+//
+// The fold is deliberately pessimistic in one direction only: a single bogus
+// RRset makes the whole response bogus, because serving it would present a
+// forged record alongside genuine ones and the client cannot tell them apart.
+// A response is secure only when every RRset is secure; one unsigned RRset is
+// enough to make it insecure, since nothing about that data was proven.
+//
+// A response with no answer RRsets (NODATA, NXDOMAIN, or a referral) carries
+// no data to validate, so it is reported insecure rather than secure: claiming
+// secure would set AD on an answer nobody verified.
+func ValidateResponse(resp *dns.Msg, anchors []TrustAnchor, now time.Time) Result {
+	if resp == nil || len(resp.Answer) == 0 {
+		return Result{State: StateInsecure, Reason: "response carries no answer records to validate"}
+	}
+	rrsets := RRsetsIn(resp.Answer)
+	secure := 0
+	reasons := make([]string, 0, len(rrsets))
+	for _, rrset := range rrsets {
+		if len(rrset) == 0 {
+			continue
+		}
+		// Match signatures by owner name AND type. Filtering by type alone
+		// hands a signature to every RRset of that type in the message, so a
+		// signed A record would appear to vouch for an unsigned A record that
+		// happens to share the type -- the fold then reports secure for data
+		// nobody signed.
+		sigs := signaturesForRRset(resp.Answer, rrset)
+		r := ValidateRRset(rrset, sigs, anchors, now)
+		switch r.State {
+		case StateBogus:
+			return Result{
+				State:  StateBogus,
+				Reason: fmt.Sprintf("rrset %s is bogus: %s", rrset[0].Header().Name, r.Reason),
+			}
+		case StateSecure:
+			secure++
+		default:
+			reasons = append(reasons, r.Reason)
+		}
+	}
+	if secure == len(rrsets) && secure > 0 {
+		return Result{State: StateSecure, Reason: "every rrset in the answer verifies against a trusted key"}
+	}
+	return Result{
+		State:  StateInsecure,
+		Reason: fmt.Sprintf("%d of %d rrsets verified: %s", secure, len(rrsets), strings.Join(reasons, "; ")),
+	}
+}
+
+// signaturesForRRset returns the RRSIGs that cover exactly this RRset: same
+// owner name (case-insensitively) and same covered type.
+func signaturesForRRset(section []dns.RR, rrset []dns.RR) []*dns.RRSIG {
+	if len(rrset) == 0 {
+		return nil
+	}
+	owner := strings.ToLower(rrset[0].Header().Name)
+	covered := rrset[0].Header().Rrtype
+	var out []*dns.RRSIG
+	for _, rr := range section {
+		sig, ok := rr.(*dns.RRSIG)
+		if !ok {
+			continue
+		}
+		if sig.TypeCovered == covered && strings.ToLower(sig.Hdr.Name) == owner {
+			out = append(out, sig)
+		}
+	}
+	return out
 }
 
 func findKey(anchors []TrustAnchor, sig *dns.RRSIG) *dns.DNSKEY {
