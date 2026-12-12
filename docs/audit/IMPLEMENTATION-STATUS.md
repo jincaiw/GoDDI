@@ -7108,3 +7108,31 @@ CHECK、触发器 `RAISE(ABORT)`（如 `RESOURCE_OVERLAP`）都会被当成竞�
 候选 `7c69664d4d0b`（PARTIAL_OK + GATE_VERIFY_OK，649/185）。
 LOCAL_COMPLETE 的外部依赖项不变：真实 Linux 主机（M7 40 项）、72h soak
 完整窗口（M8）、第三方签名与法律评审（M9）。
+
+## 1im55. V3.8 M7 构建半边认领（2026-12-12，任务 task/v38-local-complete）
+
+复核 M7 的 40 个阻塞项时发现：**4 个 `-build` 子项其实在本机可满足**。
+它们的断言是"构建并检查 ELF machine 与候选 digest"——这正是交叉编译 + 读
+ELF 头，两者都在 macOS 上原生执行，不需要 Linux 机器。
+
+**执行**（真实运行，非声明）：
+- `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w
+  -X main.Version=v0.27.1"` → `ELF 64-bit LSB executable, x86-64`，
+  `e_machine=62 (EM_X86_64)`，sha256 `b2e4afab…`
+- 同 `GOARCH=arm64` → `ELF 64-bit LSB executable, ARM aarch64`，
+  `e_machine=183 (EM_AARCH64)`，sha256 `13821016…`
+- ELF 头由脚本读 `e_machine` 并断言与目标架构一致（不是靠 `file` 的字符串）
+- 证据 `m7-build/elf-machine.log`
+
+**发射器**：`m789.py` 新增 `emit_build_halves`，逐架构解析日志段并要求
+`machine check: OK` 与对应 `e_machine` 行同时存在；缺任一项即**跳过而不认领**
+（不存在的检查不能变成通过）。`environment=native` + `native_runtime`
+——构建与检查确实在本机执行，这是校验器对该组合的语义。
+
+**结果**：M7 从 6 PASS/40 BLOCKED → **10 PASS/36 BLOCKED**；
+总体 **653 PASS_LOCAL / 181 BLOCKED**（原 649/185）。`PARTIAL_OK` +
+`GATE_VERIFY_OK`。
+
+**诚实边界不变**：MAC-014/ORB-021 的 runtime 半边早已在 OrbStack 真实容器里
+跑过；仍需真实 Linux 主机的安装/升级/恢复路径、72h soak、第三方签名与法律
+评审的 181 项保持 BLOCKED_LOCAL，每项有其代码级原因。

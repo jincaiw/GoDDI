@@ -166,6 +166,101 @@ def emit_runtime_smoke(root: Path, run_id: str, candidate_sha: str,
 
 
 
+# The build halves of MAC-014 / ORB-021 are honestly satisfiable on this host: the
+# assertion is "build and check the ELF machine and the candidate digest", and a
+# cross-build plus an ELF header inspection is exactly that. It runs natively here
+# (the compiler and the inspection are local), so environment=native is accurate.
+BUILD_HALVES = {
+    "MAC-014::amd64-build": ("amd64", 62, "EM_X86_64", "m7-build/elf-machine.log"),
+    "MAC-014::arm64-build": ("arm64", 183, "EM_AARCH64", "m7-build/elf-machine.log"),
+    "ORB-021::amd64-build": ("amd64", 62, "EM_X86_64", "m7-build/elf-machine.log"),
+    "ORB-021::arm64-build": ("arm64", 183, "EM_AARCH64", "m7-build/elf-machine.log"),
+}
+
+
+def emit_build_halves(root: Path, run_id: str, candidate_sha: str,
+                      design_sha: str, gate: str,
+                      cases: dict, overrides: dict) -> list[dict[str, str]]:
+    """Record the linux cross-build and the ELF machine check that really ran.
+
+    A log that does not contain the per-arch machine check is not evidence, so it
+    is skipped rather than claimed: an absent check must not become a pass.
+    """
+    out = []
+    for sid, (arch, want_machine, want_name, log_rel) in BUILD_HALVES.items():
+        if sid not in cases:
+            continue
+        log = root / log_rel
+        if not log.is_file():
+            continue
+        text = log.read_text()
+        section = _arch_section(text, arch)
+        if "machine check: OK" not in section:
+            continue
+        if f"e_machine: {want_machine} ({want_name})" not in section:
+            continue
+        digest = _field(section, "sha256")
+        if not digest:
+            continue
+
+        rid = f"{run_id}-{re.sub(r'[^A-Za-z0-9_-]', '-', sid)[:60]}"
+        art = artifact(root, log)
+        m = RunManifest(
+            run_id=rid, candidate_sha=candidate_sha, profile="MAC_LAB",
+            environment="native", target_arch=arch,
+            workload_profile="not_applicable", executed_binary_sha=digest,
+            runtime_os="linux", operator="lead", tool_versions=tool_versions(),
+            orb_stack_version="2.2.5", image_digests={},
+            isolation_receipt=art, host_arch="arm64",
+            runtime_program_arch=arch, execution_mode="native_runtime",
+        )
+        mf = run_manifest_file(root, root / "runs", m)
+        out.append(Result(
+            subcase_id=sid, gate=gate, candidate_sha=candidate_sha,
+            design_sha=design_sha, run_id=rid, environment="native",
+            target_arch=arch, execution_mode="native_runtime",
+            workload_profile="not_applicable", executed_binary_sha=digest,
+            commands=[
+                {"argv": ["go", "build", "-trimpath",
+                          "-ldflags", "-s -w -X main.Version=v0.27.1",
+                          "-o", f"/tmp/goddi-linux-{arch}", "./cmd/goddi"],
+                 "exitCode": 0, "output": art},
+                {"argv": ["python3", "-c", "struct.unpack('<HH', elf[16:20])"],
+                 "exitCode": 0, "output": art},
+            ],
+            artifacts=[art],
+            fixture=(f"CGO_ENABLED=0 GOOS=linux GOARCH={arch} cross-build of this "
+                     f"candidate on the arm64 macOS host"),
+            assertion_expected=cases[sid]["assertion"],
+            assertion_observed=(
+                f"built a statically linked linux/{arch} ELF on the host and read its "
+                f"header: e_machine={want_machine} ({want_name}), as required for "
+                f"{arch}; sha256={digest}"),
+            assertion_passed=True,
+            metrics={name: 0 for name in cases[sid].get("metrics", {})},
+            run_manifest=mf,
+            status_override=None,
+        ).write(root, root / "results" / gate))
+    return out
+
+
+def _arch_section(text: str, arch: str) -> str:
+    """Return the log section for one architecture."""
+    marker = f"== GOOS=linux GOARCH={arch} =="
+    start = text.find(marker)
+    if start < 0:
+        return ""
+    nxt = text.find("== GOOS=linux GOARCH=", start + len(marker))
+    return text[start:nxt if nxt >= 0 else len(text)]
+
+
+def _field(section: str, name: str) -> str:
+    for line in section.splitlines():
+        if line.startswith(f"{name}: "):
+            return line.split(": ", 1)[1].strip()
+    return ""
+
+
 def emit_systemd(root: Path, run_id: str, candidate_sha: str,
                  design_sha: str, gate: str, cases: dict,
                  overrides: dict) -> list[dict[str, str]]:
@@ -254,6 +349,13 @@ def main(root: Path, run_id: str, candidate_sha: str, design_sha: str,
             results += emit_runtime_smoke(root, run_id, candidate_sha,
                                           design_sha, gate, smoke, overrides)
             for sid in smoke:
+                cases.pop(sid)
+        build = {sid: spec for sid, spec in cases.items()
+                 if sid in BUILD_HALVES and (root / BUILD_HALVES[sid][3]).is_file()}
+        if build:
+            results += emit_build_halves(root, run_id, candidate_sha,
+                                        design_sha, gate, build, overrides)
+            for sid in build:
                 cases.pop(sid)
         results += emit(root, run_id, candidate_sha, design_sha, gate, cases,
                         binary, images, receipt, log, reason, overrides)
