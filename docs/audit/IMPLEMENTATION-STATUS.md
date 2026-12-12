@@ -7169,3 +7169,30 @@ ELF 头，两者都在 macOS 上原生执行，不需要 Linux 机器。
 
 **结果**：M6 412 PASS/66 BLOCKED（原 410/68）；总体 **655/179**。
 `PARTIAL_OK` + `GATE_VERIFY_OK`；契约门禁与全部 e2e/浏览器通过。
+
+## 1im57. V3.8 cluster 页面接线节点清单（2026-12-12，任务 task/v38-local-complete）
+
+上一轮实现了 `GET /api/v2/cluster/nodes`，但控制台页面仍显示旧的
+"本版本未挂载节点清单"提示——**端点服务了、UI 没接线**，属真实功能不完整。
+
+**实现**：
+- `service/api/goddi/ha.ts`：新增 `ClusterNode` 类型与 `getClusterNodes()`
+- `views/tools/cluster/index.vue`：新增节点清单区块（表格/空态），
+  角色列走既有 `label()` 本地化；证书指纹缺失显示"未观测到"而非空白
+- **清单读取失败不清空上方 HA 事实**：单独 try/catch，区块自身显示空态
+- 中英双语 key 齐全（`cluster.nodes.*`），`typings/app.d.ts` 的
+  `App.I18n.Schema` 同步
+- 旧提示改为只描述**仍未挂载**的风险区间与围栏证据两项
+
+**测试**：`batch32.cjs` 从 13 步扩到 26 步，覆盖清单区块渲染、空态自述、
+**注册节点渲染**（mock 一行 `10.9.9.9`）、角色本地化、指纹缺失文案、
+**清单失败不空白上方状态**、英文渲染、无 raw key/ISO 时间戳。全部 26 步 PASS。
+`http_contract_test.go` 的断言清单同步（旧的 `inventory absence stated` 已改名）。
+
+**未认领的部分（如实）**：M6 的 `API:getClusterNodes::UI36-browser` 要求
+default/空/错误/**loading/权限**/窄屏/中英全覆盖；batch32 覆盖了其中大部分但
+**没有 loading 与权限态**，因此该子项保持 BLOCKED_LOCAL——不做部分认领。
+
+**门禁**：typecheck / lint / build 通过；Go 全量零失败；契约门禁
+`CONTRACT_GATE_OK: 111 capturing tests, 230 operations`；e2e 4+8；
+浏览器 40 套件 TOTAL_FAILS=0；`PARTIAL_OK` + `GATE_VERIFY_OK`；655/179。

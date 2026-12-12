@@ -345,6 +345,16 @@ declare namespace App {
           stale: string;
         };
       };
+      nodes: {
+        title: string;
+        description: string;
+        role: string;
+        address: string;
+        id: string;
+        fingerprint: string;
+        noFingerprint: string;
+        empty: string;
+      };
     };
     starter: {
       layout: string;

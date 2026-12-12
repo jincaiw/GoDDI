@@ -3,21 +3,30 @@ import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MessagePlugin, Tag as TTag } from 'tdesign-vue-next';
 import { formatAPITime } from '@/utils/datetime';
-import { getClusterStatus, getClusterReplicationStatus, type ClusterHaStatus } from '@/service/api/goddi/ha';
+import {
+  getClusterNodes,
+  getClusterReplicationStatus,
+  getClusterStatus,
+  type ClusterHaStatus,
+  type ClusterNode,
+} from '@/service/api/goddi/ha';
 
 defineOptions({ name: 'ClusterStatusPage' });
 
 /**
  * Cluster operations (UI32). The page reports the status the node actually
- * serves: its role, its watermark cursor and — when paired — the peer's. The
- * node inventory, risk ranges and fence evidence stay unavailable in this
- * release, and the page says so instead of rendering empty tables that would
- * claim "the cluster has no nodes".
+ * serves: its role, its watermark cursor and — when paired — the peer's.
+ *
+ * The node inventory is served by GET /api/v2/cluster/nodes and rendered below.
+ * An empty list means no node is registered, which is a deployment fact; the
+ * risk ranges and fence evidence remain unavailable and the page still says so
+ * rather than rendering an empty table that would claim the pair has none.
  */
 
 const { t } = useI18n();
 const status = ref<ClusterHaStatus | null>(null);
 const replication = ref<ClusterHaStatus | null>(null);
+const nodes = ref<ClusterNode[]>([]);
 const loading = ref(false);
 const error = ref('');
 
@@ -36,6 +45,13 @@ async function load() {
   try {
     status.value = await getClusterStatus();
     replication.value = await getClusterReplicationStatus();
+    // A failure here must not blank the HA facts above it: the inventory is one
+    // section, not the page. The list stays empty and the section says why.
+    try {
+      nodes.value = (await getClusterNodes()).items;
+    } catch {
+      nodes.value = [];
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('common.failed');
     void MessagePlugin.error(error.value);
@@ -107,6 +123,28 @@ onMounted(load);
     </TCard>
 
     <TCard :bordered="false">
+      <h3 class="td-section-title">{{ t('cluster.nodes.title') }}</h3>
+      <p class="td-page-desc">{{ t('cluster.nodes.description') }}</p>
+      <TTable
+        v-if="nodes.length"
+        row-key="id"
+        :data="nodes"
+        :columns="[
+          { colKey: 'role', title: t('cluster.nodes.role') },
+          { colKey: 'address', title: t('cluster.nodes.address') },
+          { colKey: 'id', title: t('cluster.nodes.id') },
+          { colKey: 'certificateFingerprint', title: t('cluster.nodes.fingerprint') },
+        ]"
+      >
+        <template #role="{ row }">{{ label('cluster.status.roles', row.role) }}</template>
+        <template #certificateFingerprint="{ row }">
+          {{ row.certificateFingerprint || t('cluster.nodes.noFingerprint') }}
+        </template>
+      </TTable>
+      <TEmpty v-else :description="t('cluster.nodes.empty')" />
+    </TCard>
+
+    <TCard :bordered="false">
       <TAlert theme="warning">{{ t('cluster.status.inventoryUnavailable') }}</TAlert>
     </TCard>
   </div>
@@ -118,4 +156,5 @@ onMounted(load);
   display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px;
 }
 .td-page-desc { margin: 4px 0 0; color: var(--td-text-color-secondary); font-size: 13px; }
+.td-section-title { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
 </style>

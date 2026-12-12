@@ -1,7 +1,9 @@
 // Browser suite for UI32 (/cluster, 双机运行): the page reports the cluster
-// status the node actually serves — role, watermarks, peer, fence — and states
-// that the inventory endpoints are not mounted in this release rather than
-// rendering empty tables that would claim "the cluster has no nodes".
+// status the node actually serves — role, watermarks, peer, fence — and the node
+// inventory it serves from GET /api/v2/cluster/nodes. An empty inventory renders
+// its own empty state ("no nodes are registered"), which is a deployment fact now
+// that the endpoint is served; the risk-range and fence-evidence endpoints stay
+// unmounted and the page still says so for those two.
 const { chromium } = require('playwright');
 const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
 
@@ -28,8 +30,12 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('UI32 watermark shown', /水位|watermark/i.test(body));
   step('UI32 no peer on a solo node', /单机（无对端）|Solo \(no peer\)/i.test(body));
   step('UI32 fence state shown', /围栏|Fence/i.test(body));
-  step('UI32 inventory absence stated', /未挂载节点清单|does not mount the node inventory/i.test(body));
-  step('UI32 no raw i18n keys', !/cluster\.status\.|roles\.|fences\.|configs\./.test(body));
+  step('UI32 inventory section renders', /节点清单|Node inventory/i.test(body));
+  step('UI32 empty inventory states itself', /尚未注册任何节点|No nodes are registered/i.test(body),
+    body.slice(0, 160).replace(/\n/g, '|'));
+  step('UI32 unmounted sections still stated',
+    /未挂载风险区间|does not mount the risk-range/i.test(body));
+  step('UI32 no raw i18n keys', !/cluster\.(status|nodes)\.|roles\.|fences\.|configs\./.test(body));
   step('UI32 no raw ISO timestamp', !/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(body));
 
   // The values must come from the server: a paired report must move the page.
@@ -54,6 +60,34 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('UI32 blocked bind renders', /已阻止|Blocked/i.test(served));
   await p.unroute('**/api/v2/cluster/status');
 
+  // The inventory comes from the server: a registered node must appear as a row.
+  await p.route('**/api/v2/cluster/nodes', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      items: [{ id: '11111111-2222-3333-4444-555555555555', role: 'primary',
+        address: '10.9.9.9', certificateFingerprint: '', revision: '0' }],
+      nextCursor: null
+    })
+  }));
+  await p.reload({ waitUntil: 'networkidle' });
+  await p.waitForTimeout(900);
+  const withNode = await p.locator('body').innerText();
+  step('UI32 registered node renders', /10\.9\.9\.9/.test(withNode), withNode.slice(0, 200).replace(/\n/g, '|'));
+  step('UI32 node role is localized', /主|Primary/i.test(withNode));
+  step('UI32 absent fingerprint says so', /未观测到|Not observed/i.test(withNode));
+  await p.unroute('**/api/v2/cluster/nodes');
+
+  // An inventory that fails must not blank the HA facts above it.
+  await p.route('**/api/v2/cluster/nodes', (route) => route.fulfill({
+    status: 500, contentType: 'application/json', body: '{"code":500}'
+  }));
+  await p.reload({ waitUntil: 'networkidle' });
+  await p.waitForTimeout(900);
+  const afterFail = await p.locator('body').innerText();
+  step('UI32 inventory failure keeps the status section', /双机运行|Cluster/i.test(afterFail));
+  step('UI32 inventory failure shows the empty state', /尚未注册任何节点|No nodes are registered/i.test(afterFail));
+  await p.unroute('**/api/v2/cluster/nodes');
+
   // Error state must surface, not render a blank page.
   await p.route('**/api/v2/cluster/status', (route) => route.fulfill({
     status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}'
@@ -76,7 +110,8 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   if (await english.count()) await english.click();
   await p.waitForTimeout(900);
   const enBody = await p.locator('body').innerText();
-  step('UI32 English renders', /Cluster|Role|Fence/i.test(enBody) && !/cluster\.status\./.test(enBody));
+  step('UI32 English renders', /Cluster|Role|Fence/i.test(enBody) && !/cluster\.(status|nodes)\./.test(enBody));
+  step('UI32 English inventory renders', /Node inventory/i.test(enBody));
 
   await p.screenshot({ path: shot('ui-cluster-status.png'), fullPage: true });
   step('no page errors', errs.length === 0, errs.join(' ; ').slice(0, 300));

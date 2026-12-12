@@ -74,3 +74,24 @@ export function getClusterStatus() {
 export function getClusterReplicationStatus() {
   return getRaw<ClusterHaStatus>('../v2/cluster/replication-status').then(r => r.data)
 }
+
+/**
+ * The cluster node inventory, as answered by GET /api/v2/cluster/nodes.
+ *
+ * The contract's Node object is closed: exactly these five fields. A solo
+ * deployment registers no node and the list is empty, which is a deployment fact
+ * the page may show — distinct from "this build has no inventory", which the
+ * endpoint no longer claims.
+ */
+export interface ClusterNode {
+  id: string
+  role: string
+  address: string
+  certificateFingerprint: string
+  revision: string
+}
+
+export function getClusterNodes() {
+  return getRaw<{ items: ClusterNode[]; nextCursor: string | null }>('../v2/cluster/nodes')
+    .then(r => r.data)
+}

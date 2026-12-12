@@ -11619,7 +11619,10 @@ func TestRealHTTPM6EvidenceBrowserClusterStatus(t *testing.T) {
 	}
 	for _, needle := range []string{
 		"UI32 solo reported", "UI32 watermark shown",
-		"UI32 no peer on a solo node", "UI32 inventory absence stated",
+		"UI32 no peer on a solo node", "UI32 inventory section renders",
+		"UI32 empty inventory states itself", "UI32 registered node renders",
+		"UI32 inventory failure keeps the status section",
+		"UI32 unmounted sections still stated",
 		"UI32 reports the served epoch", "UI32 error surfaces", "UI32 English renders",
 	} {
 		if !strings.Contains(string(suite), needle) {
