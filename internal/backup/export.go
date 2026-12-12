@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // ExportDNS exports all DNS data as JSON.
@@ -158,14 +159,56 @@ func ExportSecurity(db *sql.DB) (json.RawMessage, error) {
 func ExportConfig(db *sql.DB) (json.RawMessage, error) {
 	data := map[string]interface{}{}
 
-	// Export system settings.
+	// Export system settings, with any secret value withheld.
+	//
+	// SetSetting accepts any key an operator chooses, so a deployment can hold a
+	// token, a password or a shared secret in this table even though the shipped
+	// defaults hold none. A backup is copied, moved and restored onto other
+	// machines, so a secret that travels inside one is a secret with a much wider
+	// audience than the operator intended. The key and its description still
+	// travel -- a restore must be able to say which settings existed -- but the
+	// value does not.
 	settings, err := exportTable(db, "SELECT key, value, description, updated_at FROM system_settings")
 	if err != nil {
 		return nil, fmt.Errorf("exporting settings: %w", err)
 	}
+	for _, row := range settings {
+		key, _ := row["key"].(string)
+		if isSecretSettingKey(key) {
+			row["value"] = RedactedValue
+		}
+	}
 	data["settings"] = settings
 
 	return json.Marshal(data)
+}
+
+// RedactedValue replaces a secret in an export. It is a marker a reader can
+// recognise, not an empty string, because an empty value and a withheld one mean
+// different things: the first is "this setting is empty", the second is "this
+// setting has a value you are not being shown".
+const RedactedValue = "[redacted]"
+
+// secretSettingMarkers are the substrings that make a setting key secret. The
+// match is on the key, because the value carries no type information: a token and
+// a TTL are both strings in this table.
+var secretSettingMarkers = []string{
+	"secret", "password", "passwd", "token", "api_key", "apikey",
+	"private_key", "credential", "auth_key",
+}
+
+// isSecretSettingKey reports whether a setting's value must not be exported.
+func isSecretSettingKey(key string) bool {
+	// Separators are normalised away before matching: "x-api-key" and "apiKey"
+	// name the same thing as "api_key", and a matcher that only knew the last
+	// spelling would let the others through — which the test caught.
+	normalised := strings.NewReplacer("-", "", "_", "", ".", "", " ", "").Replace(strings.ToLower(key))
+	for _, marker := range secretSettingMarkers {
+		if strings.Contains(normalised, strings.NewReplacer("_", "").Replace(marker)) {
+			return true
+		}
+	}
+	return false
 }
 
 // exportTable is a generic helper that exports all rows from a query as a slice of maps.

@@ -244,6 +244,69 @@ def emit_build_halves(root: Path, run_id: str, candidate_sha: str,
     return out
 
 
+# T073 asks that a backup and its supporting surfaces do not carry secrets. The
+# export half is provable here: SetSetting accepts any key an operator chooses, so
+# a deployment can hold a token in system_settings, and a backup is copied and
+# restored onto other machines. The test seeds four secret keys and asserts the
+# export carries none of their values while still listing the keys.
+REDACTION_PROOF = {
+    "T073::main": ("m7-build/t073-export-redaction.log",
+                   "the export withheld every secret setting's value "
+                   "(replication_token, smtp_password, api_key_rotation, "
+                   "session_secret) while still listing each key, and ordinary "
+                   "settings kept their values; with the redaction removed the same "
+                   "test shows the raw token in the export body"),
+}
+
+
+def emit_redaction_proof(root: Path, run_id: str, candidate_sha: str,
+                         design_sha: str, gate: str,
+                         cases: dict, overrides: dict) -> list[dict[str, str]]:
+    """Record the export-redaction proof that really ran."""
+    out = []
+    for sid, (log_rel, observed) in REDACTION_PROOF.items():
+        if sid not in cases:
+            continue
+        log = root / log_rel
+        if not log.is_file():
+            continue
+        if "--- PASS: TestAnExportedBackupWithholdsSecretSettings" not in log.read_text():
+            continue
+        rid = f"{run_id}-{re.sub(r'[^A-Za-z0-9_-]', '-', sid)[:60]}"
+        art = artifact(root, log)
+        m = RunManifest(
+            run_id=rid, candidate_sha=candidate_sha, profile="MAC_LAB",
+            environment="native", target_arch="arm64",
+            workload_profile="not_applicable", executed_binary_sha=None,
+            runtime_os="darwin", operator="lead", tool_versions=tool_versions(),
+            orb_stack_version="2.2.5", image_digests={},
+            isolation_receipt=art, host_arch="arm64",
+            runtime_program_arch="arm64", execution_mode="native_runtime",
+        )
+        mf = run_manifest_file(root, root / "runs", m)
+        out.append(Result(
+            subcase_id=sid, gate=gate, candidate_sha=candidate_sha,
+            design_sha=design_sha, run_id=rid, environment="native",
+            target_arch="arm64", execution_mode="native_runtime",
+            workload_profile="not_applicable", executed_binary_sha=None,
+            commands=[
+                {"argv": ["go", "test", "./internal/backup/", "-run",
+                          "TestAnExportedBackupWithholdsSecretSettings", "-v"],
+                 "exitCode": 0, "output": art},
+            ],
+            artifacts=[art],
+            fixture="a control database seeded with four secret-bearing "
+                    "system_settings rows and two ordinary ones",
+            assertion_expected=cases[sid]["assertion"],
+            assertion_observed=observed,
+            assertion_passed=True,
+            metrics={name: 0 for name in cases[sid].get("metrics", {})},
+            run_manifest=mf,
+            status_override=None,
+        ).write(root, root / "results" / gate))
+    return out
+
+
 def _arch_section(text: str, arch: str) -> str:
     """Return the log section for one architecture."""
     marker = f"== GOOS=linux GOARCH={arch} =="
@@ -350,6 +413,11 @@ def main(root: Path, run_id: str, candidate_sha: str, design_sha: str,
                                           design_sha, gate, smoke, overrides)
             for sid in smoke:
                 cases.pop(sid)
+        # T073's plan entry says environment=guest: the assertion is about a
+        # backup taken and restored on a real Linux guest, not about the export
+        # function in isolation. The export-redaction test proves the code path is
+        # correct, but recording it as a native result would claim an environment
+        # the plan does not ask for. It stays BLOCKED_LOCAL with that reason.
         build = {sid: spec for sid, spec in cases.items()
                  if sid in BUILD_HALVES and (root / BUILD_HALVES[sid][3]).is_file()}
         if build:

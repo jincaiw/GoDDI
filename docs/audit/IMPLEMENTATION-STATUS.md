@@ -7218,3 +7218,36 @@ internal/api 两次）均零失败——并行测试包的端口竞争，与 T09
 
 **结果**：M4 28 PASS/9 BLOCKED（原 27/10）；总体 **656/178**。
 `PARTIAL_OK` + `GATE_VERIFY_OK`。
+
+## 1im59. V3.8 备份导出密钥脱敏 + 磁盘清理 + soak 事故（2026-12-12，任务 task/v38-local-complete）
+
+### 发现的真实安全缺口（T073 的一半）
+`ExportConfig` 导出 `system_settings` 的**全部 key/value**，无脱敏。
+`SetSetting` 接受运营者任意键，所以部署里可能存 token/密码/共享密钥
+（出厂默认键无密钥，但这是"默认安全"不是"机制安全"）。备份会被复制、
+搬迁、恢复到其他机器——**密钥随之扩散到运营者未预期的范围**。
+
+**修复**：按 key 分类脱敏，值替换为 `[redacted]`（**不是空串**——"该设置为空"
+与"该设置有你未被告知的值"是两个不同事实），**key 与描述仍保留**，使恢复
+能知道哪些设置存在。分隔符归一化（`x-api-key`/`apiKey`/`api_key` 等价）——
+首版只认下划线，测试立刻抓到 `x-api-key` 逃逸。
+**反向验证**：移除脱敏后导出体明文包含 4 个密钥。
+
+**未认领 T073（诚实）**：其 plan 要求 `environment=guest`（真实 Linux 访客上
+备份/恢复），我记录为 native 会被校验器判为"gate/environment 与 plan 不符"。
+代码路径已正确且有测试，但**该子项仍 BLOCKED_LOCAL**，不做环境不匹配的认领。
+
+### 磁盘清理
+`gocache` 17 GB → 8 KB（`go clean -cache`）；`evidence/runs` 1.9 GB → 12 MB
+（删除 48.9 万个历次重生成的未引用文件，保留当前索引引用的 3082 个）；
+清理 100+ 个 /tmp 测试实例。**可用空间 1.5 GiB → 23 GiB**。
+清理后 `go build ./...` 与 `go test ./...` 全部恢复——此前的 "build failed"
+确系磁盘耗尽，不是代码问题。
+
+### soak 事故（如实归档）
+t=353min 时 soak s2 被我上一轮的 `pkill -f 'dist/goddi serve -c config.yaml'`
+误杀——该模式与测试服务器的命令行相同。harness 如实记录：前 353 分钟
+healthy、0 违规、0 意外重启，之后 healthy=False。
+已归档至 `incidents/run-20261212-pkill-collision/`，**不计入**。
+**纠正措施**：清理服务器必须按端口（`lsof -t -iTCP:18080`），绝不用与 soak
+共享的命令行模式。已启动 s3（18555，独立 DB，72h 窗口）并跑采样器。
