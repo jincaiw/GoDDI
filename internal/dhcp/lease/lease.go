@@ -1183,40 +1183,33 @@ var PingCheckEnabled = false
 // PingCheck performs a simple ICMP ping check for conflict detection.
 // Returns true if the IP is in use (responds to ping).
 //
-// WARNING: This implementation uses net.DialTimeout("ip4:icmp", ...) which
-// only opens a raw ICMP socket connection — it does NOT send an ICMP Echo
-// Request or wait for a reply. The result is unreliable. Disabled by default;
-// controlled by the PingCheckEnabled variable.
 // ProbeResult is the three-state outcome of a conflict probe. "failed" is a
-// distinct answer: not knowing whether an address is in use is not permission
-// to hand it to a client.
+// distinct answer: not knowing whether an address is in use is not permission to
+// hand it to a client.
 type ProbeResult string
 
 const (
-	ProbeInUse  ProbeResult = "in_use"
-	ProbeFree   ProbeResult = "free"
+	ProbeInUse ProbeResult = "in_use"
+	// ProbeFree means the probe completed and nothing answered.
+	ProbeFree ProbeResult = "free"
+	// ProbeFailed means the probe could not be run, so it has no evidence.
 	ProbeFailed ProbeResult = "failed"
 )
 
-// ProbeAddress returns an explicit outcome rather than a bare bool. A disabled
-// probe is ProbeFailed, not ProbeFree: if the operator did not enable a real
-// probe, the server has no evidence about this address.
+// ProbeAddress sends an ICMP echo request to ip and reports whether anything
+// answered.
+//
+// A disabled probe is ProbeFailed, not ProbeFree: if the operator did not enable
+// a real probe, the server has no evidence about this address.
 func ProbeAddress(ip string) ProbeResult {
 	if !PingCheckEnabled {
 		return ProbeFailed
 	}
-	c, err := net.DialTimeout("ip4:icmp", ip, 1*time.Second)
-	if err != nil {
+	if net.ParseIP(ip).To4() == nil {
+		// The ICMP socket is IPv4; a v6 address cannot be probed this way.
 		return ProbeFailed
 	}
-	_ = c.Close()
-	// A dial that opens a raw socket proves nothing about the peer: the kernel
-	// accepts it without any ICMP exchange. So the answer is "no evidence of a
-	// conflict", not "in use". Returning ProbeFailed here instead made the
-	// caller skip every candidate -- and because the caller only tries a fixed
-	// number of candidates, a scope with the ping check enabled stopped
-	// allocating entirely.
-	return ProbeFree
+	return probeAddressOnce(ip)
 }
 
 func PingCheck(ip string) bool {

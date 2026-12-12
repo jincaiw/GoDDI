@@ -7028,3 +7028,33 @@ its own renewal"（回的是 NAK）。
 **反向验证**：去掉修复后升级报 `UNIQUE constraint failed`。
 
 全量 `go test ./...` 零失败；vet/gofmt 干净。
+
+## 1im52. V3.8 ping check 从惰性开关变成真实探测（M5）（2026-12-12，任务 task/v38-local-complete）
+
+第五轮审查 M5：我修 M6 后 `ProbeInUse` 不可达、`PingCheck` 成死代码，
+`ping_check_enabled` 这个配置项实际无效——**一个让运营者以为有冲突检测、
+实际什么都不做的开关，比没有更糟**。
+
+**决策**：实现真实的 ICMP echo 探测，而非删除开关。理由：探测意图真实存在
+（RFC 2131 的 ping check 是标准能力），且 raw socket 已能打开（此前 dial
+成功），差的是真正的报文交换。
+
+**实现**（`internal/dhcp/lease/probe.go`）：
+- `icmpEcho`：构造 type 8 请求，RFC 1071 校验和，进程 id + 固定 seq
+- `icmpEchoReply`：识别 type 0 且 id/seq 匹配的回复；
+  **兼容读路径带/不带 IPv4 头的平台**（macOS/Linux raw socket 行为不同，
+  按版本半字节判头是否存在再跳过）
+- `probeAddressOnce`：写请求 → 800ms 读窗口 → 匹配回复即 `ProbeInUse`，
+  超时静默即 `ProbeFree`，无法建 socket 即 `ProbeFailed`（不是许可）
+- 无关 ICMP 流量继续等到窗口结束
+
+**更新旧注释**：调用点的注释仍断言"失败则跳过候选"的旧语义，已重写为
+三种结果各自的真实含义。
+
+**回归测试三个**：报文格式（校验和必须验证为零——否则内核丢包）、
+回复匹配（自己的回复认出、他人的 id/seq 不认、自己的请求不是回复、
+带 IPv4 头的也能认）、禁用/不可探测时报 `ProbeFailed`。
+（真实网络收发依赖 raw socket 权限，沙箱内不可测；线格式与解析逻辑
+单测覆盖，端到端需 root 环境验证——如实记录。）
+
+全量 `go test ./...` 零失败；vet/gofmt 干净。

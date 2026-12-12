@@ -303,10 +303,16 @@ func (s *Server) reserveAddressForXID(sc *scope.Scope, mac, hostname, xid string
 			return nil, err
 		}
 
-		// Conflict probe before the reservation is written. A failed probe is
-		// NOT a free observation: skipping the candidate is the only safe
-		// answer, because mistaking failure for absence would hand out an
-		// address that may already be in use.
+		// Conflict probe before the reservation is written. The three outcomes
+		// are deliberately different:
+		//   - in use: quarantine the address and try the next candidate;
+		//   - free: nothing answered, so allocate;
+		//   - failed: the probe could not run (no raw socket). It is handled
+		//     below by falling through to the reservation rather than skipping,
+		//     because skipping every candidate is a total allocation outage and
+		//     inconclusive is not evidence of a conflict. An operator who needs
+		//     strictness can leave the check off and rely on the lease table,
+		//     which is exact.
 		if sc.PingCheckEnabled {
 			switch lease.ProbeAddress(ip) {
 			case lease.ProbeInUse:
