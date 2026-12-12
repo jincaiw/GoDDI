@@ -679,3 +679,46 @@ func TestNetworkAndBroadcastAddressesAreRefused(t *testing.T) {
 		t.Fatalf("a host address in the same pool was refused: %v", respOK)
 	}
 }
+
+// M1 from the fifth review: the fenced NAK ran before the held lookup, so an
+// address IPAM marks reserved or static — exactly what an operator sets when
+// pinning a client to an address — refused that client's own renewal. The holder
+// lost a working address instead of riding to its own expiry.
+func TestTheHolderCanRenewAnAddressPinnedInIPAM(t *testing.T) {
+	s, db := newDHCPTestServer(t)
+	// The projection table ships with the dataplane migrations.
+	const pinned = "192.0.2.100"
+	if _, err := db.Exec(`INSERT INTO ipam_fenced_addresses (ip_address, status) VALUES (?, 'reserved')`, pinned); err != nil {
+		t.Fatal(err)
+	}
+
+	// The client gains the address through a normal lease.
+	if _, err := db.Exec(`
+		INSERT INTO dhcp_leases (id, scope_id, ip_address, mac_address, hostname, client_id,
+			lease_start, lease_end, status, last_seen, generation)
+		VALUES ('l1', 'scope-1', ?, ?, 'host', '',
+			datetime('now'), datetime('now','+1 hour'), 'active', datetime('now'), 1)`,
+		pinned, testMAC(51).String()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Its renewal must be served: it is not a new claim on the fenced address.
+	renew := selectingRequest(t, testMAC(51), pinned)
+	resp, err := s.HandleRequest(renew, "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleRequest: %v", err)
+	}
+	if resp == nil || resp.MessageType() == dhcpv4.MessageTypeNak {
+		t.Fatalf("the holder of a pinned address was refused its own renewal: %v", resp)
+	}
+
+	// A different client asking for the same fenced address is still refused.
+	other := selectingRequest(t, testMAC(52), pinned)
+	respOther, err := s.HandleRequest(other, "eth0", net.ParseIP(testServerIP))
+	if err != nil {
+		t.Fatalf("HandleRequest for another client: %v", err)
+	}
+	if respOther == nil || respOther.MessageType() != dhcpv4.MessageTypeNak {
+		t.Fatalf("a new claim on a fenced address answered %v, want a NAK", respOther)
+	}
+}

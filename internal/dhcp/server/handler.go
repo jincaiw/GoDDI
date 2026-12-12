@@ -536,16 +536,6 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 			fmt.Sprintf("IP %s is quarantined after a conflict", requestedIP)), nil
 	}
 
-	// An address IPAM has fenced off is not a client binding, whichever path
-	// reaches it. The allocator skips these when choosing a candidate, but a
-	// client that names the address directly never goes through the allocator.
-	if status, ferr := s.leaseMgr.FencedStatusOf(requestedIP.String()); ferr != nil {
-		return nil, fmt.Errorf("failed to query the IPAM fence for IP %s: %w", requestedIP, ferr)
-	} else if status != "" {
-		return s.buildNAKWithMsg(msg, serverIP,
-			fmt.Sprintf("IP %s is %s in IPAM and cannot be assigned", requestedIP, status)), nil
-	}
-
 	// Look up whatever currently holds the address: a confirmed binding or an
 	// outstanding reservation both make it unavailable to another client.
 	held, err := s.leaseMgr.GetHeldLeaseByIP(requestedIP.String())
@@ -555,6 +545,24 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 	if held != nil && held.MACAddress != mac {
 		return s.buildNAKWithMsg(msg, serverIP,
 			fmt.Sprintf("IP %s is held by another client", requestedIP)), nil
+	}
+
+	// An address IPAM has fenced off is not a NEW client binding. The allocator
+	// skips these when choosing a candidate, but a client that names the address
+	// directly never goes through the allocator.
+	//
+	// The client's own live binding is exempt, and that exemption is the point:
+	// the fenced statuses include reserved and static, which are exactly what an
+	// operator sets when pinning a client to an address. NAKing the holder would
+	// take a working address away from the client the operator pinned, so an
+	// existing binding rides to its own expiry while a fresh claim is refused.
+	if held == nil || !strings.EqualFold(held.MACAddress, mac) {
+		if status, ferr := s.leaseMgr.FencedStatusOf(requestedIP.String()); ferr != nil {
+			return nil, fmt.Errorf("failed to query the IPAM fence for IP %s: %w", requestedIP, ferr)
+		} else if status != "" {
+			return s.buildNAKWithMsg(msg, serverIP,
+				fmt.Sprintf("IP %s is %s in IPAM and cannot be assigned", requestedIP, status)), nil
+		}
 	}
 
 	// An address reserved for another client is not available, even though no
