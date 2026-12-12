@@ -7087,3 +7087,24 @@ CHECK、触发器 `RAISE(ABORT)`（如 `RESOURCE_OVERLAP`）都会被当成竞�
 
 **第五轮审查的 4 HIGH + 6 MEDIUM 至此全部修复。**
 全量 `go test ./...` 零失败；vet/gofmt 干净。
+
+## 1im54. V3.8 推送 61 个提交并发布 v0.27.1（2026-12-12，任务 task/v38-local-complete）
+
+**本周期持续存在的出站 HTTPS 阻塞（github 解析到 198.18.0.x）在本轮解除**。
+
+推送前安全流程：
+1. `git tag -f safety/20261212-pre-push` + `git bundle create pre-push-20261212.bundle --all`
+   （`git bundle verify` 通过，含 187 refs）
+2. `git push origin main`：26c85db0..536d464f（61 个提交）
+3. 版本一致性核对：CHANGELOG v0.27.1 基线 **649/185** 与当前证据一致；
+   `main.go`、`ci.yml` ldflags、`docker-compose.yml` 三处均为 v0.27.1
+4. `git tag -a v0.27.1`（注记含证据基线与五轮审查摘要）+ 推送
+
+**v0.27.1 发布内容**：本周期全部 61 个提交——五轮独立审查修复（14 HIGH +
+19 MEDIUM，每个都有反向验证过的回归测试）、自发现 8 个缺陷修复、IPAM 围栏
+投影（迁移 029/068）、v6 唯一索引（028）、真实 ICMP 探测、hold 生命周期修正。
+
+**当前状态**：origin/main == local main（0 领先）；tag v0.27.1 已推送；
+候选 `7c69664d4d0b`（PARTIAL_OK + GATE_VERIFY_OK，649/185）。
+LOCAL_COMPLETE 的外部依赖项不变：真实 Linux 主机（M7 40 项）、72h soak
+完整窗口（M8）、第三方签名与法律评审（M9）。
