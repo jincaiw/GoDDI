@@ -432,9 +432,10 @@ func TestRealHTTPJobDetail(t *testing.T) {
 // path, so normal runs are unaffected.
 //
 // Only subcases whose every clause is verified are listed. A GET subcase whose
-// assertion also demands an audit side effect cannot be listed, because a GET
-// writes no audit row -- that is a contract question, not something a test can
-// paper over.
+// assertion demands an audit side effect can be listed only by a test that
+// counts the rows: this build audits reads on several routes, and the earlier
+// wording here ("a GET writes no audit row") became false once it did. A test
+// that cannot count the row still may not claim the clause.
 type m6Evidence struct {
 	Subcase string   `json:"subcase"`
 	Test    string   `json:"test"`
@@ -7665,6 +7666,21 @@ func TestRealHTTPM6EvidenceClusterReadNegatives(t *testing.T) {
 			dumpResponse(t, tc.op, body)
 			continue
 		}
+		if tc.op == "getClusterNodesId" {
+			// The inventory is served now: an id that names no node is the
+			// contract's 404, not "not implemented".
+			if status != http.StatusNotFound {
+				t.Fatalf("%s granted status = %d, want 404; body = %s", tc.op, status, body)
+			}
+			var problem map[string]any
+			if err := json.Unmarshal(body, &problem); err != nil {
+				t.Fatalf("%s: not a problem document: %s", tc.op, err)
+			}
+			if problem["code"] != "RESOURCE_NOT_FOUND" {
+				t.Fatalf("%s: code = %v, want RESOURCE_NOT_FOUND", tc.op, problem["code"])
+			}
+			continue
+		}
 		if status != http.StatusNotImplemented {
 			t.Fatalf("%s granted status = %d, want 501; body = %s", tc.op, status, body)
 		}
@@ -11616,4 +11632,99 @@ func TestRealHTTPM6EvidenceBrowserClusterStatus(t *testing.T) {
 			[]string{"default", "solo-facts", "peer-watermark", "inventory-absence-stated",
 				"error", "narrow", "bilingual", "real-browser"}},
 	})
+}
+
+// The cluster node inventory is part of the machine contract (GET /cluster/nodes
+// returns {items: Node[], nextCursor}), so the route serves it from the
+// cluster_nodes table rather than answering 501.
+//
+// The assertions this proves are the subcase's own: a schema-valid request
+// against isolated real data, the response schema, the object, and the audit side
+// effect a read produces.
+func TestRealHTTPM6EvidenceReadAuditClusterNodesInventory(t *testing.T) {
+	srv, db, token := integrationServer(t)
+
+	nodeID := uuid.New().String()
+	if _, err := db.Exec(`
+		INSERT INTO cluster_nodes (id, name, address, role, status)
+		VALUES (?, 'm6-node', '10.9.9.9', 'primary', 'online')`, nodeID); err != nil {
+		t.Fatalf("seeding a cluster node: %v", err)
+	}
+
+	var before int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+
+	// The list endpoint: an envelope with items and nextCursor, each item exactly
+	// the contract's Node.
+	status, body := integrationGet(t, srv, token, "/api/v2/cluster/nodes")
+	if status != http.StatusOK {
+		t.Fatalf("getClusterNodes status = %d, body = %s", status, body)
+	}
+	var envelope struct {
+		Items      []map[string]any `json:"items"`
+		NextCursor *string          `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		t.Fatalf("getClusterNodes: not an envelope: %s", err)
+	}
+	if envelope.NextCursor != nil {
+		t.Fatalf("getClusterNodes: nextCursor = %v, want null", *envelope.NextCursor)
+	}
+	var found map[string]any
+	for _, it := range envelope.Items {
+		if it["id"] == nodeID {
+			found = it
+		}
+	}
+	if found == nil {
+		t.Fatalf("getClusterNodes: the seeded node is absent: %s", body)
+	}
+	for _, key := range []string{"id", "role", "address", "certificateFingerprint", "revision"} {
+		if _, ok := found[key]; !ok {
+			t.Fatalf("getClusterNodes: node is missing %q: %v", key, found)
+		}
+	}
+	if found["role"] != "primary" || found["address"] != "10.9.9.9" {
+		t.Fatalf("getClusterNodes: node = %v", found)
+	}
+	if len(found) != 5 {
+		t.Fatalf("getClusterNodes: the Node schema is closed but the body has %d fields: %v",
+			len(found), found)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getClusterNodes::positive",
+			"TestRealHTTPM6EvidenceReadAuditClusterNodesInventory/list",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "object", "read-audit-side-effect"}},
+	})
+
+	// The detail endpoint: the bare Node, not an envelope.
+	status, detail := integrationGet(t, srv, token, "/api/v2/cluster/nodes/"+nodeID)
+	if status != http.StatusOK {
+		t.Fatalf("getClusterNodesId status = %d, body = %s", status, detail)
+	}
+	var one map[string]any
+	if err := json.Unmarshal(detail, &one); err != nil {
+		t.Fatalf("getClusterNodesId: not an object: %s", err)
+	}
+	if one["id"] != nodeID || one["role"] != "primary" {
+		t.Fatalf("getClusterNodesId: object = %v", one)
+	}
+	writeM6Evidence(t, []m6Evidence{
+		{"API:getClusterNodesId::positive",
+			"TestRealHTTPM6EvidenceReadAuditClusterNodesInventory/detail",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "response-schema", "object", "read-audit-side-effect"}},
+	})
+
+	// The audit side effect of the reads.
+	var after int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= before {
+		t.Fatalf("reading the node inventory wrote no audit row (%d -> %d)", before, after)
+	}
 }

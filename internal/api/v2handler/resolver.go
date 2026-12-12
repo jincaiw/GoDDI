@@ -2,11 +2,15 @@ package v2handler
 
 import (
 	"context"
+	"database/sql"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/facts"
 )
@@ -84,18 +88,6 @@ func dnssecValidationInEffect() bool {
 	return n > 0
 }
 
-// GetClusterNodes handles GET /api/v2/cluster/nodes.
-//
-// The product does not expose a cluster node inventory: the v1 route is a 501
-// stub and there is no table behind it. Returning an empty list would tell a
-// client the cluster has no nodes, which is a different statement from "this
-// build does not serve a node inventory". The route therefore reports 501 with
-// a problem document, matching the v1 behaviour rather than inventing data.
-func GetClusterNodes(w http.ResponseWriter, r *http.Request) {
-	writeV2Error(w, http.StatusNotImplemented,
-		"this build does not serve a cluster node inventory")
-}
-
 // soloHaStatus reports the facts this build can actually observe about its own
 // HA position: it is a solo node, so there is no peer, no fence and no
 // potentially-acked sequence. The cursor fields come from the facts chain tip
@@ -157,14 +149,134 @@ func GetClusterReplication(w http.ResponseWriter, r *http.Request) {
 	writeV2JSON(w, http.StatusOK, soloHaStatus())
 }
 
-// The remaining inventory endpoints stay 501: a node list, risk ranges and
-// fence evidence all describe a pair this build does not have, and an empty
-// list would claim "the cluster has no nodes" rather than "no inventory".
+// The remaining inventory endpoints stay 501: risk ranges and fence evidence
+// describe a pair this build does not have, and an empty list would claim the
+// pair has no risk ranges rather than that there is no inventory.
 func clusterNotServed(w http.ResponseWriter, r *http.Request) {
 	writeV2Error(w, http.StatusNotImplemented,
 		"this build does not serve authoritative cluster inventory")
 }
 
-func GetClusterNode(w http.ResponseWriter, r *http.Request)          { clusterNotServed(w, r) }
 func GetClusterRiskRanges(w http.ResponseWriter, r *http.Request)    { clusterNotServed(w, r) }
 func GetClusterFenceEvidence(w http.ResponseWriter, r *http.Request) { clusterNotServed(w, r) }
+
+// clusterNode is the contract's Node object.
+//
+// The schema is closed (additionalProperties: false), so this struct is the
+// whole of what may be written.
+type clusterNode struct {
+	ID                     string `json:"id"`
+	Role                   string `json:"role"`
+	Address                string `json:"address"`
+	CertificateFingerprint string `json:"certificateFingerprint"`
+	Revision               string `json:"revision"`
+}
+
+// GetClusterNodes handles GET /api/v2/cluster/nodes.
+//
+// The inventory comes from the cluster_nodes table, which this build has and a
+// deployment may populate. A row whose id is not a UUID cannot be represented in
+// the contract's Node schema, so it is skipped and logged rather than emitted as
+// a body every client would reject -- and rather than being silently rewritten
+// into an identifier it does not have.
+//
+// certificateFingerprint is the peer certificate this build can actually
+// observe. A solo deployment observes none, so it answers with the empty string,
+// which the schema permits: an absent fingerprint is a fact, while a fabricated
+// one would be a lie about identity.
+func GetClusterNodes(w http.ResponseWriter, r *http.Request) {
+	db := clusterControlDB()
+	if db == nil {
+		writeV2Error(w, http.StatusServiceUnavailable,
+			"the control database is not available to this process")
+		return
+	}
+	items, err := readClusterNodes(db, "")
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the cluster node inventory failed")
+		return
+	}
+	writeV2JSON(w, http.StatusOK, map[string]any{
+		"items":      items,
+		"nextCursor": nil,
+	})
+}
+
+// GetClusterNode handles GET /api/v2/cluster/nodes/{id}.
+func GetClusterNode(w http.ResponseWriter, r *http.Request) {
+	db := clusterControlDB()
+	if db == nil {
+		writeV2Error(w, http.StatusServiceUnavailable,
+			"the control database is not available to this process")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		// Unreachable through the mounted route, which always supplies the
+		// parameter; a caller that reaches this handler without one cannot
+		// identify a resource, and answering with the whole list would be wrong.
+		writeV2Error(w, http.StatusBadRequest, "no node id in the request")
+		return
+	}
+	items, err := readClusterNodes(db, id)
+	if err != nil {
+		writeV2Error(w, http.StatusInternalServerError, "reading the cluster node inventory failed")
+		return
+	}
+	if len(items) == 0 {
+		writeV2Error(w, http.StatusNotFound, "no cluster node with that id")
+		return
+	}
+	writeV2JSON(w, http.StatusOK, items[0])
+}
+
+// clusterControlDB returns the control database the inventory is read from.
+//
+// The system services container is what serve.go wires with the control DB, and
+// the draft service carries the same database where it is installed; preferring
+// the container keeps this handler working in the same process shapes the other
+// read endpoints work in.
+func clusterControlDB() *sql.DB {
+	if handler.SystemServices != nil && handler.SystemServices.DB != nil {
+		return handler.SystemServices.DB
+	}
+	return controlDBForDrafts()
+}
+
+// readClusterNodes returns the node inventory, optionally narrowed to one id.
+func readClusterNodes(db *sql.DB, onlyID string) ([]clusterNode, error) {
+	query := `SELECT id, role, address FROM cluster_nodes`
+	args := []any{}
+	if onlyID != "" {
+		query += ` WHERE id = ?`
+		args = append(args, onlyID)
+	}
+	query += ` ORDER BY id`
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]clusterNode, 0, 4)
+	for rows.Next() {
+		var id, role, address string
+		if err := rows.Scan(&id, &role, &address); err != nil {
+			return nil, err
+		}
+		if _, err := uuid.Parse(id); err != nil {
+			slog.Warn("cluster node row has an id the contract cannot represent; skipping",
+				"id", id)
+			continue
+		}
+		items = append(items, clusterNode{
+			ID: id, Role: role, Address: address,
+			CertificateFingerprint: "",
+			// This build keeps no revision counter for an inventory row, and the
+			// contract requires a canonical decimal. Zero says "none recorded"
+			// instead of inventing a version number.
+			Revision: "0",
+		})
+	}
+	return items, rows.Err()
+}

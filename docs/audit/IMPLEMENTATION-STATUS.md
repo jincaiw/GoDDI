@@ -7136,3 +7136,36 @@ ELF 头，两者都在 macOS 上原生执行，不需要 Linux 机器。
 **诚实边界不变**：MAC-014/ORB-021 的 runtime 半边早已在 OrbStack 真实容器里
 跑过；仍需真实 Linux 主机的安装/升级/恢复路径、72h soak、第三方签名与法律
 评审的 181 项保持 BLOCKED_LOCAL，每项有其代码级原因。
+
+## 1im56. V3.8 实现 cluster 节点清单端点（2026-12-12，任务 task/v38-local-complete）
+
+**M6 剩余 66 项中最大的一族是"端点未实现"。** 复核发现其中
+`GET /api/v2/cluster/nodes` 与 `/{id}` 的 501 站不住：
+1. **机器合同明确要求**该端点（openapi.yaml `/cluster/nodes` 返回
+   `{items: Node[], nextCursor}`），501 是真实缺口
+2. 旧代码的理由"背后没有表"**是错的**——迁移 006 一直有 `cluster_nodes`
+   表（id/name/address/role/status/last_heartbeat），只是 handler 没接线
+
+**实现**（`v2handler/resolver.go`）：
+- 从 `cluster_nodes` 读取，映射到合同的 Node（id/role/address/
+  certificateFingerprint/revision，closed schema）
+- **certificateFingerprint 只答可真实观察的值**：solo 部署观察不到对端证书，
+  答空串（schema 允许）而非编造身份
+- **revision 答 "0"**（"无记录"），不发明版本号
+- **id 非 UUID 的行跳过并记日志**——它无法满足合同自己的 schema，
+  改写它拥有的标识符是说谎
+- 空表答空列表："未注册节点"是部署事实，不是"无清单"
+- 无控制库答 503（`AUTHORITY_UNAVAILABLE`），不答空列表
+- detail 对未知 id 答 404（合同声明的响应）；空 id 防御性 400
+
+**证据**：`TestRealHTTPM6EvidenceReadAuditClusterNodesInventory` 真实 HTTP
+请求 + 响应 schema + 对象字段完整性（closed schema 逐字段）+ **读取审计
+副作用**（审计行计数增加）；负向子项改断言合同的 404 而非旧 501。
+**反向验证**：把 handler 换回 stub 后测试失败（收到 501）。
+
+**两处注释修正**：`TestClusterNodesStaysNotImplemented` 的理由（"没有表"）
+证伪；`writeM6Evidence` 的"GET 不写审计行"已被读取审计证伪——后者改为
+"必须由计数行数的测试声明该条款"。
+
+**结果**：M6 412 PASS/66 BLOCKED（原 410/68）；总体 **655/179**。
+`PARTIAL_OK` + `GATE_VERIFY_OK`；契约门禁与全部 e2e/浏览器通过。

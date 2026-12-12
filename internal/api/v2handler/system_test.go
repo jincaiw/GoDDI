@@ -142,24 +142,27 @@ func TestResolverReportsTheValuesInEffect(t *testing.T) {
 	}
 }
 
-// The cluster node inventory is not served by this build. An empty list would
-// say the cluster has no nodes, which is a different statement from "this
-// build does not serve an inventory".
-func TestClusterNodesReportsNotImplementedRatherThanAnEmptyList(t *testing.T) {
+// Without a control database the inventory cannot be read, and answering with an
+// empty list would claim a deployment fact the process cannot know.
+func TestClusterNodesWithoutAControlDBIsUnavailable(t *testing.T) {
+	previous := handler.SystemServices
+	handler.SystemServices = nil
+	t.Cleanup(func() { handler.SystemServices = previous })
+
 	rec := httptest.NewRecorder()
 	v2handler.GetClusterNodes(rec, httptest.NewRequest(http.MethodGet, "/api/v2/cluster/nodes", nil))
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501", rec.Code)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Fatalf("content type = %q", ct)
 	}
 	var p map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
-		t.Fatalf("a 501 is not a problem document: %v", err)
+		t.Fatalf("a 503 is not a problem document: %v", err)
 	}
-	if p["status"] != float64(http.StatusNotImplemented) {
-		t.Fatalf("problem status = %v", p["status"])
+	if p["code"] != "AUTHORITY_UNAVAILABLE" {
+		t.Fatalf("problem code = %v", p["code"])
 	}
 }
 
