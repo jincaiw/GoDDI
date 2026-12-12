@@ -445,10 +445,21 @@ func (s *SQLStore) Commit(b Binding) error {
 
 // isUniqueViolation reports whether err is SQLite's constraint failure on the
 // unique index added by migration 028.
+// isUniqueViolation reports whether err is a uniqueness conflict on the held
+// address, and nothing else.
+//
+// The second clause used to match any "constraint failed", which includes NOT
+// NULL, CHECK and trigger RAISE(ABORT) failures. A genuine schema or data bug in
+// Commit then surfaced as "address already held" and the caller silently
+// re-allocated and retried, hiding it. The index is named so the check can be
+// exact.
 func isUniqueViolation(err error) bool {
 	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") ||
-		strings.Contains(msg, "constraint failed")
+	// This driver names the conflicting columns rather than the index, so the
+	// check names them too: a UNIQUE failure on this table's address column can
+	// only be migration 028's held-address index.
+	return strings.Contains(msg, "UNIQUE constraint failed") &&
+		strings.Contains(msg, "dhcp_v6_bindings.address")
 }
 
 // Lookup returns the binding the client already holds for this IA.
@@ -555,12 +566,14 @@ func (s *SQLStore) Release(duid []byte, iaid [4]byte, kind string) error {
 	return nil
 }
 
-// Decline marks the binding conflict so the address is not offered again.
+// Decline marks the binding conflict, with a horizon, so the address is not
+// offered again while the quarantine stands.
 //
-// The status set matters: bindingRanges treats only active and offered as taken,
-// so a 'released' row frees the address at once -- which is why treating a
-// DECLINE as a release re-created the decline loop. 'conflict' is outside that
-// set, so the address leaves the candidate pool.
+// Two things make that true and both have to stay: bindingRanges counts
+// 'conflict' as taken (that inclusion is the only reason the address leaves the
+// candidate pool), and valid_end carries the horizon the sweep releases it by.
+// Without the first, treating a DECLINE as a release re-created the decline loop;
+// without the second, one decline removed the address from its pool for ever.
 func (s *SQLStore) Decline(duid []byte, iaid [4]byte, kind string) error {
 	// The quarantine needs a horizon, not just a status. One hour, the same as the
 	// v4 declineQuarantine. 'conflict' leaves the

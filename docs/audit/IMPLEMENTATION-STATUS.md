@@ -7058,3 +7058,32 @@ its own renewal"（回的是 NAK）。
 单测覆盖，端到端需 root 环境验证——如实记录。）
 
 全量 `go test ./...` 零失败；vet/gofmt 干净。
+
+## 1im53. V3.8 第五轮审查收尾 M2/M4/M6（2026-12-12，任务 task/v38-local-complete）
+
+**M2 — 分配器仍可 offer 网络/广播地址**
+上一轮只在 REQUEST 路径排除，分配器仍会挑到它们：每个新客户端先拿到一个
+必然被 NAK 的 offer 再重新 DISCOVER（churn），而池的最后一个空闲地址若是
+广播，池会错误地显示耗尽。
+修复：`FindAvailableIP` 读 scope 的 subnet，用新增 `subnetEdges` 跳过网络与
+广播地址（`/31`、`/32` 无此二者，按 RFC 3021 跳过判断）。
+**回归**：放宽到子网边界后必须给 `.1`；把 `.0`–`.254` 全部占住后必须报
+"no available"，而不是把广播发出去。**反向验证**：禁用跳过后报
+"the allocator offered the subnet's network address"。
+
+**M4 — `isUniqueViolation` 过宽**
+原实现把任何 `"constraint failed"` 都当作"地址已被持有"，于是 NOT NULL、
+CHECK、触发器 `RAISE(ABORT)`（如 `RESOURCE_OVERLAP`）都会被当成竞态而
+**静默重试**，真实缺陷被掩盖。
+修复：要求同时匹配 `"UNIQUE constraint failed"` 与本表地址列
+（该驱动报列名而非索引名，实测确认）。
+**过程中的一次错误**：首版按索引名匹配，测试立即失败——驱动根本不报索引名。
+改为按表名+列名匹配，仍排除 NOT NULL/CHECK/触发器。
+
+**M6 — `Decline` 注释与代码矛盾**
+注释断言"bindingRanges 只把 active/offered 算作占用"，而事实相反（正是把
+`conflict` 算作占用才让地址离开候选池）。已改写为陈述两个必要条件的真实
+关系（占用集包含 conflict + valid_end 携带时限）。
+
+**第五轮审查的 4 HIGH + 6 MEDIUM 至此全部修复。**
+全量 `go test ./...` 零失败；vet/gofmt 干净。

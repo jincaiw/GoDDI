@@ -1057,11 +1057,14 @@ func (m *Manager) hasFencedProjection() bool {
 }
 
 func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
-	// Get scope range.
-	var startIP, endIP string
+	// Get scope range and subnet. The subnet is needed to skip the network and
+	// broadcast addresses: an operator-typed pool may include them, and the
+	// REQUEST path already refuses them, so offering one only wastes an offer and
+	// then a NAK.
+	var startIP, endIP, subnet string
 	err := m.db.QueryRow(`
-		SELECT start_ip, end_ip FROM dhcp_scopes WHERE id = ? AND enabled = 1`, scopeID,
-	).Scan(&startIP, &endIP)
+		SELECT start_ip, end_ip, COALESCE(subnet, '') FROM dhcp_scopes WHERE id = ? AND enabled = 1`, scopeID,
+	).Scan(&startIP, &endIP, &subnet)
 	if err != nil {
 		return "", fmt.Errorf("scope not found or disabled: %w", err)
 	}
@@ -1148,10 +1151,48 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 		}
 		next = v + 1
 	}
+	// Never offer the subnet's network or broadcast address. The REQUEST path
+	// refuses them, so offering one buys an offer, a NAK and a fresh DISCOVER --
+	// churn on every new client -- and in a pool whose last free address is the
+	// broadcast it is also the reason the pool looks exhausted. RFC 3021 /31 and a
+	// /32 have neither address.
+	if network, broadcast, ok := subnetEdges(subnet); ok {
+		skip := map[uint64]bool{network: true, broadcast: true}
+		for skip[next] && next <= to {
+			next++
+		}
+		if next > to {
+			return "", fmt.Errorf("no available IP addresses in scope")
+		}
+	}
+
 	if next > to {
 		return "", fmt.Errorf("no available IP addresses in scope")
 	}
 	return uint64ToIPv4(next), nil
+}
+
+// subnetEdges returns the network and broadcast addresses of an IPv4 CIDR, or
+// reports that the value is not one this allocator can use.
+func subnetEdges(cidr string) (network, broadcast uint64, ok bool) {
+	if cidr == "" {
+		return 0, 0, false
+	}
+	_, ipNet, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return 0, 0, false
+	}
+	ones, bits := ipNet.Mask.Size()
+	if bits != 32 || ones >= 31 {
+		return 0, 0, false
+	}
+	base := ipNet.IP.To4()
+	if base == nil {
+		return 0, 0, false
+	}
+	network = uint64(base[0])<<24 | uint64(base[1])<<16 | uint64(base[2])<<8 | uint64(base[3])
+	hostBits := uint64(1)<<(32-ones) - 1
+	return network, network | hostBits, true
 }
 
 // ipv4ToUint64 converts a dotted quad to its numeric value, or reports that the
