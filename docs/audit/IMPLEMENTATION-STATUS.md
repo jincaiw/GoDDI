@@ -6982,3 +6982,23 @@ H2 证伪的假设，已重写为"未到时限的隔离存活，到期的释放"
 
 **附带**：迁移计数守卫 67→68（068 有意添加）。
 全量 `go test ./...` 零失败；vet/gofmt 干净。
+
+## 1im50. V3.8 第五轮审查 H4——WAL 分配器不读围栏（2026-12-12，任务 task/v38-local-complete）
+
+**缺口**：`WALLeaseStore` 的 `FencedStatusOf` 已在 1im48 修复（REQUEST 路径
+会 NAK），但**分配器路径**仍缺：内存索引只在 open 时由 `loadAddressPools`
+装载池与预约，**从不读投影表**。于是 `lease_store: wal` 部署下 DISCOVER
+仍会 offer 围栏地址、REQUEST 再 NAK——运营者写的排除**完全没有生效**。
+
+**修复**：`loadAddressPools` 把投影表的围栏地址并入排除集
+（`AddressPool.Reservations` 已是从池内排除的既有机制）。投影不带 scope，
+而 IPAM 围栏的语义就是"该地址在任何地方都不可分配"，故对所有池生效。
+投影表不存在 = 无围栏（未接 IPAM 的真实情况）。
+
+**回归** `TestTheWALAllocatorSkipsAFencedAddress`：围栏 `192.0.2.10` 后，
+WAL 分配器必须给 `.11`。**反向验证**：令投影查询返回空集后测试报
+"the WAL allocator offered an address IPAM has fenced off"。
+
+**第五轮审查的 4 个 HIGH 至此全部修复**（H1 释放证明、H2 v6 隔离时限、
+H3 投影刷新、H4 WAL 分配器）。
+全量 `go test ./...` 零失败；vet/gofmt 干净。

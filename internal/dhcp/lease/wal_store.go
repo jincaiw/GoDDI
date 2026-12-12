@@ -542,6 +542,42 @@ func loadAddressPools(ctx context.Context, db *sql.DB) ([]AddressPool, error) {
 	}
 	rrows.Close()
 
+	// The addresses IPAM has fenced off join the same exclusion set. The in-memory
+	// allocator never reads a table -- it works from the index -- so without this
+	// the fence was absent for every deployment that chose the event-sourced
+	// store: DISCOVER offered a fenced address and REQUEST then NAKed it, which is
+	// churn rather than correctness, and the exclusion the operator wrote never
+	// took effect at all.
+	//
+	// An absent projection means "nothing is fenced", which is the truth for a
+	// deployment without IPAM linked.
+	if frows, ferr := db.QueryContext(ctx, `
+		SELECT ip_address FROM ipam_fenced_addresses`); ferr == nil {
+		for frows.Next() {
+			var ip string
+			if err := frows.Scan(&ip); err != nil {
+				frows.Close()
+				return nil, err
+			}
+			v4 := net.ParseIP(ip).To4()
+			if v4 == nil {
+				continue
+			}
+			// Fenced addresses are excluded from every scope: the projection does
+			// not carry a scope, and an address fenced in IPAM is fenced wherever
+			// it appears.
+			if reserved["*"] == nil {
+				reserved["*"] = map[string]bool{}
+			}
+			reserved["*"][v4.String()] = true
+		}
+		if err := frows.Err(); err != nil {
+			frows.Close()
+			return nil, err
+		}
+		frows.Close()
+	}
+
 	srows, err := db.QueryContext(ctx, `SELECT id, start_ip, end_ip FROM dhcp_scopes WHERE enabled = 1`)
 	if err != nil {
 		return nil, fmt.Errorf("lease wal store: read scopes: %w", err)
@@ -553,7 +589,14 @@ func loadAddressPools(ctx context.Context, db *sql.DB) ([]AddressPool, error) {
 		if err := srows.Scan(&id, &start, &end); err != nil {
 			return nil, err
 		}
-		pools = append(pools, AddressPool{ScopeID: id, StartIP: start, EndIP: end, Reservations: reserved[id]})
+		excluded := map[string]bool{}
+		for ip := range reserved[id] {
+			excluded[ip] = true
+		}
+		for ip := range reserved["*"] {
+			excluded[ip] = true
+		}
+		pools = append(pools, AddressPool{ScopeID: id, StartIP: start, EndIP: end, Reservations: excluded})
 	}
 	return pools, srows.Err()
 }
