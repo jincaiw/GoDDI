@@ -7196,3 +7196,25 @@ default/空/错误/**loading/权限**/窄屏/中英全覆盖；batch32 覆盖了
 **门禁**：typecheck / lint / build 通过；Go 全量零失败；契约门禁
 `CONTRACT_GATE_OK: 111 capturing tests, 230 operations`；e2e 4+8；
 浏览器 40 套件 TOTAL_FAILS=0；`PARTIAL_OK` + `GATE_VERIFY_OK`；655/179。
+
+## 1im58. V3.8 T092 认领——过期 MFA 会话的拒绝必须留痕（2026-12-12，任务 task/v38-local-complete）
+
+继续逐族复核 M4 的 10 个阻塞项。T092 的断言是"**MFA 过期，用旧 MFA 会话执行
+有效 challenge，拒绝且审计**"——其拒绝逻辑已被既有 T063 边界测试覆盖
+（24h 旧证明 / 膨胀 expiry 都被 `RecentMFA` 拒绝），缺的只是**审计**这一半，
+而这恰是断言明文要求、也让拒绝事后可审查的部分。
+
+**新增** `TestRealHTTPM6EvidenceStaleMFARefusalIsAudited`：
+过期 proof → 403、**未写任何行**、**审计行计数增加**且最新行有 action。
+认领进 `m4.py`（证据日志存在即认领，与 R11-024 等既有认领同一模式）。
+
+**一处机制学习**：`m4.py` 的末尾 BLOCKED 循环按**跳过集合**排除已认领子项；
+只写 emit 不进集合会被循环覆盖回 BLOCKED——首版正是如此，测试运行后
+T092 仍是 BLOCKED_LOCAL 才发现。
+
+**偶发说明**：一轮 `go test ./...` 报 75 个失败，随后三次连续运行（全量 +
+internal/api 两次）均零失败——并行测试包的端口竞争，与 T092 测试无关
+（该测试未设 `V38_M6_EVIDENCE`，不影响 M6 证据文件）。
+
+**结果**：M4 28 PASS/9 BLOCKED（原 27/10）；总体 **656/178**。
+`PARTIAL_OK` + `GATE_VERIFY_OK`。

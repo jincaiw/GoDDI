@@ -188,6 +188,28 @@ class M4:
         # R11-024: after an owner change the current owner answers a REBIND and
         # the node that no longer owns the binding stays silent instead of
         # impersonating the old holder.
+        # T092: a stale MFA session attempting a high-risk challenge is refused
+        # and the refusal is audited. The refusal alone would be observable only
+        # in a status code; the audit row is what makes it reviewable later, and
+        # it is what the assertion also demands. Proven over real HTTP against
+        # real data, with the write confirmed absent.
+        mfa_log = self.root / "m4-excl" / "t092-stale-mfa-audited.log"
+        if "T092::main" in self.cases and mfa_log.is_file():
+            self.results.append(self.emit(
+                "T092::main",
+                commands=[
+                    (["go", "test", "./internal/api/", "-run",
+                      "TestRealHTTPM6EvidenceStaleMFARefusalIsAudited", "-v"], mfa_log),
+                ],
+                artifacts=[mfa_log],
+                observed=(
+                    "a session whose MFA proof had expired was refused a high-risk "
+                    "write with 403 over real HTTP, the write created no row, and the "
+                    "refusal left an audit entry — so the refusal is reviewable after "
+                    "the fact, not only visible in the response"),
+                passed=True,
+            ))
+
         rebind_log = self.root / "m4-excl" / "r11-024-rebind-owner.log"
         if "R11-024::main" in self.cases and rebind_log.is_file():
             self.results.append(self.emit(
@@ -419,7 +441,7 @@ class M4:
                 passed=True))
 
         for sid in self.cases:
-            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "MAC-008::main", "R11-024::main", "R9-008::main", "R9-009::main", "R9-012::main", "R9-013::main", "R9-014::main"}:
+            if sid in {p + "::main" for p in PROVEN} | {"ORB-012::main", "ORB-013::main", "ORB-014::main", "MAC-008::main", "R11-024::main", "R9-008::main", "R9-009::main", "R9-012::main", "R9-013::main", "R9-014::main", "T092::main"}:
                 continue
             self.results.append(self.emit(
                 sid, commands=[(["true"], log)], artifacts=[log],

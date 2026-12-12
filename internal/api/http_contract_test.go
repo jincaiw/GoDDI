@@ -11731,3 +11731,75 @@ func TestRealHTTPM6EvidenceReadAuditClusterNodesInventory(t *testing.T) {
 		t.Fatalf("reading the node inventory wrote no audit row (%d -> %d)", before, after)
 	}
 }
+
+// T092: a stale MFA session attempting a high-risk challenge is refused AND the
+// refusal is audited. The boundary test above proves the refusal; this proves the
+// audit trail the assertion also demands, which is what makes a refusal
+// reviewable after the fact rather than only observable in a status code.
+func TestRealHTTPM6EvidenceStaleMFARefusalIsAudited(t *testing.T) {
+	srv, db, _ := integrationServer(t)
+	token, csrf := recentMFABearer(t, db)
+
+	var sessionID string
+	if err := db.QueryRow(`SELECT session_id FROM security_recent_mfa
+		ORDER BY verified_at DESC LIMIT 1`).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	// Expire the proof outright.
+	if _, err := db.Exec(`UPDATE security_recent_mfa SET expires_at = ?
+		WHERE session_id = ?`, time.Now().Add(-time.Minute).UTC().Format(time.RFC3339), sessionID); err != nil {
+		t.Fatal(err)
+	}
+
+	var before int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/users",
+		strings.NewReader(`{"username":"t092-stale","displayName":"Stale","enabled":false,"roleIds":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	req.Header.Set("Idempotency-Key", "idem-key-t092-stale")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a stale MFA session authorised a high-risk write: %d %s", resp.StatusCode, body)
+	}
+	var written int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = 't092-stale'`).Scan(&written); err != nil || written != 0 {
+		t.Fatalf("the refused write created a row: %d (%v)", written, err)
+	}
+
+	// The refusal must be visible afterwards, not only in the response.
+	var after int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit_logs`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after <= before {
+		t.Fatalf("a refused high-risk write left no audit row (%d -> %d)", before, after)
+	}
+	var action string
+	if err := db.QueryRow(`SELECT action FROM audit_logs
+		ORDER BY created_at DESC, id DESC LIMIT 1`).Scan(&action); err != nil {
+		t.Fatal(err)
+	}
+	if action == "" {
+		t.Fatal("the audit row has no action")
+	}
+
+	writeM6Evidence(t, []m6Evidence{
+		{"T092::main", "TestRealHTTPM6EvidenceStaleMFARefusalIsAudited",
+			"m6-http-proof.log",
+			[]string{"real-http-request", "stale-mfa-refused", "no-write", "audit-side-effect"}},
+	})
+}
