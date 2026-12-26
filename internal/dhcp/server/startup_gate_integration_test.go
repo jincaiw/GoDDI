@@ -9,6 +9,8 @@ import (
 func TestServerStartRunsStartupGateBeforeSocketBinding(t *testing.T) {
 	s, db := newDHCPTestServer(t)
 	defer db.Close()
+	s.interfaces = []string{"goddi-test-nonexistent-interface"}
+	defer s.Shutdown(context.Background())
 	probe := &startupGateProbe{ready: true}
 	s.SetStartupGate(probe)
 

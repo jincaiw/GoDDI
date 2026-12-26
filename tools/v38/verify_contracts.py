@@ -43,10 +43,9 @@ def capture_tests(repo: Path) -> list[str]:
 
 def main(repo: Path) -> int:
     packages = [repo / "internal/api/v2handler", repo / "internal/api"]
-    venv_python = Path("/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/venv/bin/python")
-    if not venv_python.exists():
-        print("CONTRACT_GATE_FAILED: venv python missing", file=sys.stderr)
-        return 1
+    venv_python = repo / ".agents/v38/venv/bin/python"
+    if not venv_python.is_file():
+        venv_python = Path(sys.executable)
 
     # R10-018: parsing YAML is not contract validation. Run an independent
     # OpenAPI validator over the authoritative spec before any response check.
@@ -70,8 +69,6 @@ def main(repo: Path) -> int:
     with tempfile.TemporaryDirectory(prefix="v38-responses-") as td:
         env = dict(os.environ)
         env["V38_RESPONSE_DUMP"] = td
-        env.setdefault("GOCACHE", "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/gocache")
-        env.setdefault("GOTMPDIR", "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/gotmp")
 
         pattern = "^(" + "|".join(tests) + ")$"
         run = subprocess.run(

@@ -93,3 +93,29 @@ def test_run_manifest_omits_unset_linux_fields():
     data = m.to_dict()
     assert "imageDigests" not in data
     assert data["runtimeOS"] == "darwin"
+
+
+def test_contract_gate_uses_current_python_without_local_venv(tmp_path, monkeypatch):
+    import subprocess
+    import verify_contracts
+
+    calls = []
+
+    def reject_spec(command, **kwargs):
+        calls.append(command)
+        assert command[0] == sys.executable
+        assert command[1] == str(tmp_path / "tools/v38/verify_openapi.py")
+        return subprocess.CompletedProcess(command, 1, stderr="invalid spec")
+
+    monkeypatch.setattr(verify_contracts.subprocess, "run", reject_spec)
+    assert verify_contracts.main(tmp_path) == 1
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("variant", ["empty", "listed"])
+def test_cluster_response_variants_reject_missing_items(tmp_path, variant):
+    import contract_check
+
+    spec = Path(__file__).resolve().parents[3] / "design/goddi-v3.8/contracts/openapi.yaml"
+    (tmp_path / f"getClusterNodes-{variant}.json").write_text('{"nextCursor":null}')
+    assert contract_check.main(spec, tmp_path) == 1

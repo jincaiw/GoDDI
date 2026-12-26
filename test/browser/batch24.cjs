@@ -75,7 +75,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   // Empty state.
   await p.route('**/api/v1/system/settings*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"code":0,"message":"success","data":[]}' }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.locator('.t-empty').first().waitFor({ state: 'visible', timeout: 10000 });
   step('empty state renders', (await p.locator('.t-empty').count()) > 0);
   await p.unroute('**/api/v1/system/settings*');
 

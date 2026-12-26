@@ -92,3 +92,30 @@ func TestARedactedValueIsNotEmpty(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreConfigPreservesDestinationSecrets(t *testing.T) {
+	_, db := setupBackupTest(t)
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO system_settings (key,value,description,updated_at) VALUES
+		('smtp_password','local','local mail',datetime('now')),
+		('obsolete','old','',datetime('now'))`); err != nil {
+		t.Fatal(err)
+	}
+	data := json.RawMessage(`{"settings":[
+		{"key":"smtp_password","value":"[redacted]"},
+		{"key":"missing_token","value":"[redacted]"},
+		{"key":"label","value":"[redacted]","description":"literal"}
+	]}`)
+	if err := restoreConfig(db.DB, data); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM system_settings WHERE
+		(key='smtp_password' AND value='local' AND description='local mail')
+		OR (key='label' AND value='[redacted]')`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("matching settings = %d, err = %v", count, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM system_settings WHERE key IN ('obsolete','missing_token')`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("unexpected settings = %d, err = %v", count, err)
+	}
+}

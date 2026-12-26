@@ -62,7 +62,7 @@ import (
 
 const integrationJWTSecret = "integration-test-secret-key-0123456789abcdef"
 
-const browserRunLogPath = "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/evidence/browser-run.log"
+const browserRunLogPath = "../../.agents/v38/evidence/browser-run.log"
 
 // integrationServer builds the real router over a migrated database with one
 // user holding every permission the tests need.
@@ -9889,7 +9889,10 @@ func TestRealHTTPM6EvidenceNoWeakDefaultCredentials(t *testing.T) {
 // document must pass an independent validator, and a deliberately invalid copy
 // must be rejected with a nonzero exit so the control can actually fail.
 func TestRealHTTPM6EvidenceIndependentOpenAPIValidation(t *testing.T) {
-	venv := "/Volumes/My-Data/jason.wa/codebase/GoDDI/.agents/v38/venv/bin/python"
+	venv := "../../.agents/v38/venv/bin/python"
+	if _, err := os.Stat(venv); os.IsNotExist(err) {
+		venv = "python3"
+	}
 	validator := "../../tools/v38/verify_openapi.py"
 	root := os.Getenv("V38_DESIGN_ROOT")
 	if root == "" {

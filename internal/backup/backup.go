@@ -847,10 +847,32 @@ func restoreConfig(db execOrQuery, data json.RawMessage) error {
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("parsing config backup: %w", err)
 	}
-	if _, err := db.Exec(`DELETE FROM system_settings`); err != nil {
+	// Redacted rows carry no restorable value. Keep the destination's
+	// corresponding settings, leaving missing secrets unset.
+	var preserve []string
+	rows := d.Settings[:0]
+	for _, row := range d.Settings {
+		key, _ := row["key"].(string)
+		if row["value"] == RedactedValue && isSecretSettingKey(key) {
+			preserve = append(preserve, key)
+			continue
+		}
+		rows = append(rows, row)
+	}
+	query := "DELETE FROM system_settings"
+	var args []any
+	if len(preserve) > 0 {
+		keys, err := json.Marshal(preserve)
+		if err != nil {
+			return err
+		}
+		query += " WHERE key NOT IN (SELECT value FROM json_each(?))"
+		args = append(args, string(keys))
+	}
+	if _, err := db.Exec(query, args...); err != nil {
 		return fmt.Errorf("clearing system_settings: %w", err)
 	}
-	return restoreRows(db, "system_settings", d.Settings,
+	return restoreRows(db, "system_settings", rows,
 		[]string{"key", "value", "description", "updated_at"}, nil)
 }
 

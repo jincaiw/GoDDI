@@ -1,4 +1,4 @@
-import type { App } from 'vue';
+import { h, type App, type SetupContext } from 'vue';
 // Component styles only (no global reset) so not-yet-migrated Naive UI pages
 // keep their own styling during the staged migration.
 import 'tdesign-vue-next/dist/tdesign.css';
@@ -16,4 +16,18 @@ import TDesignIcons from 'tdesign-icons-vue-next';
 export function setupTDesign(app: App) {
   app.use(TDesign);
   app.use(TDesignIcons);
+
+  // Resolve named icons from the installed SVG components. The default
+  // sprite component otherwise loads a remote script on the login page.
+  app.component('TIcon', {
+    inheritAttrs: false,
+    props: { name: String },
+    setup(props: { name?: string }, { attrs }: SetupContext) {
+      return () => {
+        const name = props.name?.replace(/(^|-)([a-z])/g, (_, _separator, letter) => letter.toUpperCase());
+        const icon = name && app.component(`${name}Icon`);
+        return icon ? h(icon, attrs) : null;
+      };
+    }
+  });
 }

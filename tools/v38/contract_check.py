@@ -89,6 +89,10 @@ def main(spec: Path, samples: Path) -> int:
                               + errors[0].message[:200])
             continue
         raw = response_schemas.get(op)
+        # Multiple captures can exercise different states of one operation.
+        # Preserve exact operation IDs, including those containing hyphens.
+        if raw is None and op.endswith(("-empty", "-listed")):
+            raw = response_schemas.get(op.rsplit("-", 1)[0])
         if not raw:
             unknown.append(f"{op}: no success response schema in openapi.yaml")
             continue
