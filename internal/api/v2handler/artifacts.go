@@ -52,21 +52,6 @@ func artifactDB() (*sql.DB, bool) {
 	return handler.SystemServices.DB, true
 }
 
-func artifactRow(scan func(...any) error) (Artifact, error) {
-	var a Artifact
-	var size int64
-	var expires sql.NullString
-	if err := scan(&a.ID, &a.Kind, &a.SHA256, &size,
-		&a.CreatedAt, &expires, &a.State); err != nil {
-		return a, err
-	}
-	a.SizeBytes = strconv.FormatInt(size, 10)
-	if expires.Valid {
-		a.ExpiresAt = &expires.String
-	}
-	return a, nil
-}
-
 // CreateArtifact handles POST /api/v2/system/artifacts.
 //
 // It streams at most the kind's POC limit, hashes what it actually read, and

@@ -202,7 +202,7 @@ func createPreview(w http.ResponseWriter, r *http.Request, kind string,
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
 		return
 	}
-	inline := body.ZoneText
+	var inline string
 	if kind == "zone_import" {
 		inline = body.ZoneText
 	} else {

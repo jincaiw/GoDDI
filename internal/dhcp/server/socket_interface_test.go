@@ -19,10 +19,8 @@ import (
 // recordingSocket records what writeResponse asked the connection to do.
 type recordingSocket struct {
 	net.PacketConn
-	wrote     [][]byte
-	dests     []net.Addr
-	ifaceName string
-	src       net.IP
+	wrote [][]byte
+	dests []net.Addr
 }
 
 func (r *recordingSocket) WriteTo(b []byte, addr net.Addr) (int, error) {

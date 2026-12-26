@@ -1,7 +1,7 @@
 import process from 'node:process';
 import path from 'node:path';
 import type { PluginOption } from 'vite';
-import { createSvgIconsPlugin } from 'vite-plugin-svg-icons';
+import { createSvgIconsPlugin } from 'vite-plugin-svg-icons-ng';
 import Icons from 'unplugin-icons/vite';
 import IconsResolver from 'unplugin-icons/resolver';
 import Components from 'unplugin-vue-components/vite';
@@ -35,6 +35,7 @@ export function setupUnplugin(viteEnv: Env.ImportMeta) {
       iconDirs: [localIconPath],
       symbolId: `${VITE_ICON_LOCAL_PREFIX}-[dir]-[name]`,
       inject: 'body-last',
+      htmlMode: 'none',
       customDomId: '__SVG_ICON_LOCAL__'
     })
   ];

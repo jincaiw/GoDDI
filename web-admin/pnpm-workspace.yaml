@@ -33,7 +33,4 @@ overrides:
   svgo@>=1.0.0 <2.8.4: '>=2.8.4'
   vite@>=8.0.0 <=8.0.15: 8.0.16
 
-patchedDependencies:
-  svg-baker@1.7.0: patches/svg-baker@1.7.0.patch
-
 shamefullyHoist: true

@@ -16,10 +16,10 @@ import (
 )
 
 type check struct {
-	Name    string `json:"name"`
-	Want    string `json:"want"`
-	Got     string `json:"got"`
-	Passed  bool   `json:"passed"`
+	Name   string `json:"name"`
+	Want   string `json:"want"`
+	Got    string `json:"got"`
+	Passed bool   `json:"passed"`
 }
 
 func fail(err error) string {
@@ -79,6 +79,7 @@ func main() {
 	_, err = db.Exec(`INSERT INTO resource_hold VALUES(?,?,?,?,?,?,?,?)`, "h4", "s4", 4, lo4, hi4, "b4", 1000, 1)
 	add("insert_v4_hold", "", fail(err))
 	err = db.QueryRow(`SELECT safe_reuse_ms FROM resource_hold WHERE hold_id='h4'`).Scan(&sync)
+	add("read_hold_safe_reuse", "", fail(err))
 	add("hold_safe_reuse_stored", "1000", sync)
 
 	_, err = db.Exec(`INSERT INTO resource_hold VALUES(?,?,?,?,?,?,?,?)`, "other", "s4", 4, lo4, hi4, "b5", 2000, 1)

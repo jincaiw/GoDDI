@@ -56,7 +56,7 @@ func ListDHCPLeases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db := handler.DNSServices.DB
-	epoch := "0"
+	var epoch string
 	if epochReader != nil {
 		epoch = strconv.FormatInt(epochReader(), 10)
 	} else {

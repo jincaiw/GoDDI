@@ -295,18 +295,6 @@ func (r *Replicator) Sync(ctx context.Context, d Domain) (SyncResult, error) {
 	return res, nil
 }
 
-func (r *Replicator) controlRevision(d Domain) (int64, error) {
-	var rev int64
-	err := r.control.QueryRow(`SELECT revision FROM dataplane_revision WHERE domain = ?`, string(d)).Scan(&rev)
-	if err != nil {
-		if isUnavailable(err) || err == sql.ErrNoRows {
-			return 0, fmt.Errorf("%w: reading the %s revision: %v", ErrControlUnavailable, d, err)
-		}
-		return 0, fmt.Errorf("dataplane: reading the %s revision: %w", d, err)
-	}
-	return rev, nil
-}
-
 func (r *Replicator) localRevision(d Domain) (int64, error) {
 	var rev int64
 	err := r.store.QueryRow(

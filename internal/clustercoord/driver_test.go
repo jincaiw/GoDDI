@@ -51,12 +51,6 @@ func (f *fakeTransport) setReachable(peer string, ok bool) {
 	f.mu.Unlock()
 }
 
-func (f *fakeTransport) counts() (int, int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.votes, f.acks
-}
-
 func fastCoordConfig() Config {
 	return Config{
 		NodeID:            "a",

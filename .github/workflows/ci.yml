@@ -6,6 +6,7 @@ on:
 
 jobs:
   test:
+    needs: browser-regression
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -14,7 +15,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
 
       - name: Set up pnpm
@@ -41,6 +42,17 @@ jobs:
           rm -rf web/dist
           mkdir -p web/dist
           cp -R web-admin/dist/. web/dist/
+
+      - name: Download browser evidence for HTTP acceptance tests
+        uses: actions/download-artifact@v4
+        with:
+          name: browser-evidence
+          path: .agents/v38/evidence
+
+      - name: Install independent OpenAPI validator
+        run: |
+          python3 -m venv .agents/v38/venv
+          .agents/v38/venv/bin/python -m pip install openapi-spec-validator==0.9.0
 
       - name: Run Go tests
         run: go test -race ./...
@@ -201,7 +213,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
 
       # The binary embeds web/dist through go:embed. That directory is a build
@@ -231,7 +243,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
 
       # The binary embeds web/dist through go:embed. That directory is a build
@@ -296,7 +308,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
 
       - name: Set up pnpm
@@ -335,7 +347,7 @@ jobs:
   # L4: full browser regression harness (test/browser). This is the suite that
   # actually covers every management page; it used to run only via
   # `make verify-browser` on a developer machine, so "all pages are covered"
-  # was never gated by CI. It runs the 23-suite subset that is meaningful on a
+  # was never gated by CI. It runs the 39-suite subset that is meaningful on a
   # clean checkout: `h2-report-ref` is a local evidence guard (it needs a
   # generated tests/h2/reports/H2-REPORT-*.json) and is skipped here on purpose.
   browser-regression:
@@ -347,7 +359,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
 
       - name: Set up pnpm
@@ -417,5 +429,14 @@ jobs:
           node test/browser/seed_ci.mjs
           export GODDI_TEST_DB=/tmp/goddi-browser/goddi.db
           # h2-report-ref needs generated tests/h2/reports evidence -> local only.
-          export GODDI_SUITES="docs contracts i18n theme keyboard route-audit batch16 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy"
-          ./test/browser/run.sh
+          export GODDI_SUITES="docs contracts i18n theme keyboard route-audit batch16 batch17 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy"
+          export GODDI_SUITES="$(echo batch{18..32}) $GODDI_SUITES"
+          ./test/browser/run.sh | tee browser-run.log
+
+      - name: Publish browser evidence for this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-evidence
+          path: browser-run.log
+          if-no-files-found: error
+          retention-days: 1

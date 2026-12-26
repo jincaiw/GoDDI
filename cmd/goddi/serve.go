@@ -2120,12 +2120,6 @@ func runServer(configPath string) error {
 	return nil
 }
 
-func runConfigReleaseWorker(ctx context.Context, cluster config.ClusterConfig, run func(context.Context, time.Duration)) {
-	if cluster.IsConfigAuthor() {
-		run(ctx, configver.ReleaseInterval)
-	}
-}
-
 // applyRetention enforces saved settings at startup and after a settings update.
 func applyRetention(settings *system.Manager, backups *backup.Manager, db *sql.DB) {
 	if backups != nil {

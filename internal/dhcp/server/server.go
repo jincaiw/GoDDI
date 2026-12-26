@@ -87,8 +87,7 @@ type Server struct {
 	// permitGate hands out and revokes the right to write a reply. A nil gate
 	// keeps the previous behaviour, where the only check was the authorization
 	// guard consulted immediately before the write.
-	permitGate    *SendPermitGate
-	pendingPermit *SendPermit
+	permitGate *SendPermitGate
 
 	// ackDeadlines carries the send bound from the handler that committed the
 	// lease to the socket write, keyed by the transaction the ACK answers.

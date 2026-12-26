@@ -1081,11 +1081,6 @@ func findForwardZoneIn(q rowsQuerier, hostname string) (string, string, error) {
 	return "", "", nil
 }
 
-// findReverseZone finds the matching reverse DNS zone for an IP address.
-func (dl *DNSLink) findReverseZone(ip string) (string, string, error) {
-	return findReverseZoneIn(dl.stores.DNS, ip)
-}
-
 func findReverseZoneTx(tx *sql.Tx, ip string) (string, string, error) {
 	return findReverseZoneIn(tx, ip)
 }

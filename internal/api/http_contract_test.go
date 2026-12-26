@@ -273,7 +273,7 @@ func TestRealHTTPRefusesAUserWithoutThePermission(t *testing.T) {
 // Every mutation must be audited. This asserts the audit side effect M6 asks
 // for rather than only the response.
 func TestRealHTTPMutationWritesAnAuditRow(t *testing.T) {
-	srv, db, token := integrationServer(t)
+	srv, db, _ := integrationServer(t)
 	token, csrf := recentMFABearer(t, db)
 	roleBody := `{"name":"http-created","permissions":[]}`
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/roles",
@@ -482,7 +482,7 @@ func writeM6Evidence(t *testing.T, entries []m6Evidence) {
 func TestRealHTTPM6Evidence(t *testing.T) {
 	// postSecurityRoles: 201 object, schema, audit row naming the role.
 	t.Run("postSecurityRoles", func(t *testing.T) {
-		srv, db, token := integrationServer(t)
+		srv, db, _ := integrationServer(t)
 		token, csrf := recentMFABearer(t, db)
 		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/security/roles",
 			strings.NewReader(`{"name":"m6-role","permissions":[]}`))
@@ -768,7 +768,7 @@ func TestRealHTTPM6EvidenceCacheFlushNegative(t *testing.T) {
 // an audit row naming the user. The contract forbids enabled=true here, so the
 // test also confirms the created account is disabled.
 func TestRealHTTPM6EvidenceSecurityUser(t *testing.T) {
-	srv, db, token := integrationServer(t)
+	srv, db, _ := integrationServer(t)
 	token, csrf := recentMFABearer(t, db)
 	body, _ := json.Marshal(map[string]any{
 		"username": "m6-user", "displayName": "M6 User",
@@ -5779,7 +5779,6 @@ func TestRealHTTPM6EvidenceMfaVerifyReauthLogout(t *testing.T) {
 		!strings.Contains(string(body), `"state":"authenticated"`) {
 		t.Fatalf("verify status = %d, body = %s", vresp.StatusCode, body)
 	}
-	st = vresp.StatusCode
 	sessionToken := vresp.Header.Get("X-Session-Token")
 	if sessionToken == "" {
 		t.Fatal("verify did not issue a session token")

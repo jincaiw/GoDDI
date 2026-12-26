@@ -26,15 +26,6 @@ type IpamSitePage struct {
 	NextCursor *string    `json:"nextCursor"`
 }
 
-// empty optional strings are stored as NULL so a v2 read cannot tell a value
-// that was never set from one that was explicitly emptied by a different path.
-func siteNullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func siteDBV2() (*sql.DB, bool) {
 	if handler.IPAMServices == nil || handler.IPAMServices.DB == nil {
 		return nil, false

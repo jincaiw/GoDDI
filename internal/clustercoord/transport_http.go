@@ -88,7 +88,7 @@ func (t *HTTPTransport) RequestVote(ctx context.Context, peer string, term int64
 	if err := t.post(ctx, peer, "/internal/cluster/coord/vote", body, &out); err != nil {
 		return VoteResponse{}, err
 	}
-	return VoteResponse{Term: out.Term, Granted: out.Granted, Reason: out.Reason}, nil
+	return VoteResponse(out), nil
 }
 
 // Acknowledge implements Transport.
@@ -188,7 +188,7 @@ func VoteHandler(c *Coordinator, token string) http.HandlerFunc {
 			http.Error(w, "clustercoord: malformed vote request", http.StatusBadRequest)
 			return
 		}
-		resp, err := c.HandleVote(VoteRequest{Term: body.Term, Candidate: body.Candidate})
+		resp, err := c.HandleVote(VoteRequest(body))
 		if err != nil {
 			// A failure to persist the vote must not be answered as a refusal:
 			// that would look like "this node voted for someone else" and hide
@@ -197,7 +197,7 @@ func VoteHandler(c *Coordinator, token string) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(voteReplyWire{Term: resp.Term, Granted: resp.Granted, Reason: resp.Reason})
+		_ = json.NewEncoder(w).Encode(voteReplyWire(resp))
 	}
 }
 

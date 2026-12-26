@@ -26,15 +26,6 @@ const (
 	AuditActionRecordDelete = auditlog.ActionDDNSRecordDelete
 )
 
-// recordsOwnedBy returns the records a binding owns, as of now.
-//
-// The rows are materialised before the cursor closes. The store runs on a
-// single connection, where issuing another statement while a cursor is open on
-// the same connection blocks forever rather than returning an error.
-func (dl *DNSLink) recordsOwnedBy(ownerRef string) ([]ddnsAuditRecord, error) {
-	return recordsOwnedByIn(dl.stores.DNS, ownerRef)
-}
-
 // recordsOwnedByTx is the transaction-safe form. Inside a transaction the read
 // must use the same handle, or it waits forever for the single connection the
 // transaction holds.
@@ -79,25 +70,6 @@ func encodeAuditRecords(records []ddnsAuditRecord) string {
 		return fmt.Sprintf("%d records (not serialisable: %v)", len(records), err)
 	}
 	return string(encoded)
-}
-
-// auditRecordChange appends an entry for a record the linkage published or
-// withdrew.
-//
-// Before and after are read from dns_records rather than reconstructed from the
-// event: the event carries a snapshot taken before the write, and the point of
-// an audit entry is to say what the database actually held. A create has an
-// empty before side and a populated after side; a delete is the other way
-// round.
-//
-// A failure here is logged and then dropped. The linkage exists to make a
-// binding resolvable, and refusing to publish a name because the audit row
-// could not be written would trade the function an operator depends on for the
-// record of it. It is logged at error level precisely so that an incomplete
-// audit is something an operator sees rather than something they find out by
-// reading the table.
-func (dl *DNSLink) auditRecordChange(e DNSEvent, action, oldValue, newValue string) {
-	dl.auditRecordChangeIn(dl.stores.DNS, e, action, oldValue, newValue)
 }
 
 func (dl *DNSLink) auditRecordChangeTx(tx *sql.Tx, e DNSEvent, action, oldValue, newValue string) {

@@ -1,10 +1,6 @@
 package dnssecvalidate
 
 import (
-	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"encoding/base64"
 	"fmt"
 	"testing"
 
@@ -19,18 +15,10 @@ func validAnchorSpec(t *testing.T) string {
 		Hdr:   dns.RR_Header{Name: "example.test.", Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 3600},
 		Flags: 257, Protocol: 3, Algorithm: dns.ECDSAP256SHA256,
 	}
-	gen, err := key.Generate(256)
+	_, err := key.Generate(256)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	priv := gen.(crypto.Signer)
-	pk := priv.Public()
-	ec, ok := pk.(*ecdsa.PublicKey)
-	if !ok {
-		t.Fatalf("generated key is %T", pk)
-	}
-	raw := elliptic.Marshal(ec, ec.X, ec.Y)[1:]
-	key.PublicKey = base64.StdEncoding.EncodeToString(raw)
 	return fmt.Sprintf("example.test.|%d|13|%s", key.KeyTag(), key.PublicKey)
 }
 

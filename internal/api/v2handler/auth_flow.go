@@ -71,18 +71,6 @@ func newChallenge(c authChallenge) string {
 	return id
 }
 
-func takeChallenge(id string) (*authChallenge, bool) {
-	challengeMu.Lock()
-	defer challengeMu.Unlock()
-	c, ok := challenges[id]
-	if !ok || c.used || time.Now().After(c.expires) {
-		return nil, false
-	}
-	c.used = true
-	delete(challenges, id)
-	return c, true
-}
-
 // sessionBody builds the contract's Session object. A challenge state never
 // carries a session token; only the authenticated state does.
 // auditAuth records an authentication event without ever writing a password,

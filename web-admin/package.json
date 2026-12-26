@@ -41,7 +41,7 @@
     "@sa/utils": "workspace:*",
     "@vicons/ionicons5": "^0.13.0",
     "@vueuse/core": "14.3.0",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "clipboard": "2.0.11",
     "dayjs": "1.11.20",
     "defu": "6.1.7",
@@ -83,7 +83,7 @@
     "unplugin-vue-components": "32.0.0",
     "vite": "^8.3.8",
     "vite-plugin-progress": "0.0.7",
-    "vite-plugin-svg-icons": "2.0.1",
+    "vite-plugin-svg-icons-ng": "1.10.0",
     "vite-plugin-vue-devtools": "8.2.1",
     "vite-plugin-vue-transition-root-validator": "^0.1.0",
     "vue-tsc": "3.2.8"
@@ -99,6 +99,11 @@
   "website": "https://admin.soybeanjs.cn",
   "pnpm": {
     "overrides": {
+      "css-what": "^8.1.0",
+      "domutils": "^4.1.0",
+      "semver@6": "^6.3.2",
+      "semver@7": "^7.8.6",
+      "postcss-selector-parser": "^7.1.8",
       "follow-redirects": "^1.16.3",
       "source-map-js": "^1.2.4",
       "tinypool": "^2.2.0",

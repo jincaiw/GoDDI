@@ -275,22 +275,6 @@ func (s *Server) HandleDiscover(msg *dhcpv4.DHCPv4, ifaceName string, serverIP n
 	return resp, nil
 }
 
-// reserveAddress picks a free address in the scope and reserves it for a
-// DISCOVER, retrying a bounded number of times.
-//
-// FindAvailableIP is a read and the reservation is a separate write, so two
-// concurrent DISCOVERs can select the same candidate; the unique index on
-// (scope_id, ip_address) rejects the loser, which retries with the next free
-// address instead of failing the client outright.
-// reserveAddress picks a free address in the scope and writes the offer.
-//
-// It returns the row it wrote rather than just the address. The row is what
-// the second copy needs, and looking it up again afterwards would be a second
-// query racing the first client to send its REQUEST.
-func (s *Server) reserveAddress(sc *scope.Scope, mac, hostname string) (*lease.Lease, error) {
-	return s.reserveAddressForXID(sc, mac, hostname, "")
-}
-
 // reserveAddressForXID records which transaction an offer hold answers, so a
 // client that later selects a different server can withdraw exactly that hold.
 func (s *Server) reserveAddressForXID(sc *scope.Scope, mac, hostname, xid string) (*lease.Lease, error) {
