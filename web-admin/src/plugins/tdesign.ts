@@ -1,33 +1,116 @@
-import { h, type App, type SetupContext } from 'vue';
-// Component styles only (no global reset) so not-yet-migrated Naive UI pages
-// keep their own styling during the staged migration.
+import { defineComponent, h, type App, type Component } from 'vue';
 import 'tdesign-vue-next/dist/tdesign.css';
 import TDesign from 'tdesign-vue-next';
-import TDesignIcons from 'tdesign-icons-vue-next';
+import {
+  AddIcon,
+  AppIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  BookmarkIcon,
+  ChartBarIcon,
+  ChartLineIcon,
+  ChartPieIcon,
+  CheckCircleIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  CloudUploadIcon,
+  DashboardIcon,
+  DataIcon,
+  DesktopIcon,
+  EarthIcon,
+  ErrorCircleIcon,
+  ErrorTriangleIcon,
+  File1Icon,
+  FilePasteIcon,
+  FileSearchIcon,
+  ForkIcon,
+  FullscreenIcon,
+  FullscreenExitIcon,
+  HistoryIcon,
+  InternetIcon,
+  LayersIcon,
+  LocationIcon,
+  LockOnIcon,
+  MapLocationIcon,
+  MenuFoldIcon,
+  MenuUnfoldIcon,
+  NotificationIcon,
+  RefreshIcon,
+  RootListIcon,
+  SearchIcon,
+  SecuredIcon,
+  ServerIcon,
+  SettingIcon,
+  SwapIcon,
+  SystemSettingIcon,
+  TerminalRectangleIcon,
+  TimeIcon,
+  UserIcon,
+  UserCircleIcon,
+  UserSafetyIcon,
+  UsergroupIcon
+} from 'tdesign-icons-vue-next';
 
-/**
- * Registers TDesign Vue Next globally.
- *
- * The console is being migrated from Naive UI to TDesign component-by-component
- * (see docs/tdesign-migration.md). Both libraries are registered during the
- * transition so that migrated pages use TDesign and not-yet-migrated pages keep
- * working; the Naive UI registration is removed once the last page moves over.
- */
+// The menu and header select icons at runtime. Only bundle their local SVGs.
+const icons = new Map<string, Component>([
+  ['add', AddIcon],
+  ['app', AppIcon],
+  ['arrow-down', ArrowDownIcon],
+  ['arrow-up', ArrowUpIcon],
+  ['bookmark', BookmarkIcon],
+  ['chart-bar', ChartBarIcon],
+  ['chart-line', ChartLineIcon],
+  ['chart-pie', ChartPieIcon],
+  ['check-circle', CheckCircleIcon],
+  ['chevron-right', ChevronRightIcon],
+  ['close', CloseIcon],
+  ['cloud-upload', CloudUploadIcon],
+  ['dashboard', DashboardIcon],
+  ['data', DataIcon],
+  ['desktop', DesktopIcon],
+  ['earth', EarthIcon],
+  ['error-circle', ErrorCircleIcon],
+  ['error-triangle', ErrorTriangleIcon],
+  ['file-1', File1Icon],
+  ['file-paste', FilePasteIcon],
+  ['file-search', FileSearchIcon],
+  ['fork', ForkIcon],
+  ['fullscreen', FullscreenIcon],
+  ['fullscreen-exit', FullscreenExitIcon],
+  ['history', HistoryIcon],
+  ['internet', InternetIcon],
+  ['layers', LayersIcon],
+  ['location', LocationIcon],
+  ['lock-on', LockOnIcon],
+  ['map-location', MapLocationIcon],
+  ['menu-fold', MenuFoldIcon],
+  ['menu-unfold', MenuUnfoldIcon],
+  ['notification', NotificationIcon],
+  ['refresh', RefreshIcon],
+  ['root-list', RootListIcon],
+  ['search', SearchIcon],
+  ['secured', SecuredIcon],
+  ['server', ServerIcon],
+  ['setting', SettingIcon],
+  ['swap', SwapIcon],
+  ['system-setting', SystemSettingIcon],
+  ['terminal-rectangle', TerminalRectangleIcon],
+  ['time', TimeIcon],
+  ['user', UserIcon],
+  ['user-circle', UserCircleIcon],
+  ['user-safety', UserSafetyIcon],
+  ['usergroup', UsergroupIcon]
+]);
+
+const LocalIcon = defineComponent({
+  inheritAttrs: false,
+  props: { name: { type: String, required: true } },
+  setup(props, { attrs }) {
+    return () => h(icons.get(props.name) ?? AppIcon, attrs);
+  }
+});
+
 export function setupTDesign(app: App) {
   app.use(TDesign);
-  app.use(TDesignIcons);
-
-  // Resolve named icons from the installed SVG components. The default
-  // sprite component otherwise loads a remote script on the login page.
-  app.component('TIcon', {
-    inheritAttrs: false,
-    props: { name: String },
-    setup(props: { name?: string }, { attrs }: SetupContext) {
-      return () => {
-        const name = props.name?.replace(/(^|-)([a-z])/g, (_, _separator, letter) => letter.toUpperCase());
-        const icon = name && app.component(`${name}Icon`);
-        return icon ? h(icon, attrs) : null;
-      };
-    }
-  });
+  app.component('TIcon', LocalIcon);
 }

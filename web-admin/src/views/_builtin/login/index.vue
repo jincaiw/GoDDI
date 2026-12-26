@@ -7,16 +7,6 @@ import { $t } from '@/locales';
 
 defineOptions({ name: 'LoginPage' });
 
-/**
- * Login page rebuilt against the official TDesign starter layout: left-aligned
- * title block, 400px form column, separated switch links and a bottom
- * copyright, instead of a centred custom card.
- *
- * The authStore.login contract (username / password / optional totp_code ->
- * JWT + CSRF in sessionStorage -> /auth/me -> redirect) is unchanged, so the
- * router guard, RBAC and request interceptors need no changes.
- */
-
 const authStore = useAuthStore();
 
 const formRef = ref<FormInstanceFunctions | null>(null);
@@ -72,7 +62,7 @@ async function handleLogin() {
     </div>
     <div class="login-container">
       <div class="title-container">
-        <div class="login-logo"><TIcon name="logo-github-filled" size="40px" /></div>
+        <div class="ddi-mark"><TIcon name="layers" size="34px" /></div>
         <h1 class="title">{{ $t('system.title') }}</h1>
         <div class="sub-title">
           <span class="tip">{{ $t('system.loginSubtitle') }}</span>
@@ -137,81 +127,31 @@ async function handleLogin() {
 
 <style scoped>
 .login-wrapper {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 84px 20px;
+  box-sizing: border-box;
   position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  background-color: var(--td-bg-color-page);
-  background-image: radial-gradient(ellipse at 100% 0%, var(--td-brand-color-1), transparent 60%);
-  background-size: cover;
-  background-position: 100%;
+  background: radial-gradient(ellipse at 50% 20%,var(--td-brand-color-1),transparent 72%), var(--shell-content-bg);
 }
 .login-container {
-  position: absolute;
-  top: 22%;
-  left: 5%;
-  min-height: 500px;
+  width: min(100%, 430px);
+  box-sizing: border-box;
+  padding: clamp(24px,5vw,44px);
+  background: var(--td-bg-color-container);
+  border-radius: 24px;
+  border: 1px solid var(--shell-border);
+  box-shadow: 0 18px 60px rgba(28,56,96,.08);
 }
-.login-lang {
-  position: absolute;
-  top: var(--td-comp-margin-l);
-  right: var(--td-comp-margin-l);
-  z-index: 1;
-}
-.login-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--td-radius-large);
-  background: var(--td-brand-color);
-  color: var(--td-text-color-anti);
-}
-.title-container .title {
-  margin: var(--td-comp-margin-xs) 0 0;
-  font: var(--td-font-headline-large);
-  color: var(--td-text-color-primary);
-}
-.title-container .sub-title {
-  margin-top: var(--td-comp-margin-xxl);
-  font: var(--td-font-body-medium);
-  color: var(--td-text-color-secondary);
-}
-.item-container {
-  width: 400px;
-  max-width: 100%;
-  margin-top: var(--td-comp-margin-xxxxl);
-}
-.btn-container {
-  margin-top: var(--td-comp-margin-xxxxl);
-}
-.login-error {
-  margin-bottom: var(--td-comp-margin-l);
-}
-.copyright {
-  position: absolute;
-  left: 5%;
-  bottom: 64px;
-  font: var(--td-font-body-medium);
-  color: var(--td-text-color-secondary);
-}
-@media (max-width: 768px) {
-  .login-container {
-    top: 12%;
-    left: 6%;
-    right: 6%;
-  }
-  .item-container {
-    width: 100%;
-  }
-  .copyright {
-    display: none;
-  }
-}
-@media screen and (height <= 700px) {
-  .copyright {
-    display: none;
-  }
-}
+.login-lang { position: absolute; top: 24px; right: 28px; }
+.title-container { text-align: center; }
+.ddi-mark { width: 56px; height: 56px; border-radius: 16px; }
+.title { margin: 18px 0 4px; font-size: 26px; line-height: 1.4; font-weight: 650; letter-spacing: -.6px; }
+.sub-title, .copyright { font-size: 13px; color: var(--td-text-color-secondary); }
+.copyright { position: absolute; bottom: 24px; text-align: center; }
+.item-container { margin-top: 32px; }
+.item-container :deep(.t-input), .btn-container :deep(.t-button) { height: 46px; border-radius: 10px; }
+.btn-container { margin-top: 28px; }
+.login-error { margin-bottom: 16px; }
 </style>

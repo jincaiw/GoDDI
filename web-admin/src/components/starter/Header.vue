@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisiblePoll } from '@/composables/useVisiblePoll';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -277,14 +278,7 @@ async function refreshNotices() {
   notices.value = found;
 }
 
-let noticeTimer: number | undefined;
-onMounted(() => {
-  void refreshNotices();
-  noticeTimer = window.setInterval(() => void refreshNotices(), 30000);
-});
-onUnmounted(() => {
-  if (noticeTimer !== undefined) window.clearInterval(noticeTimer);
-});
+useVisiblePoll(refreshNotices, 30000);
 
 function openNotice(notice: HeaderNotice) {
   void router.push(notice.to);

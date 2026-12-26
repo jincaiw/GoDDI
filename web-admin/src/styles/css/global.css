@@ -685,3 +685,42 @@ html .t-card__subtitle {
     gap: var(--app-space-sm, 8px);
   }
 }
+/* Shared console surfaces. Theme tokens keep the same hierarchy in dark mode. */
+:root:not(.dark) {
+  --shell-content-bg: #f5f7fb;
+  --shell-border: #e4e9f1;
+  --shell-text: #182232;
+  --shell-muted: #617086;
+}
+.ddi-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--td-brand-color);
+  color: white;
+}
+.td-shell .td-aside { border-right: 1px solid var(--shell-border); }
+.td-shell .td-header { border-bottom: 1px solid var(--shell-border); }
+.td-shell .td-content .t-card {
+  border-radius: 14px;
+  border: 1px solid var(--shell-border);
+  box-shadow: 0 2px 5px rgb(26 46 81 / 3%);
+}
+.td-shell .td-content .t-card__title { font-weight: 600; letter-spacing: -.2px; }
+.td-shell .td-content .t-table th {
+  font-weight: 500;
+  background: var(--shell-content-bg);
+  color: var(--td-text-color-secondary);
+}
+.td-shell .t-button, .td-shell .t-input, .td-shell .t-menu__item { border-radius: 8px; }
+.td-shell .t-table td { font-variant-numeric: tabular-nums; }
+.td-shell .td-content { color: var(--shell-text); }
+@media (min-width: 1100px) {
+  .td-shell .td-main .td-content { padding: 24px 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .td-shell *, .login-wrapper * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

@@ -34,7 +34,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   await p.locator('input').nth(0).fill(USER);
   await p.locator('input').nth(1).fill(PASS);
   await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await p.waitForURL('**/dashboard');
   step('logged in as admin', !p.url().includes('/login'));
 
   const tok = await p.evaluate(() => sessionStorage.getItem('token'));
@@ -65,7 +65,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   await p.locator('input').nth(0).fill(readerName);
   await p.locator('input').nth(1).fill('AdminPass-0123456789');
   await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await p.waitForURL('**/dashboard');
   step('logged in as reader', !p.url().includes('/login'));
 
   // 3. Zones: the create button is v-if'd away entirely, and clicking a row
@@ -133,7 +133,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   await p2.locator('input').nth(0).fill(USER);
   await p2.locator('input').nth(1).fill(PASS);
   await p2.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p2.waitForTimeout(1500);
+  await p2.waitForURL('**/dashboard');
   const adminTok = await p2.evaluate(() => sessionStorage.getItem('token'));
   const adminCsrf = await p2.evaluate(() => sessionStorage.getItem('csrf_token') || '');
   // Reuse the test role. A fresh login obtains the effective permissions after each grant.
@@ -159,6 +159,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     await search.press('Enter');
     await p.waitForURL(`**${allowedPath}`);
     await p.reload({ waitUntil: 'networkidle' });
+    await p.locator('.td-header').waitFor({ state: 'visible' });
     const expandMenu = p.getByRole('button', { name: '展开菜单', exact: true });
     if (await expandMenu.isVisible()) await expandMenu.click();
     const side = p.locator('.td-aside');

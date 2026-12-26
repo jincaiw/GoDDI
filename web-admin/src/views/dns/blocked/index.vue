@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, reactive, ref } from 'vue';
+import { useVisiblePoll } from '@/composables/useVisiblePoll';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
@@ -45,7 +46,7 @@ const ruleForm = reactive({ pattern: '', match_type: 'suffix', response_type: 'N
 const blockingStatus = ref<BlockingStatus | null>(null);
 const disableMinutes = ref<number>(10);
 const disableOptions = [5, 10, 15, 30, 60, 120, 240].map(m => ({ label: `${m} min`, value: m }));
-let statusTimer: ReturnType<typeof setInterval> | null = null;
+
 
 const matchOptions = computed(() =>
   ['exact', 'suffix', 'wildcard', 'regex'].map(value => ({ label: dnsMatchLabel(t, value), value }))
@@ -359,13 +360,7 @@ function confirmFlush() {
   });
 }
 
-onMounted(() => {
-  void loadBlockingStatus();
-  statusTimer = setInterval(loadBlockingStatus, 30000);
-});
-onUnmounted(() => {
-  if (statusTimer) clearInterval(statusTimer);
-});
+useVisiblePoll(loadBlockingStatus, 30000);
 </script>
 
 <template>

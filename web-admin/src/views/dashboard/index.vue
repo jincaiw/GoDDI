@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Link as TLink } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
-import { DesktopOutline, GridOutline } from '@vicons/ionicons5';
 import {
   getDNSStats,
   getDashboardStats,
@@ -60,12 +58,15 @@ const topStats = ref<TopStats>({
   rcodes: { total: 0, noerror: 0, nxdomain: 0, servfail: 0, refused: 0, other: 0 }
 });
 
+let topStatsRequest = 0;
 async function loadTop() {
+  const id = ++topStatsRequest;
   topError.value = '';
   try {
-    topStats.value = await getDashboardTop(topRange.value, 10);
+    const result = await getDashboardTop(topRange.value, 10);
+    if (id === topStatsRequest) topStats.value = result;
   } catch (err) {
-    topError.value = errorText(err);
+    if (id === topStatsRequest) topError.value = errorText(err);
   }
 }
 
@@ -79,12 +80,15 @@ const statsRangeOptions = computed(() => [
 ]);
 const ltStats = ref<StatsResponse | null>(null);
 
+let ltStatsRequest = 0;
 async function loadLongTermStats() {
+  const id = ++ltStatsRequest;
   statsError.value = '';
   try {
-    ltStats.value = await getDNSStats({ range: statsRange.value });
+    const result = await getDNSStats({ range: statsRange.value });
+    if (id === ltStatsRequest) ltStats.value = result;
   } catch (err) {
-    statsError.value = errorText(err);
+    if (id === ltStatsRequest) statsError.value = errorText(err);
   }
 }
 
@@ -94,7 +98,7 @@ const cacheSeries = computed(() =>
 
 function trendOf(values: number[]): string {
   const positive = values.filter(value => Number(value) > 0);
-  if (positive.length < 2) return '0%';
+  if (positive.length < 2) return '';
   const first = positive[0];
   const last = positive[positive.length - 1];
   const rate = ((last - first) / first) * 100;
@@ -112,8 +116,7 @@ function rankCell(h2: typeof h, row: Record<string, unknown>) {
 const rankColumns = computed<PrimaryTableCol[]>(() => [
   { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 80, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
   { align: 'left', ellipsis: true, colKey: 'name', title: t('dashboard.topClients'), minWidth: 160 },
-  { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 },
-  { align: 'center', colKey: 'operation', title: t('dashboard.trend'), width: 90, cell: () => h(TLink, { theme: 'primary' }, () => t('dashboard.rankInfo')) }
+  { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 }
 ]);
 
 const rankData = computed(() =>
@@ -123,8 +126,7 @@ const rankData = computed(() =>
 const domainColumns = computed<PrimaryTableCol[]>(() => [
   { align: 'center', colKey: 'rankIndex', title: t('dashboard.rank'), width: 80, cell: (_h, { row }) => rankCell(h, row as Record<string, unknown>) },
   { align: 'left', ellipsis: true, colKey: 'name', title: t('dashboard.topDomains'), minWidth: 160 },
-  { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 },
-  { align: 'center', colKey: 'operation', title: t('dashboard.trend'), width: 90, cell: () => h(TLink, { theme: 'primary' }, () => t('dashboard.rankInfo')) }
+  { align: 'center', colKey: 'count', title: t('dashboard.count'), width: 90 }
 ]);
 
 const domainData = computed(() =>
@@ -155,11 +157,12 @@ async function loadAll() {
   dashboardError.value = '';
   auditError.value = '';
   chartReady.value = false;
-  await Promise.all([loadTop(), loadLongTermStats()]);
 
   const [dashboardResult, auditResult] = await Promise.allSettled([
     getDashboardStats(),
-    listAuditLogs({ page: 1, page_size: 10 })
+    listAuditLogs({ page: 1, page_size: 10 }),
+    loadTop(),
+    loadLongTermStats()
   ]);
 
   if (dashboardResult.status === 'fulfilled') {
@@ -195,10 +198,7 @@ onMounted(loadAll);
 
 <template>
   <div class="td-page dashboard-base">
-    <!--
- dashboard/base starts directly with TopPanel; the shell already
-         carries the page title and HA badge in the header.
--->
+    <h1 class="overview-title">{{ t('route.dashboard') }}</h1>
     <ConfigReplicationAlert />
     <TAlert
       v-if="dashboardError || topError || statsError || auditError"
@@ -212,19 +212,18 @@ onMounted(loadAll);
       </template>
     </TAlert>
 
-    <!-- TopPanel: four KPI cards, first one on the brand background. -->
+
     <TRow :gutter="[16, 16]" class="row-container">
       <TCol :xs="6" :xl="3">
         <TCard :title="t('dashboard.dnsQueriesToday')" :bordered="false" class="dashboard-item dashboard-item--main-color">
           <div class="dashboard-item-top"><span>{{ stats.dnsQueries.toLocaleString('en-US') }}</span></div>
-          <div class="dashboard-item-left"><DashboardSparkline :values="chartData.queries" type="line" /></div>
-          <template #footer>
+          <div class="dashboard-item-left"><span v-if="!chartData.queries.some(Boolean)" class="dashboard-item-icon"><TIcon name="internet" /></span><DashboardSparkline v-else :values="chartData.queries" type="line" /></div>
+          <template v-if="dnsTrend" #footer>
             <div class="dashboard-item-bottom">
               <div class="dashboard-item-block">
-                <span>{{ t('dashboard.sinceLastWeek') }}</span>
+                <span>{{ t('dashboard.trend') }}</span>
                 <DashboardTrend :value="dnsTrend" />
               </div>
-              <TIcon name="chevron-right" />
             </div>
           </template>
         </TCard>
@@ -232,14 +231,13 @@ onMounted(loadAll);
       <TCol :xs="6" :xl="3">
         <TCard :title="t('dashboard.cacheHitRate')" :bordered="false" class="dashboard-item">
           <div class="dashboard-item-top"><span>{{ stats.cacheHitRate }}%</span></div>
-          <div class="dashboard-item-left"><DashboardSparkline :values="cacheSeries" type="bar" /></div>
-          <template #footer>
+          <div class="dashboard-item-left"><span v-if="!cacheSeries.some(Boolean)" class="dashboard-item-icon"><TIcon name="chart-pie" /></span><DashboardSparkline v-else :values="cacheSeries" type="bar" /></div>
+          <template v-if="cacheTrend" #footer>
             <div class="dashboard-item-bottom">
               <div class="dashboard-item-block">
-                <span>{{ t('dashboard.sinceLastWeek') }}</span>
+                <span>{{ t('dashboard.trend') }}</span>
                 <DashboardTrend :value="cacheTrend" />
               </div>
-              <TIcon name="chevron-right" />
             </div>
           </template>
         </TCard>
@@ -247,25 +245,13 @@ onMounted(loadAll);
       <TCol :xs="6" :xl="3">
         <TCard :title="t('dashboard.activeLeases')" :bordered="false" class="dashboard-item">
           <div class="dashboard-item-top"><span>{{ stats.activeLeases.toLocaleString('en-US') }}</span></div>
-          <div class="dashboard-item-left"><span class="dashboard-item-icon"><DesktopOutline /></span></div>
-          <template #footer>
-            <div class="dashboard-item-bottom">
-              <div class="dashboard-item-block"><span>{{ t('dashboard.sinceLastWeek') }}</span><DashboardTrend value="0%" /></div>
-              <TIcon name="chevron-right" />
-            </div>
-          </template>
+          <div class="dashboard-item-left"><span class="dashboard-item-icon"><TIcon name="desktop" /></span></div>
         </TCard>
       </TCol>
       <TCol :xs="6" :xl="3">
         <TCard :title="t('dashboard.ipamUsage')" :bordered="false" class="dashboard-item">
           <div class="dashboard-item-top"><span>{{ stats.ipamUsage }}%</span></div>
-          <div class="dashboard-item-left"><span class="dashboard-item-icon"><GridOutline /></span></div>
-          <template #footer>
-            <div class="dashboard-item-bottom">
-              <div class="dashboard-item-block"><span>{{ t('dashboard.sinceLastWeek') }}</span><DashboardTrend value="0%" /></div>
-              <TIcon name="chevron-right" />
-            </div>
-          </template>
+          <div class="dashboard-item-left"><span class="dashboard-item-icon"><TIcon name="layers" /></span></div>
         </TCard>
       </TCol>
     </TRow>
@@ -346,6 +332,15 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
+.overview-title { margin: 0; font-size: 26px; line-height: 1.4; letter-spacing: -.6px; font-weight: 650; }
+.dashboard-item-left :deep(.sparkline) { width: clamp(46px,6vw,100px); height: 36px; }
+@media (max-width: 600px) {
+  .dashboard-base .dashboard-item { padding: 12px; }
+  .dashboard-base .dashboard-item-top > span { font-size: 24px; }
+  .dashboard-item-left { display: none; }
+  .dashboard-base .dashboard-chart-card { padding: 14px; }
+}
+
 .dashboard-base { display: flex; flex-direction: column; gap: 16px; }
 .dashboard-error { margin-bottom: 8px; }
 .row-container { width: 100%; }
@@ -364,18 +359,18 @@ onMounted(loadAll);
 .dashboard-item :deep(.t-card__title) { font: var(--td-font-body-medium); color: var(--td-text-color-secondary); }
 .dashboard-item :deep(.t-card__body) {
   display: flex; flex-direction: column; justify-content: space-between; flex: 1; position: relative;
-  padding: 0; margin-top: var(--td-comp-margin-s); margin-bottom: var(--td-comp-margin-l);
+  padding: 0; margin-top: 12px;
 }
 .dashboard-item-top { display: flex; align-items: flex-start; }
-.dashboard-item-top > span { font: var(--td-font-headline-medium); color: var(--td-text-color-primary); }
+.dashboard-item-top > span { font-size: 32px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--td-text-color-primary); }
 .dashboard-item-bottom { display: flex; align-items: center; justify-content: space-between; }
 .dashboard-item-bottom > .t-icon { font-size: var(--td-comp-size-xxxs); cursor: pointer; }
 .dashboard-item-block { display: flex; align-items: center; gap: var(--td-comp-margin-s); color: var(--td-text-color-placeholder); }
 .dashboard-item-left { position: absolute; top: 0; right: 0; }
 .dashboard-item-icon {
   display: inline-flex; align-items: center; justify-content: center;
-  width: var(--td-comp-size-xxxl); height: var(--td-comp-size-xxxl);
-  border-radius: 50%; background: var(--td-brand-color-light); color: var(--td-brand-color); font-size: 24px;
+  width: 36px; height: 36px;
+  border-radius: 11px; background: var(--td-brand-color-light); color: var(--td-brand-color); font-size: 20px;
 }
 /* The KPI row reads better as four equal cards; hierarchy comes from the
    value color instead of a solid brand block (user feedback: the solid blue
@@ -390,7 +385,7 @@ onMounted(loadAll);
 }
 .dashboard-chart-card :deep(.t-card__header), .dashboard-rank-card :deep(.t-card__header), .dashboard-overview-card :deep(.t-card__header) { padding: 0; }
 .dashboard-chart-card :deep(.t-card__title), .dashboard-rank-card :deep(.t-card__title), .dashboard-overview-card :deep(.t-card__title) {
-  font: var(--td-font-title-large); font-weight: 400;
+  font-size: 17px; font-weight: 600; line-height: 26px;
 }
 .dashboard-chart-card :deep(.t-card__body), .dashboard-rank-card :deep(.t-card__body), .dashboard-overview-card :deep(.t-card__body) {
   padding: 0; margin-top: var(--td-comp-margin-l);
@@ -423,7 +418,7 @@ onMounted(loadAll);
   border-radius: var(--td-radius-medium);
 }
 .export-tile__label { font: var(--td-font-body-small); color: var(--td-text-color-secondary); }
-.export-tile__value { font: var(--td-font-headline-medium); color: var(--td-text-color-primary); }
+.export-tile__value { font-size: 32px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--td-text-color-primary); }
 .export-tile__meta {
   font: var(--td-font-body-small);
   color: var(--td-text-color-placeholder);
