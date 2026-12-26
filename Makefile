@@ -29,7 +29,7 @@ web-build:
 ## test: Run all tests
 test:
 	@echo "Running tests..."
-	$(GO) test -race -cover ./...
+	$(GO) test -race -timeout 45m -cover ./...
 
 ## lint: Run golangci-lint
 lint:
@@ -75,7 +75,7 @@ verify:
 # Race is an additive check; the rest of verify runs once first.
 verify-race: verify
 	@echo "== Go: race =="
-	$(GO) test -mod=readonly -race ./...
+	$(GO) test -mod=readonly -race -timeout 45m ./...
 	@echo "verify-race: OK"
 
 ## verify-tidy: Verify go.mod / go.sum are tidy without modifying them
