@@ -10,7 +10,7 @@ LDFLAGS=-ldflags "-X main.Version=$(VERSION) -X main.GitCommit=$(shell git rev-p
 # Build directory
 BUILD_DIR=./dist
 
-.PHONY: all build test bench lint clean docker-build migrate fmt vet verify verify-race verify-browser verify-tidy verify-dns-drill verify-dns-drill-container h2-up h2-down h2-test h2-fault-test h2-consistency-check h2-report h2-build h2-certs h2-dns-test h2-ipam-test h2-transfer-test h2-fault-kernel h2-web-test h2-config-author h2-dns-ps-test
+.PHONY: all build test bench lint clean docker-build migrate fmt vet verify verify-race verify-browser verify-tidy verify-dns-drill verify-dns-drill-container h2-up h2-down h2-test h2-fault-test h2-consistency-check h2-report h2-build h2-certs h2-dns-test h2-ipam-test h2-transfer-test h2-fault-kernel h2-web-test h2-config-author h2-coord-partition h2-dns-ps-test
 
 all: lint test build
 
@@ -148,6 +148,10 @@ h2-ipam-test:
 
 h2-web-test:
 	@bash tests/h2/scripts/web-acceptance.sh
+
+# Standalone drill. Recreates the disposable H2 stack and its volumes.
+h2-coord-partition:
+	@bash tests/h2/scripts/coord-partition.sh
 
 h2-config-author:
 	@bash tests/h2/scripts/config-author-acceptance.sh

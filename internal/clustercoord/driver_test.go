@@ -194,3 +194,31 @@ func waitForRole(t *testing.T, c *Coordinator, want Role, within time.Duration) 
 	}
 	t.Fatalf("role = %s, want %s within %s", c.Role(), want, within)
 }
+
+func TestFollowerDoesNotContestWhileReceivingHeartbeats(t *testing.T) {
+	cfg := threeNode()
+	cfg.ElectionTimeout = 250 * time.Millisecond
+	cfg.HeartbeatInterval = 20 * time.Millisecond
+	c, err := New(cfg, NewMemStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Driver{Coord: c, Peers: []string{"b", "c"}, Transport: newFakeTransport("b", "c")}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	for i := 0; i < 16; i++ {
+		if err := c.ObserveLeader(1, "b", 1); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(35 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if c.State().Term != 1 || c.Role() != RoleFollower {
+		t.Fatalf("unexpected election: %+v", c.State())
+	}
+}

@@ -41,6 +41,9 @@ for path in sorted(glob.glob(os.path.join(out, "app-faults-*.jsonl")) + glob.glo
         except Exception:
             continue
         specialist_faults[r.get("id", "?")] = r.get("verdict")
+# Use only the selected coordinator run, including its epoch check.
+for row in suites.get("coord-partition", {}).get("checks", []):
+    specialist_faults[row["id"]] = row["status"]
 faults = dict(generic_faults)
 faults.update(specialist_faults)
 # Kernel/app suites also use suffixed child ids such as H2-004a. Promote the
@@ -56,7 +59,7 @@ for parent, verdicts in children.items():
         faults[parent] = "FAIL"
     elif verdicts and all(v == "PASS" for v in verdicts):
         faults[parent] = "PASS"
-expected = ["dns", "dns-transfer", "dhcp", "ipam", "ipam-lifecycle-replication", "split-plane", "faults", "app-faults", "kernel-faults", "config-author", "dns-primary-secondary", "auto-failover", "config-replication", "web"]
+expected = ["dns", "dns-transfer", "dhcp", "ipam", "ipam-lifecycle-replication", "split-plane", "faults", "app-faults", "kernel-faults", "config-author", "coord-partition", "dns-primary-secondary", "auto-failover", "config-replication", "web"]
 missing = [s for s in expected if s not in suites]
 tot = collections.Counter()
 for name, d in suites.items():
@@ -68,6 +71,7 @@ verdict = "PASS" if tot["fail"] == 0 and not missing else ("FAIL" if tot["fail"]
 # consumer can distinguish an unimplemented product capability from a failed
 # check.
 known_boundaries = {
+    "kernel-faults": "Only confirmed fault injections count. See the kernel-faults JSONL for missing network emulation or storage prerequisites.",
     "config-author": "ADR-0011 single-author rule is verified; the ADR-0005 coordinator is implemented in internal/clustercoord and pinned by contract tests, but a real multi-host partition drill is still required for an external HA conclusion",
     "faults": "H2-020 licence expiry is implemented and covered by contract tests; the H2 drill installs signed fixtures to prove writes are refused while the data plane keeps serving",
 }

@@ -163,6 +163,10 @@ func TestSupersededLeaderIsFenced(t *testing.T) {
 	if err := c.ObserveLeader(req.Term+1, "b", epoch+1); err != nil {
 		t.Fatal(err)
 	}
+	// Later heartbeats must not silently rejoin a fenced node.
+	if err := c.ObserveLeader(req.Term+1, "b", epoch+1); err != nil {
+		t.Fatal(err)
+	}
 	if c.Role() != RoleFenced {
 		t.Fatalf("a superseded leader must be fenced, got %s", c.Role())
 	}
@@ -281,5 +285,21 @@ func TestSingleNodeIsItsOwnQuorum(t *testing.T) {
 	}
 	if err := c.AuthorizePublish(c.Epoch()); err != nil {
 		t.Fatalf("a single-node leader must authorize: %v", err)
+	}
+}
+
+func TestWitnessVotesWithoutStandingForElection(t *testing.T) {
+	cfg := threeNode()
+	cfg.NodeID = "c"
+	c, err := New(cfg, NewMemStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.BeginElection(); err == nil || c.Role() != RoleFollower || c.State().Term != 0 {
+		t.Fatal("witness entered election")
+	}
+	vote, err := c.HandleVote(VoteRequest{Term: 1, Candidate: "a"})
+	if err != nil || !vote.Granted {
+		t.Fatalf("vote=%+v err=%v", vote, err)
 	}
 }

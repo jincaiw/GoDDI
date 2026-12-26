@@ -25,10 +25,6 @@ bad(){ FAIL=$((FAIL+1)); record "$1" FAIL "$2"; echo "FAIL | $1 $2"; }
 nv(){ NV=$((NV+1)); record "$1" NOT_VERIFIED "$2"; echo "NOT_VERIFIED | $1 $2"; }
 
 COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.coord.yml)
-API_A=http://127.0.0.1:18181
-API_B=http://127.0.0.1:18182
-TOKEN=h2-coord-peer-token-0123456789
-
 waithealth(){ for _ in $(seq 1 60); do
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = healthy ] && return 0
     sleep 2
@@ -38,10 +34,10 @@ waithealth(){ for _ in $(seq 1 60); do
 hostport(){ case "$1" in node-a) echo 18181;; node-b) echo 18182;; *) echo "";; esac; }
 login(){ # $1 port -> prints token
   local r t
-  r=$(curl -s -X POST "http://127.0.0.1:$1/api/v1/auth/login" -H 'Content-Type: application/json' \
+  r=$(curl -s --max-time 5 -X POST "http://127.0.0.1:$1/api/v1/auth/login" -H 'Content-Type: application/json' \
     -d '{"username":"admin","password":"AdminPass-0123456789"}')
   t=$(printf '%s' "$r" | python3 -c 'import json,sys
-try: print(json.load(sys.stdin)["data"]["token"])
+try: d=json.load(sys.stdin)["data"]; print(d["token"]+"|"+d["csrf_token"])
 except Exception: print("")')
   printf '%s' "$t"
 }
@@ -49,7 +45,7 @@ except Exception: print("")')
 # logs would make the drill depend on log formatting, and a role that can only be
 # read out of a log line is one nobody can alert on either.
 coord_role(){ # $1 port, $2 token
-  curl -s "http://127.0.0.1:$1/api/v1/cluster/coordinator" -H "Authorization: Bearer $2" \
+  curl -s --max-time 5 "http://127.0.0.1:$1/api/v1/cluster/coordinator" -H "Authorization: Bearer ${2%|*}" \
     | python3 -c 'import json,sys
 try: print(json.load(sys.stdin)["data"]["role"])
 except Exception: print("")'
@@ -61,13 +57,20 @@ node_role(){ # $1 node name
   tok=$(login "$port"); [ -z "$tok" ] && { echo ""; return; }
   coord_role "$port" "$tok"
 }
-# publish attempts a configuration write and prints the HTTP status.
-publish(){ # $1 port, $2 token, $3 name
-  curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$1/api/v1/dhcp/scopes" \
-    -H "Authorization: Bearer $2" -H 'Content-Type: application/json' \
-    -d "{\"name\":\"$3\",\"subnet\":\"10.77.20.0/24\",\"start_ip\":\"10.77.20.10\",\"end_ip\":\"10.77.20.50\",\"lease_time\":600}"
+# A scope create only exercises DHCP validation. Use the version service
+# and echo the observed epoch, so the coordinator decides the write.
+publish(){
+  local epoch
+  epoch=$(curl -fsS --max-time 5 "http://127.0.0.1:$1/api/v1/cluster/coordinator" -H "Authorization: Bearer ${2%|*}" |
+    python3 -c 'import json,sys; print(int(json.load(sys.stdin)["data"]["epoch"]))') || return 1
+  if [ "${4:-}" = stale ]; then epoch=$((epoch-1)); fi
+  curl --max-time 10 -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$1/api/v1/config/publish" \
+    -H "Authorization: Bearer ${2%|*}" -H "X-CSRF-Token: ${2#*|}" -H 'Content-Type: application/json' \
+    -d "$(printf '{"resource_type":"dns_records","resource_id":"coord-zone","epoch":%s,"content":{"schema":1,"records":[{"name":"%s","type":"A","value":"192.0.2.1","ttl":300,"enabled":true}]}}' "$epoch" "$3")"
 }
 
+cleanup(){ "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1; }
+trap cleanup EXIT
 echo "### ADR-0005 coordinator partition drill"
 "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1
 if ! "${COMPOSE[@]}" up -d >/dev/null 2>&1; then
@@ -77,10 +80,17 @@ if ! "${COMPOSE[@]}" up -d >/dev/null 2>&1; then
 fi
 if ! waithealth node-a || ! waithealth node-b || ! waithealth node-c; then
   nv H2-021 "the three-member coordinator pair did not become healthy"
-  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1
   printf 'COORD PARTITION PASS=%d FAIL=%d NOT_VERIFIED=%d\n' "$PASS" "$FAIL" "$NV"
   exit 2
 fi
+
+# Isolated fixtures on both data nodes, before the first publish.
+for node in node-a node-b; do
+  docker exec "$node" sqlite3 /var/lib/goddi/goddi.db "INSERT INTO dns_zones
+    (id,name,type,enabled,default_ttl,soa_mname,soa_rname,serial,refresh,retry,expire,minimum)
+    VALUES ('coord-zone','coord.test.','primary',1,3600,'ns.coord.test.','hostmaster.coord.test.',1,3600,600,86400,300);" ||
+    { bad H2-021 "failed to seed test zone"; exit 1; }
+done
 
 # 1. A leader is elected. With three members and one heartbeat per second, one of
 #    the two data nodes must win within the election timeout plus a margin.
@@ -103,6 +113,9 @@ if [ -n "$leader" ]; then
   port=$(hostport "$leader")
   tok=$(login "$port")
   if [ -n "$tok" ]; then
+    stale=$(publish "$port" "$tok" "coord-stale-$TS" stale)
+    [ "$stale" = 403 ] && ok H2-021g "leader rejected stale epoch (HTTP 403)" ||
+      bad H2-021g "stale epoch returned HTTP $stale"
     code=$(publish "$port" "$tok" "coord-ok-$TS")
     [ "$code" = "201" ] && ok H2-021b "the elected leader publishes configuration (HTTP 201)" \
       || bad H2-021b "the elected leader could not publish (HTTP $code)"
@@ -115,15 +128,23 @@ fi
 #    must stop publishing; the surviving side must keep a leader.
 if [ -n "$leader" ]; then
   other=node-a; [ "$leader" = "node-a" ] && other=node-b
-  # Cut every path from the leader: disconnect it from the management network the
-  # peers use. The client network stays up so the data plane keeps serving.
-  docker network disconnect -f goddi-h2_mgmt-net "$leader" >/dev/null 2>&1
-  sleep 6
+  # Preserve host access for observation. Block all addresses Docker DNS
+  # can return for either peer, including shared client and replica networks.
+  for peer in "$other" node-c; do
+    ips=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$peer")
+    [ -n "$ips" ] || { nv H2-021c "missing peer addresses"; exit 2; }
+    for ip in $ips; do
+      docker exec "$leader" ip route add blackhole "$ip/32" || { nv H2-021c "isolation failed"; exit 2; }
+    done
+  done
+  sleep 10
   lport=$(hostport "$leader"); ltok=$(login "$lport"); role=$(coord_role "$lport" "$ltok")
-  if [ "$role" = "leader" ]; then
+  if [[ "$role" != follower && "$role" != candidate && "$role" != fenced && "$role" != leader ]]; then
+    bad H2-021c "no role returned by the isolated leader"
+  elif [ "$role" = "leader" ]; then
     bad H2-021c "the isolated leader still believes it leads (role=$role)"
   else
-    ok H2-021c "the isolated leader stepped down (role=${role:-follower})"
+    ok H2-021c "the isolated leader stepped down (role=$role)"
   fi
   port=$(hostport "$leader")
   tok=$(login "$port")
@@ -161,7 +182,6 @@ else
   nv H2-021f "no leader to isolate"
 fi
 
-"${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1
 printf 'COORD PARTITION PASS=%d FAIL=%d NOT_VERIFIED=%d\n' "$PASS" "$FAIL" "$NV"
 python3 - "$J" "$OUT/coord-partition-summary-$TS.json" "$PASS" "$FAIL" "$NV" <<'PY'
 import json, sys

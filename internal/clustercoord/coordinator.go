@@ -214,11 +214,12 @@ type Coordinator struct {
 	cfg   Config
 	store Store
 
-	mu      sync.Mutex
-	state   DurableState
-	role    Role
-	lastAck time.Time
-	now     func() time.Time
+	mu            sync.Mutex
+	state         DurableState
+	role          Role
+	lastAck       time.Time
+	lastHeartbeat time.Time
+	now           func() time.Time
 }
 
 // New builds a coordinator, loading whatever the node last persisted.
@@ -321,6 +322,11 @@ func (c *Coordinator) HandleVote(req VoteRequest) (VoteResponse, error) {
 // outcome: that needs the responses, which the caller collects and passes to
 // ResolveElection.
 func (c *Coordinator) BeginElection() (VoteRequest, error) {
+	for _, member := range c.cfg.Members {
+		if member.ID == c.cfg.NodeID && member.Witness {
+			return VoteRequest{}, errors.New("clustercoord: a witness cannot stand for election")
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.role == RoleFenced {
@@ -455,7 +461,11 @@ func (c *Coordinator) ObserveLeader(term int64, leader string, epoch int64) erro
 		return fmt.Errorf("clustercoord: persisting observed leader: %w", err)
 	}
 	c.state = next
+	c.lastHeartbeat = time.Now()
 	switch {
+	case c.role == RoleFenced:
+		// Repeated heartbeats cannot replace an explicit operator rejoin.
+		return nil
 	case c.cfg.NodeID == leader:
 		c.role = RoleLeader
 	case wasLeader || (c.role == RoleLeader):

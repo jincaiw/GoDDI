@@ -43,6 +43,7 @@ func requireConfigService(w http.ResponseWriter) *configver.Service {
 // raw also preserves the caller's byte-for-byte intent for the revision
 // snapshot (the service canonicalises it).
 type publishConfigRequest struct {
+	Epoch            int64           `json:"epoch"`
 	ResourceType     string          `json:"resource_type"`
 	ResourceID       string          `json:"resource_id"`
 	Content          json.RawMessage `json:"content"`
@@ -73,6 +74,8 @@ func writeConfigError(w http.ResponseWriter, err error) {
 	var validation *configver.ValidationError
 
 	switch {
+	case errors.Is(err, configver.ErrNotAuthorized):
+		response.Forbidden(w, "集群协调器拒绝发布")
 	case errors.As(err, &conflict):
 		response.Conflict(w, conflict.Error())
 	case errors.As(err, &idempotencyConflict):
@@ -232,6 +235,7 @@ func PublishConfigRevision(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := svc.Publish(configver.PublishRequest{
+		Epoch:            req.Epoch,
 		ResourceType:     configver.ResourceType(req.ResourceType),
 		ResourceID:       req.ResourceID,
 		Content:          req.Content,

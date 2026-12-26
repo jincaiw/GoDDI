@@ -22,11 +22,13 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 
 	goddiassets "github.com/jincaiw/GoDDI"
+	"github.com/jincaiw/GoDDI/internal/clustercoord"
 	"github.com/jincaiw/GoDDI/internal/configver"
 )
 
@@ -573,5 +575,33 @@ func TestTheListingAndTheDiffAgree(t *testing.T) {
 	changes, ok := dataField(t, out)["changes"].([]any)
 	if !ok || len(changes) == 0 {
 		t.Fatalf("a publish that changed one record reports no change: %+v", dataField(t, out))
+	}
+}
+
+func TestPublishChecksCallerEpoch(t *testing.T) {
+	svc, db := configVersionEnv(t)
+	seedConfigZone(t, db, "zone-epoch", "epoch.test.")
+	c, err := clustercoord.New(clustercoord.Config{ElectionTimeout: time.Minute, HeartbeatInterval: time.Second, NodeID: "a", Members: []clustercoord.Member{{ID: "a"}}}, clustercoord.NewMemStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := svc.Authorizer()
+	svc.SetAuthorizer(c)
+	t.Cleanup(func() { svc.SetAuthorizer(old) })
+	req, err := c.BeginElection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ResolveElectionFrom(req.Term, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		epoch string
+		want  int
+	}{{"0", 403}, {"1", 201}} {
+		code, body := call(t, PublishConfigRevision, http.MethodPost, "/api/v1/config/publish", `{"resource_type":"dns_records","resource_id":"zone-epoch","epoch":`+tc.epoch+`,"content":{"schema":1,"records":[{"name":"www","type":"A","value":"192.0.2.1","ttl":300,"enabled":true}]}}`)
+		if code != tc.want {
+			t.Fatalf("epoch %s: got %d want %d: %+v", tc.epoch, code, tc.want, body)
+		}
 	}
 }

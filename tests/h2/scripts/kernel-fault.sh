@@ -31,7 +31,12 @@ tcclear(){ local node=$1 iface=$2
   docker run --rm --net=container:"$node" --cap-add NET_ADMIN --entrypoint sh "$TOOLS" -c "tc qdisc del dev $iface root 2>/dev/null; true" >/dev/null 2>&1; }
 replif(){ docker exec "$1" sh -c 'ip -4 -o addr show | awk "{print \$2,\$4}" | grep "10\.77\.2\." | awk "{print \$1}" | head -1'; }
 dora(){ docker exec client sh -c "ip link set eth0 down 2>/dev/null; ip link set eth0 address 02:00:00:00:04:$1; ip link set eth0 up; rm -f /tmp/kf.log; udhcpc -i eth0 -n -q -f -x hostname:kf$1 -t 6 -T 2 >/tmp/kf.log 2>&1; grep -o 'lease of [0-9.]*' /tmp/kf.log | awk '{print \$3}' | head -1"; }
-cleanup(){ tcclear node-a "$(replif node-a)"; tcclear node-b "$(replif node-b)"; }
+# The lab peers have fixed addresses on the replication network. A /32
+# blackhole drops only packets sent to the other peer, preserving management.
+blocked(){ docker exec "$1" ip route show | awk -v peer="$2" '$1=="blackhole" && ($2==peer || $2==peer"/32"){found=1} END{exit !found}'; }
+cut(){ docker exec "$1" ip route add blackhole "$2/32" && blocked "$1" "$2"; }
+heal(){ docker exec "$1" ip route del blackhole "$2/32" 2>/dev/null || true; }
+cleanup(){ heal node-a 10.77.2.12; heal node-b 10.77.2.11; tcclear node-a "$(replif node-a)"; tcclear node-b "$(replif node-b)"; }
 trap cleanup EXIT
 
 # baseline: node-a primary, node-b standby, a wide scope, and an IPAM subnet so
@@ -46,26 +51,24 @@ echo "repl ifaces: node-a=$A_IF node-b=$B_IF"
 [ -n "$A_IF" ] && [ -n "$B_IF" ] || { nv H2-004 "replication interface not found"; nv H2-005 "replication interface not found"; nv H2-006 "replication interface not found"; echo "KERNEL FAULTS PASS=0 FAIL=0 NOT_VERIFIED=3"; exit 2; }
 
 echo "### H2-004 one-way replication fault (node-a -> node-b dropped)"
-OUT4=$(tcis node-a "$A_IF" "netem loss 100%")
-case "$OUT4" in *netem*) ok H2-004a "netem loss 100% applied on node-a egress ($A_IF)";; *) nv H2-004a "could not apply netem: $OUT4";; esac
+if cut node-a 10.77.2.12; then
+  ok H2-004a "node-a drops packets destined to node-b on replication network"
+else
+  nv H2-004a "failed to block replication egress"
+fi
 sleep 8
-# Confirm the fault is one-way at the packet level: the qdisc is present only on
-# node-a's egress, and node-b has no qdisc at all. (A TCP handshake still fails
-# because it needs both directions; that is expected and is why the assertion is
-# about where the fault is installed, not about a ping succeeding.)
-QB=$(docker run --rm --net=container:node-b --cap-add NET_ADMIN --entrypoint sh "$TOOLS" -c "tc qdisc show dev $B_IF" 2>/dev/null | tail -1)
-QA=$(docker run --rm --net=container:node-a --cap-add NET_ADMIN --entrypoint sh "$TOOLS" -c "tc qdisc show dev $A_IF" 2>/dev/null | tail -1)
-case "$QA" in *netem*) case "$QB" in *netem*) nv H2-004b "both sides carry a qdisc (not one-way)";; *) ok H2-004b "fault is one-way: netem only on node-a egress, node-b clean";; esac;; *) nv H2-004b "node-a qdisc missing after apply";; esac
-if [[ "$QA" == *netem* && -n "$QB" && "$QB" != *netem* ]]; then
+if blocked node-a 10.77.2.12 && docker exec node-b ip route get 10.77.2.11 >/dev/null; then
+  ok H2-004b "reverse route remains reachable, forward route blackholed"
   IP4=$(dora 04)
   LOG4=$(docker logs --since 30s node-a 2>&1)
   if [ -z "${IP4:-}" ]; then ok H2-004c "primary withheld the ACK under a one-way fault"; else bad H2-004c "primary still ACKed under one-way fault ($IP4)"; fi
   case "$LOG4" in *"withholding"*|*"no second copy"*|*"silent"*) ok H2-004d "log shows the fail-closed reason";; *) nv H2-004d "no fail-closed log line captured";; esac
 else
+  nv H2-004b "could not verify direction"
   nv H2-004c "required network fault not confirmed"
   nv H2-004d "required network fault not confirmed"
 fi
-tcclear node-a "$A_IF"; sleep 6
+heal node-a 10.77.2.12; sleep 6
 
 echo "### H2-005 replication latency and loss"
 OUT5a=$(tcis node-a "$A_IF" "netem delay 120ms loss 5%"); OUT5b=$(tcis node-b "$B_IF" "netem delay 120ms loss 5%")
@@ -89,20 +92,20 @@ fi
 tcclear node-a "$A_IF"; tcclear node-b "$B_IF"; sleep 6
 
 echo "### H2-006 replication acknowledgement loss (node-b -> node-a dropped)"
-OUT6=$(tcis node-b "$B_IF" "netem loss 100%")
-case "$OUT6" in *netem*) ok H2-006a "netem loss 100% applied on node-b egress (ACK path)";; *) nv H2-006a "could not apply netem: $OUT6";; esac
-if [[ "$OUT6" == *netem* ]]; then
+if cut node-b 10.77.2.11 && docker exec node-a ip route get 10.77.2.12 >/dev/null; then
+  ok H2-006a "node-b drops replication replies to node-a"
   sleep 8
   IP6=$(dora 06)
   if [ -z "${IP6:-}" ]; then ok H2-006b "ACK withheld while replication acknowledgements are lost"; else bad H2-006b "ACK granted while ACK path is broken ($IP6)"; fi
-  tcclear node-b "$B_IF"; sleep 8
+  heal node-b 10.77.2.11; sleep 8
   IP6b=$(dora 07)
   [ -n "${IP6b:-}" ] && ok H2-006c "recovery: ACK resumes after the fault is cleared ($IP6b)" || nv H2-006c "no ACK after recovery"
 
 else
+  nv H2-006a "could not verify ACK path fault"
   nv H2-006b "required network fault not confirmed"
   nv H2-006c "required network fault not confirmed"
-  tcclear node-b "$B_IF"
+  heal node-b 10.77.2.11
 fi
 echo "### H2-013 disk capacity exhausted"
 NET=goddi-h2-diskfull; NODE=h2-diskfull
