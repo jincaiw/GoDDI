@@ -202,7 +202,7 @@ const hasSignal = computed(() => points.value.some(point => point.total > 0 || p
       </div>
       <div v-if="!hasSignal" class="stats-trend__hint">{{ t('common.noData') }}</div>
     </template>
-    <div v-else class="stats-trend__empty"><TEmpty :description="t('common.noData')" /></div>
+    <div v-else class="stats-trend__empty"><TIcon name="chart-line" size="36px" aria-hidden="true" />{{ t('common.noData') }}</div>
   </div>
 </template>
 
@@ -239,5 +239,5 @@ const hasSignal = computed(() => points.value.some(point => point.total > 0 || p
   font: var(--td-font-body-medium);
   color: var(--td-text-color-placeholder);
 }
-.stats-trend__empty { height: 320px; display: grid; place-items: center; }
+.stats-trend__empty { height: 212px; display: grid; place-content: center; justify-items: center; gap: 10px; color: var(--td-text-color-secondary); background: repeating-linear-gradient(to bottom, var(--shell-border) 0 1px, transparent 1px 53px); }
 </style>

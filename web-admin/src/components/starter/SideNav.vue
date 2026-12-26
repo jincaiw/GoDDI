@@ -33,7 +33,7 @@ async function openCollapsedGroup(event: MouseEvent) {
   <TAside :width="collapsed ? '64px' : '232px'" class="td-aside">
     <!-- Use a native button so the home affordance is reachable by keyboard. -->
     <button type="button" class="td-logo" :aria-label="$t('route.dashboard')" @click="emit('home')">
-      <TIcon name="logo-github-filled" size="26px" />
+      <span class="ddi-mark"><TIcon name="layers" size="21px" /></span>
       <span v-if="!collapsed" class="td-logo-text">GoDDI Console</span>
     </button>
     <TMenu

@@ -53,7 +53,9 @@ const PAGES = [
     // Error state must surface rather than render a silent blank page.
     await p.route(`**${page.api}`, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}' }));
     await p.reload({ waitUntil: 'networkidle' });
-    await p.waitForTimeout(900);
+    await p.waitForFunction(() =>
+      document.querySelector('.t-message') || /boom|失败|failed/i.test(document.body.innerText),
+      undefined, { timeout: 15000 });
     const errBody = await p.locator('body').innerText();
     step(`${page.id} error surfaces`, /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0);
     await p.unroute(`**${page.api}`);
@@ -61,7 +63,9 @@ const PAGES = [
     // Empty state.
     await p.route(`**${page.api}`, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"code":0,"message":"success","data":[],"meta":{"total":0}}' }));
     await p.reload({ waitUntil: 'networkidle' });
-    await p.waitForTimeout(900);
+    await p.waitForFunction(() =>
+      document.querySelector('.t-empty') || /暂无数据|无数据|暂无可显示|no data|Nothing to show/i.test(document.body.innerText),
+      undefined, { timeout: 15000 });
     const emptyBody = await p.locator('body').innerText();
     step(`${page.id} empty renders`,
       (await p.locator('.t-empty').count()) > 0 ||

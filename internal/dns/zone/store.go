@@ -36,8 +36,11 @@ type ZoneRecord struct {
 type zoneData struct {
 	zone    *Zone
 	records map[string][]dns.RR // key: lowercase name -> records
-	soa     *dns.SOA
-	ns      []*dns.NS
+	// Built before publishing the snapshot. Flat zones need neither map.
+	emptyNames map[string]struct{}
+	wildcards  map[string][]dns.RR // suffix after "*."
+	soa        *dns.SOA
+	ns         []*dns.NS
 	// special is set for zones that do not participate in authoritative
 	// lookups ("allowed" / "blocked"); empty for normal zones.
 	special string
@@ -429,6 +432,7 @@ func (s *Store) loadFromDB() (map[string]*zoneData, time.Time) {
 			}
 		}
 
+		zd.indexNames(zoneName)
 		newZones[zoneName] = zd
 	}
 
@@ -493,7 +497,7 @@ func (s *Store) Lookup(qname string, qtype uint16) (string, []dns.RR, bool) {
 	name := qname
 	for {
 		if zd, ok := s.zones[name]; ok && zd.special == "" {
-			answers := s.lookupInZone(zd, qname, qtype)
+			answers := zd.lookupInZone(name, qname, qtype)
 			if answers != nil {
 				return name, answers, true
 			}
@@ -508,7 +512,7 @@ func (s *Store) Lookup(qname string, qtype uint16) (string, []dns.RR, bool) {
 
 		if name == "." {
 			if zd, ok := s.zones["."]; ok {
-				answers := s.lookupInZone(zd, qname, qtype)
+				answers := zd.lookupInZone(name, qname, qtype)
 				if answers != nil {
 					return ".", answers, true
 				}
@@ -684,25 +688,12 @@ func (s *Store) NameExists(zoneName, qname string) bool {
 	if _, exists := zd.records[fqdn]; exists {
 		return true
 	}
-	// A name matched by a wildcard exists even when the queried qtype is
-	// absent. Reporting NXDOMAIN there would let a resolver cache a negative
-	// answer for a name the zone actually publishes.
-	for _, wild := range wildcardCandidates(dns.Fqdn(strings.ToLower(zoneName)), fqdn) {
-		if _, exists := zd.records[wild]; exists {
-			return true
-		}
-	}
-	zone := dns.Fqdn(strings.ToLower(zoneName))
-	// The apex always exists: the SOA is there even when no other record is.
-	if fqdn == zone {
+	// Wildcards and empty non-terminals yield NODATA, not NXDOMAIN.
+	if fqdn == zoneName || zd.wildcard(zoneName, fqdn) != nil {
 		return true
 	}
-	// An empty non-terminal exists. "a.b.example." is an ENT when the zone
-	// publishes "x.a.b.example." but nothing at "a.b.example." itself: the name
-	// is part of the zone's tree, so the answer is NODATA, never NXDOMAIN.
-	// Answering NXDOMAIN would let a resolver cache "this branch does not
-	// exist" and then refuse every name below it.
-	return hasDescendant(zd, zone, fqdn)
+	_, exists := zd.emptyNames[fqdn]
+	return exists
 }
 
 // Delegation returns the referral for a name delegated out of a zone: the NS
@@ -765,28 +756,59 @@ func (s *Store) Delegation(zoneName, qname string) (ns []dns.RR, glue []dns.RR, 
 	return nil, nil, false
 }
 
-// hasDescendant reports whether any record exists strictly below qname inside
-// the zone. That is the whole definition of an empty non-terminal: the name
-// itself owns nothing, but something beneath it does.
-//
-// Asking "is any record below this name" rather than walking ancestors is what
-// keeps it correct at every depth, including one label below the apex, where
-// the only ancestor is the apex itself.
-func hasDescendant(zd *zoneData, zoneName, qname string) bool {
-	if !dns.IsSubDomain(zoneName, qname) {
-		return false
-	}
-	for name := range zd.records {
-		if name != qname && dns.IsSubDomain(qname, name) {
-			return true
+// indexNames moves the descendant scan out of the query path. Use DNS
+// label boundaries so an escaped dot does not introduce a false ancestor.
+func (zd *zoneData) indexNames(apex string) {
+	for name, rr := range zd.records {
+		if strings.HasPrefix(name, "*.") {
+			if zd.wildcards == nil {
+				zd.wildcards = make(map[string][]dns.RR)
+			}
+			zd.wildcards[name[2:]] = rr
+		}
+		for offset := 0; ; {
+			next, end := dns.NextLabel(name, offset)
+			if end || len(name)-next <= len(apex) {
+				break
+			}
+			parent := name[next:]
+			if !dns.IsSubDomain(apex, parent) {
+				break
+			}
+			if _, indexed := zd.emptyNames[parent]; indexed {
+				break
+			}
+			if _, owns := zd.records[parent]; owns {
+				break
+			}
+			if zd.emptyNames == nil {
+				zd.emptyNames = make(map[string]struct{})
+			}
+			zd.emptyNames[parent] = struct{}{}
+			offset = next
 		}
 	}
-	return false
+}
+
+// Look up the nearest wildcard first, stopping at the zone boundary.
+func (zd *zoneData) wildcard(apex, name string) []dns.RR {
+	if len(zd.wildcards) == 0 || !dns.IsSubDomain(apex, name) {
+		return nil
+	}
+	for offset := 0; ; {
+		next, end := dns.NextLabel(name, offset)
+		if end || len(name)-next < len(apex) {
+			return nil
+		}
+		if rr := zd.wildcards[name[next:]]; rr != nil {
+			return rr
+		}
+		offset = next
+	}
 }
 
 // lookupInZone searches for matching records in a specific zone.
-func (s *Store) lookupInZone(zd *zoneData, qname string, qtype uint16) []dns.RR {
-	zoneName := dns.Fqdn(strings.ToLower(zd.zone.Name))
+func (zd *zoneData) lookupInZone(zoneName, qname string, qtype uint16) []dns.RR {
 
 	// SOA query for the zone itself.
 	if qtype == dns.TypeSOA && strings.EqualFold(qname, zoneName) {
@@ -811,21 +833,11 @@ func (s *Store) lookupInZone(zd *zoneData, qname string, qtype uint16) []dns.RR 
 	// Look up records by name.
 	rrs, ok := zd.records[qname]
 	if !ok {
-		// RFC 4592 wildcard match: try the closest enclosing wildcard first
-		// ("*.b.example.com." before "*.example.com.").
-		for _, wild := range wildcardCandidates(zoneName, qname) {
-			if wrrs, wok := zd.records[wild]; wok {
-				rrs = wrrs
-				ok = true
-				// Present the answer under the queried name, not under the
-				// wildcard name that produced it.
-				rrs = rewriteRRName(rrs, qname)
-				break
-			}
+		wild := zd.wildcard(zoneName, qname)
+		if wild == nil {
+			return nil
 		}
-	}
-	if !ok {
-		return nil
+		rrs = rewriteRRName(wild, qname)
 	}
 
 	// Filter by type.
@@ -846,32 +858,6 @@ func (s *Store) lookupInZone(zd *zoneData, qname string, qtype uint16) []dns.RR 
 	}
 
 	return answers
-}
-
-// wildcardCandidates returns the wildcard names to try for qname inside
-// zoneName, ordered from the closest enclosing wildcard to the zone apex
-// wildcard (e.g. "a.b.example.com." yields "*.b.example.com." then
-// "*.example.com."). Both arguments are FQDNs. Returns nil when qname is not
-// inside the zone.
-func wildcardCandidates(zoneName, qname string) []string {
-	if !strings.HasSuffix(strings.ToLower(qname), strings.ToLower(zoneName)) {
-		return nil
-	}
-	prefix := strings.TrimSuffix(qname, zoneName)
-	if prefix == "" {
-		return nil
-	}
-	labels := strings.Split(strings.TrimSuffix(prefix, "."), ".")
-	candidates := make([]string, 0, len(labels))
-	for i := 0; i < len(labels); i++ {
-		rest := strings.Join(labels[i+1:], ".")
-		if rest == "" {
-			candidates = append(candidates, "*."+zoneName)
-			continue
-		}
-		candidates = append(candidates, "*."+rest+"."+zoneName)
-	}
-	return candidates
 }
 
 // rewriteRRName returns copies of rrs with their owner name set to name, so a

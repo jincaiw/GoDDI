@@ -22,7 +22,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('logged in', !p.url().includes('/login'));
 
   await p.goto(BASE + '/logs/audit', { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1200);
+  await p.locator('.t-table tbody tr').filter({ hasText: /\d{2}:\d{2}:\d{2}/ }).first().waitFor({ timeout: 15000 });
   const zhBody = await p.locator('body').innerText();
   step('Chinese UTC warning rendered', /浏览器时区库/.test(zhBody));
   step('authoritative UTC shown beside local time', /GMT\+0|UTC/.test(zhBody) && (zhBody.match(/\d{2}:\d{2}:\d{2}/g) || []).length >= 2, zhBody.slice(0, 300));

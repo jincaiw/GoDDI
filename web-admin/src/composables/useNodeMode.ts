@@ -1,4 +1,5 @@
 import { readonly, ref } from 'vue';
+import { useVisiblePoll } from './useVisiblePoll';
 import { getHAStatus, type DHCPHAStatus } from '@/service/api/goddi/ha';
 
 /**
@@ -15,10 +16,6 @@ import { getHAStatus, type DHCPHAStatus } from '@/service/api/goddi/ha';
  */
 export type NodeMode = 'single' | 'ha-primary' | 'ha-standby' | 'ha-degraded';
 
-const mode = ref<NodeMode>('ha-degraded');
-let started = false;
-let inFlight: Promise<void> | null = null;
-
 /** Pure mapping, exported so the state contract can be reviewed and tested. */
 export function mapHAStatusToNodeMode(s: DHCPHAStatus): NodeMode {
   if (!s.ha_enabled) return 'single';
@@ -34,6 +31,8 @@ export function mapHAStatusToNodeMode(s: DHCPHAStatus): NodeMode {
 }
 
 export function useNodeMode() {
+  const mode = ref<NodeMode>('ha-degraded');
+  let inFlight: Promise<void> | null = null;
   async function refresh() {
     if (inFlight) return inFlight;
     inFlight = (async () => {
@@ -47,12 +46,6 @@ export function useNodeMode() {
     })();
     return inFlight;
   }
-  if (!started) {
-    started = true;
-    void refresh();
-    if (typeof window !== 'undefined') {
-      window.setInterval(() => void refresh(), 15000);
-    }
-  }
+  useVisiblePoll(refresh, 15000);
   return { mode: readonly(mode), refresh };
 }

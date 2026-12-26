@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"github.com/google/uuid"
 )
@@ -117,7 +118,13 @@ func AutoInitializeAdmin(db *sql.DB) error {
 		return nil // Not configured, skip auto-initialization
 	}
 
-	return InitializeAdmin(db, username, password)
+	if err := InitializeAdmin(db, username, password); err != nil {
+		return err
+	}
+	// Only on first provisioning, release the large temporary password hashing
+	// buffer before serving traffic. Idle servers may otherwise retain it.
+	debug.FreeOSMemory()
+	return nil
 }
 
 // getAdminRoleIDTx returns the ID of the admin role using a transaction.

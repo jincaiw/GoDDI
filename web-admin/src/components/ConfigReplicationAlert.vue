@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useVisiblePoll } from '@/composables/useVisiblePoll';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getConfigReplicationStatus, type ConfigReplicationStatus } from '@/service/api/goddi/ha';
 
@@ -14,7 +15,6 @@ defineOptions({ name: 'ConfigReplicationAlert' });
 const { t } = useI18n();
 const status = ref<ConfigReplicationStatus | null>(null);
 const loadError = ref('');
-let timer: number | undefined;
 
 async function refresh() {
   try {
@@ -86,13 +86,8 @@ const healthyLine = computed(() => {
     : '';
   return t('haStatus.replHealthy') + versions + ' · ' + t('haStatus.replLastSync') + ' ' + (s.synced_at || '—');
 });
-onMounted(() => {
-  void refresh();
-  timer = window.setInterval(() => void refresh(), 10000);
-});
-onUnmounted(() => {
-  if (timer !== undefined) window.clearInterval(timer);
-});
+useVisiblePoll(refresh, 10000);
+
 </script>
 
 <template>
