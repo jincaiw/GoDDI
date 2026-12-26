@@ -382,3 +382,35 @@ func TestAPlanForAnIPv6SubnetIsARefusal(t *testing.T) {
 			rec.Code, http.StatusBadRequest, rec.Body.String())
 	}
 }
+
+func TestScopeOverlapReturnsConflictWithoutWriting(t *testing.T) {
+	db := newControlPlaneTestDB(t)
+	wireControlPlane(t, db)
+	create := func(name, start, end string) *scope.Scope {
+		t.Helper()
+		sc, err := DHCPServices.ScopeMgr.CreateScope(scope.ScopeOptions{Name: name, Subnet: "10.77.3.0/24", StartIP: start, EndIP: end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sc
+	}
+	create("existing", "10.77.3.100", "10.77.3.200")
+	other := create("other", "10.77.3.210", "10.77.3.220")
+	body := []byte(`{"name":"collision","subnet":"10.77.3.0/24","start_ip":"10.77.3.150","end_ip":"10.77.3.180","lease_time":600}`)
+	rec := httptest.NewRecorder()
+	CreateDHCPScope(rec, scopeCreateRequest(t, body))
+	if rec.Code != http.StatusConflict || countScopesNamed(t, db, "collision") != 0 {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	r := chi.NewRouter()
+	r.Put("/scopes/{id}", UpdateDHCPScope)
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/scopes/"+other.ID, bytes.NewReader(body)))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
+	}
+	got, err := DHCPServices.ScopeMgr.GetScope(other.ID)
+	if err != nil || got.StartIP != other.StartIP || got.EndIP != other.EndIP || got.Name != other.Name {
+		t.Fatalf("conflicting update changed scope: %+v %v", got, err)
+	}
+}

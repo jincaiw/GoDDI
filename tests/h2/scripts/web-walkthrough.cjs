@@ -18,7 +18,7 @@ const ok = (m) => { console.log('PASS | ' + m); pass++; };
 const bad = (m) => { console.log('FAIL | ' + m); fail++; };
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.GODDI_CHROMIUM || undefined });
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -26,19 +26,19 @@ const bad = (m) => { console.log('FAIL | ' + m); fail++; };
   await page.fill('input[type="text"], input[name="username"]', 'admin');
   await page.fill('input[type="password"]', PASS);
   await page.click('button[type="submit"]');
-  await page.waitForTimeout(2500);
+  await page.waitForURL('**/dashboard');
+  await page.locator('.dashboard-item-top').first().waitFor();
   (await page.locator('text=仪表盘').count()) > 0 ? ok('logged in and dashboard rendered') : bad('login failed');
 
   // Navigate the zone page through the UI and use the real API for the write
   // (the harness's other suites cover the form interactions).
   // One login, one session: the CSRF token is bound to the token it was issued
   // with, so two independent logins produce a pair that does not match.
-  const auth = await page.evaluate(async () => {
-    const r = await fetch('/api/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'AdminPass-0123456789' }) });
-    const j = await r.json();
-    return { token: j.data.token, csrf: j.data.csrf_token };
-  });
-  const token = auth.token, csrf = auth.csrf;
+  const { token, csrf } = await page.evaluate(() => ({
+    token: sessionStorage.getItem('token'),
+    csrf: sessionStorage.getItem('csrf_token')
+  }));
+  if (!token || !csrf) throw new Error('UI login did not establish the session');
   const name = 'webtest' + Date.now() + '.test.';
   const created = await page.evaluate(async ([t, c, n]) => {
     const r = await fetch('/api/v1/dns/zones', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t, 'X-CSRF-Token': c }, body: JSON.stringify({ name: n, type: 'primary' }) });

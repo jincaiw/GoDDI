@@ -203,9 +203,8 @@ func (c *FactsConsumer) Status(ctx context.Context) (FactsConsumerStatus, error)
 	if status.HeadSequence > status.LastApplied {
 		status.Lag = status.HeadSequence - status.LastApplied
 	}
-	if status.FirstOutstandingSequence > 0 {
-		status.Gap = status.FirstOutstandingSequence > status.NextExpectedSequence
-	}
+	status.Gap = status.LastApplied > status.HeadSequence ||
+		status.FirstOutstandingSequence > status.NextExpectedSequence
 	return status, nil
 }
 

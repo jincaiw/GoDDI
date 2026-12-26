@@ -80,12 +80,8 @@ def main(repo: Path) -> int:
                   file=sys.stderr)
             return 1
 
-        count = len(list(Path(td).glob("*.json")))
-        # Several tests may capture the same operation (a handler-level test and
-        # a real-HTTP test both exercise getDnsZones). Coverage is measured by
-        # distinct operations captured, not by test count, but every operation
-        # named by a capturing test must appear -- a test that stopped dumping
-        # would silently reduce coverage.
+        # One operation may emit multiple response fixtures (success, error
+        # statuses or named variants). Count samples, not API operations.
         captured = {p.stem for p in Path(td).glob("*.json")}
         expected = set()
         for path in packages:
@@ -115,7 +111,7 @@ def main(repo: Path) -> int:
             return 1
 
     print(f"CONTRACT_GATE_OK: {len(tests)} capturing tests, "
-          f"{count} distinct operations checked")
+          f"{len(captured)} distinct response samples checked")
     return 0
 
 

@@ -3,8 +3,9 @@
 # config-replication suite shows both DNS propagation checks passing.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-f=$(ls -t reports/config-replication-summary-*.json 2>/dev/null | head -1)
-[ -z "${f:-}" ] && exit 0
+# Use the UTC timestamp in the filename. Copying reports can reorder mtimes.
+f=$(printf "%s\n" reports/config-replication-summary-*.json | LC_ALL=C sort | tail -n 1)
+[ ! -f "$f" ] && exit 0
 python3 - "$f" <<'PY'
 import json,sys
 d=json.load(open(sys.argv[1]))

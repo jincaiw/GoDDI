@@ -500,7 +500,7 @@ var upwardQueues = []struct{ table, key string }{
 	{"audit_log_dirty", "log_id"},
 }
 
-var factTransferColumns = []string{"event_id", "version", "entity", "action", "generation", "sequence", "source", "occurred_at", "payload_version", "payload"}
+var factTransferColumns = []string{"event_id", "version", "entity", "action", "generation", "sequence", "source", "occurred_at", "payload_version", "payload", "epoch", "prev_hash", "payload_hash", "tip_hash"}
 
 // PushFacts copies immutable lease facts to the control database. The control
 // copy owns consumer status; this store only marks delivery after the remote
@@ -542,7 +542,15 @@ func (r *Replicator) PushFacts(ctx context.Context, limit int) (int, error) {
 			refused = append(refused, pushFailure{key: p.key, err: errors.New("source fact disappeared while queued")})
 			continue
 		}
-		res, pushErr := stmt.ExecContext(ctx, p.values...)
+		// SQLite decodes DATETIME into time.Time. Bind the canonical wire
+		// representation so the facts relay can parse this copy as RFC3339.
+		values := append([]interface{}(nil), p.values...)
+		for i, v := range values {
+			if stamp, ok := v.(time.Time); ok {
+				values[i] = stamp.UTC().Format(time.RFC3339Nano)
+			}
+		}
+		res, pushErr := stmt.ExecContext(ctx, values...)
 		if pushErr == nil {
 			if affected, e := res.RowsAffected(); e == nil {
 				n += int(affected)

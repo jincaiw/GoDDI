@@ -9,16 +9,16 @@ const path = require('path');
 const { chromium } = require('playwright');
 const { BASE, USER, PASS, SHOT_DIR, launchOpts } = require('./common.cjs');
 
-const routes = [
-  '/dashboard',
-  '/admin', '/admin/groups', '/admin/roles', '/admin/sessions', '/admin/tokens', '/admin/users',
-  '/dhcp', '/dhcp/ha', '/dhcp/leases', '/dhcp/options', '/dhcp/reservations', '/dhcp/scopes',
-  '/dns', '/dns/allowed', '/dns/apps', '/dns/blocked', '/dns/cache', '/dns/dnssec',
-  '/dns/forwarders', '/dns/security', '/dns/zones',
-  '/ipam', '/ipam/addresses', '/ipam/spaces', '/ipam/subnets', '/ipam/retirement-archive',
-  '/logs', '/logs/audit', '/logs/dhcp', '/logs/dns', '/settings',
-  '/settings/system', '/settings/backup', '/settings/config-versions', '/tools/client'
-];
+// Keep the walk in sync with the router, including pages outside the menu.
+// Login and the dynamic zone detail are exercised with real fixtures below.
+// Exercise the iframe with a local blank document, without external traffic.
+const source = fs.readFileSync(path.resolve(__dirname, '../../web-admin/src/router/elegant/routes.ts'), 'utf8');
+const routes = [...source.matchAll(/^\s*path:\s*['"](\/[^'"]+)['"]/gm)]
+  .map(match => match[1])
+  .filter(route => !/^\/(login|iframe-page|dns\/zone-detail)\//.test(route));
+if (!routes.includes('/dashboard') || routes.some(route => route.includes(':'))) {
+  throw new Error('Check router paths and supply fixtures for dynamic routes');
+}
 
 const I18N = /\b((?:common|route|dns|dhcp|ipam|admin|settings|logs|tools|haStatus|sessions|theme|page|form|icon|menu)\.[A-Za-z0-9_.]+)\b/g;
 const ISO = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/g;
@@ -55,6 +55,10 @@ async function zoneDetailRoute(page) {
   page.on('pageerror', e => pageErrors.push(e.message));
 
   await page.goto(BASE + '/login', { waitUntil: 'networkidle' });
+  if (process.env.GODDI_AUDIT_SCREENSHOTS === '1') {
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(SHOT_DIR, 'login.png') });
+  }
   await page.locator('input').nth(0).fill(USER);
   await page.locator('input').nth(1).fill(PASS);
   await page.getByRole('button', { name: '登录' }).click();
@@ -62,7 +66,8 @@ async function zoneDetailRoute(page) {
 
   const zoneRoute = await zoneDetailRoute(page);
   if (!zoneRoute.route) throw new Error('no DNS zone fixture for /dns/zone-detail/:id');
-  const allRoutes = [...routes, zoneRoute.route];
+  const iframeRoute = '/iframe-page/' + encodeURIComponent('about:blank');
+  const allRoutes = [...routes, zoneRoute.route, iframeRoute];
   const out = [];
   let failed = 0;
   for (const route of allRoutes) {
@@ -72,6 +77,22 @@ async function zoneDetailRoute(page) {
       await page.goto(BASE + route, { waitUntil: 'networkidle', timeout: 15000 });
       await page.waitForTimeout(350);
       text = await page.locator('body').innerText();
+      if (route === '/ipam/retirement-archive' || route === '/dhcp/scopes') {
+        const title = route === '/dhcp/scopes' ? 'DHCP 地址池' : '退役归档';
+        await page.getByRole('heading', { name: title, exact: true }).waitFor({ state: 'visible', timeout: 5000 });
+      }
+      if (route === iframeRoute) {
+        await page.locator('iframe#iframePage[src="about:blank"]').waitFor({ state: 'visible' });
+      }
+      const actual = new URL(page.url()).pathname;
+      if (!text.trim() || (actual !== route && !actual.startsWith(route + '/'))) {
+        throw new Error('Empty page or unexpected destination: ' + actual);
+      }
+      if (process.env.GODDI_AUDIT_SCREENSHOTS === '1') {
+        fs.mkdirSync(SHOT_DIR, { recursive: true });
+        const name = route === zoneRoute.route ? 'dns-zone-detail' : route === iframeRoute ? 'iframe' : route.slice(1).replaceAll('/', '-');
+        await page.screenshot({ path: path.join(SHOT_DIR, name + '.png') });
+      }
       if (route === zoneRoute.route || route === '/tools/client') {
         const expandMenu = page.getByRole('button', { name: '展开菜单', exact: true });
         if (await expandMenu.isVisible()) await expandMenu.click();
@@ -81,6 +102,7 @@ async function zoneDetailRoute(page) {
       }
     } catch (e) {
       text = 'NAV_ERROR ' + e.message.slice(0, 160);
+      pageErrors.push(text);
     }
     const i18n = [...new Set([...text.matchAll(I18N)].map(m => m[1]))];
     const iso = [...new Set([...text.matchAll(ISO)].map(m => m[0]))];

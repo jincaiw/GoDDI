@@ -228,6 +228,10 @@ func CreateDHCPScope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sc, err := DHCPServices.ScopeMgr.CreateScope(opts)
+	if errors.Is(err, scope.ErrPoolOverlap) {
+		response.Conflict(w, "地址范围与已启用的 DHCP 地址池重叠")
+		return
+	}
 	if err != nil {
 		response.InternalErrorWithLog(w, "创建失败", err)
 		return
@@ -304,6 +308,10 @@ func UpdateDHCPScope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sc, err := DHCPServices.ScopeMgr.UpdateScope(id, opts)
+	if errors.Is(err, scope.ErrPoolOverlap) {
+		response.Conflict(w, "地址范围与已启用的 DHCP 地址池重叠")
+		return
+	}
 	if err != nil {
 		response.InternalErrorWithLog(w, "更新失败", err)
 		return

@@ -1,11 +1,15 @@
 package scope
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"sort"
 )
+
+// ErrPoolOverlap marks a conflict with another enabled scope.
+var ErrPoolOverlap = errors.New("address range overlaps an enabled scope")
 
 // ipToBig converts an address to an integer for numeric comparison.
 func ipToBig(ip net.IP) *big.Int {
@@ -81,7 +85,7 @@ func (m *Manager) validateNoOverlap(opts ScopeOptions, excludeID string) error {
 		}
 		if poolOverlap(start, end, es, ee) {
 			return fmt.Errorf(
-				"address range %s-%s overlaps scope %q (%s-%s); two scopes covering one address would hand it to two clients",
+				"%w: %s-%s conflicts with %q (%s-%s)", ErrPoolOverlap,
 				opts.StartIP, opts.EndIP, e.name, e.start, e.end)
 		}
 	}

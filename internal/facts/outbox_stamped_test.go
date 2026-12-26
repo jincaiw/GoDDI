@@ -2,6 +2,7 @@ package facts
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -41,5 +42,37 @@ func TestStampedOutboxProducesVerifiableChain(t *testing.T) {
 	}
 	if err := VerifyChain(events); err != nil {
 		t.Fatalf("chain did not verify: %v", err)
+	}
+}
+
+func TestStampedReplayDoesNotLeaveReplicaSequenceGap(t *testing.T) {
+	db := newFactsOutboxDB(t)
+	ob, err := NewObservationOutboxStamped(db, "dhcp_lease_facts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allocator, err := NewSequenceAllocator(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, want := range []int64{1, 1, 2} {
+		event := mkEnv(t, want, fmt.Sprintf(`{"id":%d}`, want))
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		event.Sequence, err = allocator.SequenceForEventTx(ctx, tx, event.EventID)
+		if err != nil || event.Sequence != want {
+			_ = tx.Rollback()
+			t.Fatalf("sequence=%d want=%d err=%v", event.Sequence, want, err)
+		}
+		if err := ob.EnqueueTx(ctx, tx, event); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

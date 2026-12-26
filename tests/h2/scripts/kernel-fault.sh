@@ -56,38 +56,54 @@ sleep 8
 QB=$(docker run --rm --net=container:node-b --cap-add NET_ADMIN --entrypoint sh "$TOOLS" -c "tc qdisc show dev $B_IF" 2>/dev/null | tail -1)
 QA=$(docker run --rm --net=container:node-a --cap-add NET_ADMIN --entrypoint sh "$TOOLS" -c "tc qdisc show dev $A_IF" 2>/dev/null | tail -1)
 case "$QA" in *netem*) case "$QB" in *netem*) nv H2-004b "both sides carry a qdisc (not one-way)";; *) ok H2-004b "fault is one-way: netem only on node-a egress, node-b clean";; esac;; *) nv H2-004b "node-a qdisc missing after apply";; esac
-IP4=$(dora 04)
-LOG4=$(docker logs --since 30s node-a 2>&1)
-if [ -z "${IP4:-}" ]; then ok H2-004c "primary withheld the ACK under a one-way fault"; else bad H2-004c "primary still ACKed under one-way fault ($IP4)"; fi
-case "$LOG4" in *"withholding"*|*"no second copy"*|*"silent"*) ok H2-004d "log shows the fail-closed reason";; *) nv H2-004d "no fail-closed log line captured";; esac
+if [[ "$QA" == *netem* && -n "$QB" && "$QB" != *netem* ]]; then
+  IP4=$(dora 04)
+  LOG4=$(docker logs --since 30s node-a 2>&1)
+  if [ -z "${IP4:-}" ]; then ok H2-004c "primary withheld the ACK under a one-way fault"; else bad H2-004c "primary still ACKed under one-way fault ($IP4)"; fi
+  case "$LOG4" in *"withholding"*|*"no second copy"*|*"silent"*) ok H2-004d "log shows the fail-closed reason";; *) nv H2-004d "no fail-closed log line captured";; esac
+else
+  nv H2-004c "required network fault not confirmed"
+  nv H2-004d "required network fault not confirmed"
+fi
 tcclear node-a "$A_IF"; sleep 6
 
 echo "### H2-005 replication latency and loss"
 OUT5a=$(tcis node-a "$A_IF" "netem delay 120ms loss 5%"); OUT5b=$(tcis node-b "$B_IF" "netem delay 120ms loss 5%")
 case "$OUT5a$OUT5b" in *netem*netem*) ok H2-005a "netem delay+loss applied on both replication interfaces";; *) nv H2-005a "netem not fully applied (a=$OUT5a b=$OUT5b)";; esac
-IP5=$(dora 05)
-if [ -n "${IP5:-}" ]; then
-  ok H2-005b "DORA succeeded under latency/loss ($IP5)"
-  # the binding must still reach the standby (retransmission absorbs the loss)
-  seen=0
-  for _ in $(seq 1 20); do
-    n=$(curl -s "http://127.0.0.1:18182/api/v1/dhcp/leases?ip=$IP5" -H "Authorization: Bearer $(printf '%s' "$(login 18182)"|jget "d['data']['token']")" | jget "d['meta']['total']")
-    [ "${n:-0}" -ge 1 ] && { seen=1; break; }; sleep 2
-  done
-  [ "$seen" -eq 1 ] && ok H2-005c "binding replicated to the standby despite loss (retransmission)" || nv H2-005c "binding not yet visible on the standby"
-else nv H2-005b "DORA failed under latency/loss"; fi
+if [[ "$OUT5a" == *netem* && "$OUT5b" == *netem* ]]; then
+  IP5=$(dora 05)
+  if [ -n "${IP5:-}" ]; then
+    ok H2-005b "DORA succeeded under latency/loss ($IP5)"
+    # the binding must still reach the standby (retransmission absorbs the loss)
+    seen=0
+    for _ in $(seq 1 20); do
+      n=$(curl -s "http://127.0.0.1:18182/api/v1/dhcp/leases?ip=$IP5" -H "Authorization: Bearer $(printf '%s' "$(login 18182)"|jget "d['data']['token']")" | jget "d['meta']['total']")
+      [ "${n:-0}" -ge 1 ] && { seen=1; break; }; sleep 2
+    done
+    [ "$seen" -eq 1 ] && ok H2-005c "binding replicated to the standby despite loss (retransmission)" || nv H2-005c "binding not yet visible on the standby"
+  else nv H2-005b "DORA failed under latency/loss"; fi
+else
+  nv H2-005b "required network fault not confirmed"
+  nv H2-005c "required network fault not confirmed"
+fi
 tcclear node-a "$A_IF"; tcclear node-b "$B_IF"; sleep 6
 
 echo "### H2-006 replication acknowledgement loss (node-b -> node-a dropped)"
 OUT6=$(tcis node-b "$B_IF" "netem loss 100%")
 case "$OUT6" in *netem*) ok H2-006a "netem loss 100% applied on node-b egress (ACK path)";; *) nv H2-006a "could not apply netem: $OUT6";; esac
-sleep 8
-IP6=$(dora 06)
-if [ -z "${IP6:-}" ]; then ok H2-006b "ACK withheld while replication acknowledgements are lost"; else bad H2-006b "ACK granted while ACK path is broken ($IP6)"; fi
-tcclear node-b "$B_IF"; sleep 8
-IP6b=$(dora 07)
-[ -n "${IP6b:-}" ] && ok H2-006c "recovery: ACK resumes after the fault is cleared ($IP6b)" || nv H2-006c "no ACK after recovery"
+if [[ "$OUT6" == *netem* ]]; then
+  sleep 8
+  IP6=$(dora 06)
+  if [ -z "${IP6:-}" ]; then ok H2-006b "ACK withheld while replication acknowledgements are lost"; else bad H2-006b "ACK granted while ACK path is broken ($IP6)"; fi
+  tcclear node-b "$B_IF"; sleep 8
+  IP6b=$(dora 07)
+  [ -n "${IP6b:-}" ] && ok H2-006c "recovery: ACK resumes after the fault is cleared ($IP6b)" || nv H2-006c "no ACK after recovery"
 
+else
+  nv H2-006b "required network fault not confirmed"
+  nv H2-006c "required network fault not confirmed"
+  tcclear node-b "$B_IF"
+fi
 echo "### H2-013 disk capacity exhausted"
 NET=goddi-h2-diskfull; NODE=h2-diskfull
 docker network inspect "$NET" >/dev/null 2>&1 || docker network create --subnet 10.77.9.0/24 "$NET" >/dev/null

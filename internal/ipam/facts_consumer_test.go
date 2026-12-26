@@ -221,3 +221,24 @@ func TestFactsConsumerLifecycleStopIsIdempotentAndWakeNeverBlocks(t *testing.T) 
 		t.Fatalf("stopped status = %+v, %v", status, err)
 	}
 }
+
+func TestFactsConsumerDetectsWatermarkAheadOfLog(t *testing.T) {
+	db := newConsumerDB(t)
+	t.Cleanup(func() { _ = db.Close() })
+	outbox, err := facts.NewObservationOutbox(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer, err := NewFactsConsumer(NewLinkage(db), outbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedObservationEvent(t, outbox, 1, LeaseActionBind)
+	if _, err := db.Exec("INSERT OR REPLACE INTO facts_projection_watermark(domain, applied_seq) VALUES ('ipam', 51)"); err != nil {
+		t.Fatal(err)
+	}
+	status, err := consumer.Status(context.Background())
+	if err != nil || !status.Gap || status.HeadSequence != 1 || status.LastApplied != 51 {
+		t.Fatalf("watermark ahead of log: %+v, err=%v", status, err)
+	}
+}
