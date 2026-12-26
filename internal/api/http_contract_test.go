@@ -11805,3 +11805,53 @@ func TestRealHTTPM6EvidenceStaleMFARefusalIsAudited(t *testing.T) {
 			[]string{"real-http-request", "stale-mfa-refused", "no-write", "audit-side-effect"}},
 	})
 }
+
+func TestRealHTTPClusterDiagnostics(t *testing.T) {
+	srv, _, token := integrationServer(t)
+	const path = "/api/v2/cluster/diagnostics"
+	const key = "diagnostic-cluster-0001"
+	post := func(k, body string) (int, string) {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Idempotency-Key", k)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(b)
+	}
+	for _, b := range []string{"", "null", "[]", "{}{}", "{\"node\":1}"} {
+		if code, _ := post(key, b); code != 400 {
+			t.Fatalf("invalid body %q returned %d", b, code)
+		}
+	}
+	if code, _ := post("", "{}"); code != 400 {
+		t.Fatalf("missing key returned %d", code)
+	}
+	handler.RegisterDHCPHAStatusProvider(func() map[string]any {
+		return map[string]any{"state": "paused", "role_in_force": "primary", "redundant": false, "peer_token": "never-include"}
+	})
+	t.Cleanup(func() { handler.RegisterDHCPHAStatusProvider(nil) })
+	code, first := post(key, "{}")
+	if code != 200 || !strings.Contains(first, "paused") || !strings.Contains(first, "redundant=false") || strings.Contains(first, "never-include") {
+		t.Fatalf("status=%d body=%s", code, first)
+	}
+	dumpResponse(t, "postClusterDiagnostics", []byte(first))
+	handler.RegisterDHCPHAStatusProvider(nil)
+	if code, replay := post(key, "{ }"); code != 200 || first != replay {
+		t.Fatalf("replay status=%d body=%s", code, replay)
+	}
+	if code, fresh := post("diagnostic-cluster-0002", "{}"); code != 200 || !strings.Contains(fresh, "standalone") {
+		t.Fatalf("standalone status=%d body=%s", code, fresh)
+	}
+}

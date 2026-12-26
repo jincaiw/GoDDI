@@ -158,16 +158,20 @@ func RegisterDHCPHAStatusProvider(fn func() map[string]any) {
 // GetDHCPHAConfig handles GET /api/v1/dhcp/ha: the same role/state/sequence
 // facts `goddi ha status` prints and `/ready` uses, as a read-only API.
 func GetDHCPHAConfig(w http.ResponseWriter, r *http.Request) {
+	response.OK(w, DHCPHASnapshot())
+}
+
+// DHCPHASnapshot reads the same local runtime facts for both API versions.
+func DHCPHASnapshot() map[string]any {
 	dhcpHAStatusMu.RLock()
 	provider := dhcpHAStatusProvider
 	dhcpHAStatusMu.RUnlock()
 	if provider == nil {
-		response.OK(w, map[string]any{
+		return map[string]any{
 			"ha_enabled": false,
 			"role":       "standalone",
 			"state":      "disabled",
-		})
-		return
+		}
 	}
-	response.OK(w, provider())
+	return provider()
 }
