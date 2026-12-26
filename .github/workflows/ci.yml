@@ -6,7 +6,6 @@ on:
 
 jobs:
   test:
-    needs: browser-regression
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -42,20 +41,6 @@ jobs:
           rm -rf web/dist
           mkdir -p web/dist
           cp -R web-admin/dist/. web/dist/
-
-      - name: Download browser evidence for HTTP acceptance tests
-        uses: actions/download-artifact@v4
-        with:
-          name: browser-evidence
-          path: .agents/v38/evidence
-
-      - name: Install independent OpenAPI validator
-        run: |
-          python3 -m venv .agents/v38/venv
-          .agents/v38/venv/bin/python -m pip install openapi-spec-validator==0.9.0
-
-      - name: Run Go tests
-        run: go test -race -timeout 45m ./...
 
       - name: Run Go vet
         run: go vet ./...
@@ -202,6 +187,15 @@ jobs:
             if [ -f "$log" ]; then cat "$log"; fi
           fi
           exit "$status"
+
+      # The HTTP package runs with its browser evidence in browser-regression.
+      # All other packages can run independently of that job.
+      - name: Run Go race tests outside the HTTP acceptance package
+        run: |
+          set -euo pipefail
+          api=$(go list ./internal/api)
+          packages=$(go list ./... | grep -Fxv "$api")
+          go test -race -timeout 45m $packages
 
   # L2: static linting. Conservative linter set (see .golangci.yml).
   lint:
@@ -431,12 +425,13 @@ jobs:
           # h2-report-ref needs generated tests/h2/reports evidence -> local only.
           export GODDI_SUITES="docs contracts i18n theme keyboard route-audit batch16 batch17 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy"
           export GODDI_SUITES="$(echo batch{18..32}) $GODDI_SUITES"
-          ./test/browser/run.sh | tee browser-run.log
+          mkdir -p .agents/v38/evidence
+          ./test/browser/run.sh | tee .agents/v38/evidence/browser-run.log
 
-      - name: Publish browser evidence for this run
-        uses: actions/upload-artifact@v4
-        with:
-          name: browser-evidence
-          path: browser-run.log
-          if-no-files-found: error
-          retention-days: 1
+      - name: Install independent OpenAPI validator
+        run: |
+          python3 -m venv .agents/v38/venv
+          .agents/v38/venv/bin/python -m pip install openapi-spec-validator==0.9.0
+
+      - name: Run HTTP package race tests against this run's browser evidence
+        run: go test -race -timeout 45m ./internal/api

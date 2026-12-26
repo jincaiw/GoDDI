@@ -1437,7 +1437,7 @@ func TestARollbackWithoutADraftWriterIsRefused(t *testing.T) {
 
 // stubFence records whether it was fenced and when it drained.
 type stubFence struct {
-	fenced  bool
+	fenced  chan struct{}
 	drained chan struct{}
 	// holdOpen keeps the drain from completing, so a caller can observe what
 	// happens when a handler never releases its permit.
@@ -1445,10 +1445,10 @@ type stubFence struct {
 }
 
 func newStubFence(holdOpen bool) *stubFence {
-	return &stubFence{drained: make(chan struct{}), holdOpen: holdOpen}
+	return &stubFence{fenced: make(chan struct{}), drained: make(chan struct{}), holdOpen: holdOpen}
 }
 
-func (f *stubFence) Fence() { f.fenced = true }
+func (f *stubFence) Fence() { close(f.fenced) }
 
 func (f *stubFence) Drained() <-chan struct{} { return f.drained }
 
@@ -1468,8 +1468,9 @@ func TestAPublishFencesRepliesAndWaitsForTheOnesInFlight(t *testing.T) {
 
 	// The fence is in place immediately, and the wait is still open because an
 	// outstanding permit has not been released.
-	time.Sleep(50 * time.Millisecond)
-	if !fence.fenced {
+	select {
+	case <-fence.fenced:
+	case <-time.After(5 * time.Second):
 		t.Fatal("the publish did not fence replies")
 	}
 	select {

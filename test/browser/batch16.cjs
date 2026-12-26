@@ -112,7 +112,11 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     await p.goto(BASE + path, { waitUntil: 'networkidle' });
     await p.waitForTimeout(1100);
     const body = await p.locator('body').innerText();
-    const rendered = !/404|not found/i.test(body) && body.length > 40;
+    // Job IDs can contain 404. Detect the actual error page instead of
+    // matching arbitrary digits in table cells.
+    const rendered = new URL(p.url()).pathname === path &&
+      (await p.locator('.exception-wrap').count()) === 0 &&
+      !/\b404\b|not found/i.test(body) && body.length > 40;
     const writeControls = await p.locator('button').filter({ hasText: pattern }).count();
     step(`${label} renders for reader`, rendered, body.slice(0, 80).replace(/\n/g, '|'));
     step(`${label} exposes no write control to reader`, writeControls === 0, `count=${writeControls}`);
