@@ -3,6 +3,7 @@ package ipam
 import (
 	"context"
 	"errors"
+	"github.com/jincaiw/GoDDI/internal/sqlitepolicy"
 	"log/slog"
 	"time"
 )
@@ -62,7 +63,7 @@ func (s FactsConsumerStatus) Readiness() string {
 	if !s.Started {
 		return FactsReadinessUnconfigured
 	}
-	if s.State == FactsConsumerFailed || s.Gap || s.Failed > 0 {
+	if s.State == FactsConsumerFailed || s.LastError != "" || s.Gap || s.Failed > 0 {
 		return FactsReadinessFailing
 	}
 	if s.State == FactsConsumerStopped {
@@ -211,15 +212,29 @@ func (c *FactsConsumer) Status(ctx context.Context) (FactsConsumerStatus, error)
 func (c *FactsConsumer) runLifecycle(ctx context.Context) {
 	defer close(c.done)
 	defer c.cancel()
+	attempt := 0
 	for {
 		applied, err := c.Replay(ctx, c.batchSize())
 		if err != nil {
+			c.lifecycleMu.Lock()
+			c.lifecycleErr = err
+			c.lifecycleMu.Unlock()
+			if sqlitepolicy.ProjectionRetry(ctx, err, attempt) {
+				attempt++
+				continue
+			}
 			if ctx.Err() != nil {
 				c.finishLifecycle(FactsConsumerStopped, nil)
 			} else {
 				c.finishLifecycle(FactsConsumerFailed, errors.Join(ErrFactsConsumerFailed, err))
 			}
 			return
+		}
+		if attempt > 0 {
+			c.lifecycleMu.Lock()
+			c.lifecycleErr = nil
+			c.lifecycleMu.Unlock()
+			attempt = 0
 		}
 		if applied > 0 {
 			continue

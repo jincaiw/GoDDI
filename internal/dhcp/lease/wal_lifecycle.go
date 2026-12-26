@@ -47,6 +47,9 @@ func (l *WALLifecycle) AppendDurable(event WALEvent) (WALEvent, error) {
 	if l.closed || l.admissionClosed {
 		return event, ErrWALLifecycleClosed
 	}
+	if err := l.applier.projectionBlock(); err != nil {
+		return event, err
+	}
 	appended, err := l.wal.AppendDurable(event)
 	if err != nil {
 		return event, err

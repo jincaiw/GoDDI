@@ -64,14 +64,6 @@ echo "### H2-009 duplicate / re-delivered replication event"
 # consumer status would instead break the already-advanced hash chain.
 control(){ sq /var/lib/goddi/goddi.db "$1"; }
 leases(){ sq /var/lib/goddi/leases.db "$1"; }
-restart_owner(){
-  docker restart node-a >/dev/null 2>&1
-  for _ in $(seq 1 40); do
-    [ "$(docker inspect -f '{{.State.Health.Status}}' node-a 2>/dev/null)" = healthy ] && break
-    sleep 2
-  done
-  sleep 5
-}
 IP=$(dora 01)
 if [ -n "$IP" ]; then
   for _ in $(seq 1 30); do
@@ -145,6 +137,7 @@ else nv H2-011 "could not inject watermark"; fi
 
 echo "### H2-012 SQLite write fault"
 # chmod cannot revoke an already open SQLite descriptor.
+started=$(docker inspect -f "{{.State.StartedAt}}" node-a)
 before=$(leases "select count(*) from dhcp_leases;")
 if leases "create trigger h2_block_write before insert on dhcp_leases begin select raise(abort,'H2_WRITE_BLOCK'); end;"; then
   blocked=$(dora 03)
@@ -152,18 +145,16 @@ if leases "create trigger h2_block_write before insert on dhcp_leases begin sele
   leases "drop trigger h2_block_write;"
   # In this WAL fixture SQLite is a projection. An ACK is allowed only
   # if the durable binding survives and reaches SQLite after recovery.
-  # AsyncApplier latches write failures. Remove the fault and restart
-  # explicitly to rebuild the projection from the durable WAL.
-  restart_owner
   recovered=$(dora 03)
   for _ in $(seq 1 20); do
     projected=$(leases "select count(*) from dhcp_leases where ip_address='$recovered' and lower(mac_address)='02:00:00:00:03:03';")
     [ "$projected" = 1 ] && break
     sleep 1
   done
-  if [ -z "$before" ] || [ "$before" != "$after" ]; then bad H2-012 "lease count changed during blocked insert"
+  if [ -z "$started" ] || [ "$started" != "$(docker inspect -f '{{.State.StartedAt}}' node-a)" ]; then bad H2-012 "node restarted"
+  elif [ -z "$before" ] || [ "$before" != "$after" ]; then bad H2-012 "lease count changed during blocked insert"
   elif [ -n "$blocked" ] && [ "$blocked" != "$recovered" ]; then bad H2-012 "lost WAL binding $blocked after projection fault"
-  elif [ -n "$recovered" ] && [ "$projected" = 1 ]; then ok H2-012 "SQLite insert blocked, ACK=${blocked:-none}, after restart retry and projection agree on $recovered"
+  elif [ -n "$recovered" ] && [ "$projected" = 1 ]; then ok H2-012 "SQLite insert blocked, ACK=${blocked:-none}, without restart retry and projection agree on $recovered"
   else bad H2-012 "could not confirm projection recovery"; fi
 else nv H2-012 "could not inject SQLite insert fault"; fi
 
@@ -177,15 +168,13 @@ if control "create trigger h2_pause_consumer before update of status on dhcp_ipa
   done
   control "drop trigger h2_pause_consumer;"
   if [ -n "$ev" ] && [ -n "$IP4" ]; then
-    # A failed consumer cannot be reused. Restart to replay the durable queue.
-    restart_owner
     for _ in $(seq 1 30); do
       st=$(control "select status from dhcp_ipam_observation_events where event_id='$ev';")
       [ "$st" = done ] && break
       sleep 1
     done
-    if [ "$st" = done ] && [ "$(control "select count(*) from dhcp_ipam_observation_events where status!='done';")" = 0 ] && [ "$(control "select count(*) from ipam_addresses where ip_address='$IP4';")" = 1 ]; then
-      ok H2-016 "after restart backlog drained, blocked event recovered from pending to done and projected $IP4 once"
+    if [ "$started" = "$(docker inspect -f '{{.State.StartedAt}}' node-a)" ] && [ "$st" = done ] && [ "$(control "select count(*) from dhcp_ipam_observation_events where status!='done';")" = 0 ] && [ "$(control "select count(*) from ipam_addresses where ip_address='$IP4';")" = 1 ]; then
+      ok H2-016 "without restart backlog drained, blocked event recovered from pending to done and projected $IP4 once"
     else bad H2-016 "event did not recover, status=$st"; fi
   else nv H2-016 "no pending event observed"; fi
 else nv H2-016 "could not inject consumer fault"; fi

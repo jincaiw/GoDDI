@@ -3,8 +3,11 @@ package lease
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
+
+	"github.com/jincaiw/GoDDI/internal/sqlitepolicy"
 	"time"
 )
 
@@ -290,4 +293,31 @@ func waitForFailure(t *testing.T, applier *AsyncApplier) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("applier did not fail")
+}
+
+func TestProjectionRetryRetainsOrder(t *testing.T) {
+	var calls []int64
+	a, err := NewAsyncApplier(context.Background(), 4, 0, func(_ context.Context, e WALEvent) error {
+		calls = append(calls, e.Seq)
+		if len(calls) == 1 {
+			return sqlitepolicy.ErrBusy
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, seq := range []int64{1, 2} {
+		if err := a.Submit(WALEvent{Version: 1, Seq: seq, Op: WALEventRemove, LeaseID: "l"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for a.Applied() != 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if a.Applied() != 2 || !slices.Equal(calls, []int64{1, 1, 2}) || a.Failed() != nil {
+		t.Fatal("replay did not retain order")
+	}
 }
