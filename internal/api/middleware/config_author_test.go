@@ -107,3 +107,11 @@ func TestConfigAuthorAllowsDNSSecondaryCreate(t *testing.T) {
 		t.Fatalf("non-zone write with type=secondary = %d, want 409", rec.Code)
 	}
 }
+
+func TestConfigAuthorV2Maintenance(t *testing.T) {
+	for _, path := range []string{"ipam/discovery", "license/install", "cluster/fence-evidence", "cluster/pair-prepare", "cluster/pair-execute", "cluster/recovery-prepare", "cluster/recovery-execute", "cluster/takeover-prepare", "cluster/takeover-execute", "system/notification-test", "system/restore-prepare", "system/restore-execute", "system/upgrade-prepare", "system/upgrade-execute"} {
+		if !isConfigWrite(httptest.NewRequest(http.MethodPost, "/api/v2/"+path, nil)) {
+			t.Errorf("missing author gate on %s", path)
+		}
+	}
+}

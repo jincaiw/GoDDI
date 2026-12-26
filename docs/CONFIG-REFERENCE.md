@@ -167,3 +167,26 @@
 
 > 环境变量不授予角色、epoch、fencing 或受保护写权限；`internal/enterprise` 的 10 个 `ErrNoAuthority` 哨兵恒关闭。
 
+
+## V2 维护操作的主机服务
+
+默认不启用外部执行。仅在部署方已有独立验证的主机服务时设置环境变量
+`GODDI_HOST_CONTROL=enabled`。本仓库不包含该主机服务。由系统管理员独占
+`/run/goddi-control` 的写权限，限服务账户连接 `supervisor.sock`。
+不得使用回显服务或让 Web 用户指定套接字。没有可信回执时，预检会标记
+`blocked`，执行不会报告成功。遇到超时或未确定的提交，先核对主机日志和
+`control_operations`，避免换键重复执行。
+
+每个 Unix 流连接传输一条换行结尾的 JSON 请求，含随机 nonce、subject
+（用户与会话摘要）、operation（去掉 /api/v2/ 的路径）、phase、key 和 parameters。
+服务必须校验调用进程，按主体、操作和幂等键去重，并在 10 秒内返回含相同
+nonce、phase 和 64 位小写十六进制 digest 的 JSON 回执。禁止记录 proof 和确认文本。
+
+- prepared 要把挑战、主体、到期时间、操作对象、哈希与权威状态绑定，保存至执行时。
+  挑战有效期两分钟。除配对使用 proof 外，confirmation 填预检返回的摘要。
+- fence-verified 仅在独立确认隔离、证据归属、目标节点及 epoch 后返回证据哈希。
+  客户端提交和数据库 pending 记录均不能证明隔离。
+- committed 必须先重新核实挑战、配对证明或双流诊断、启动身份、仲裁、围栏与 epoch CAS。
+  升级必须校验发行签名与回滚能力，恢复只允许在隔离且已围栏的环境校验并执行。
+  完成后返回原预检摘要。不能在时限内确认结果的服务不得提前报告成功。
+- delivered 按 routeId 和 revision 查询启用的路由，核准目的地并验证实际投递后返回回执摘要。

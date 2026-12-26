@@ -81,3 +81,11 @@ func TestAllowedWritesPassThrough(t *testing.T) {
 		t.Fatalf("an allowed write = %d, want 200", code)
 	}
 }
+
+func TestExpiredV2OnlyRenewal(t *testing.T) {
+	for path, want := range map[string]int{"/api/v2/license/install": 200, "/api/v2/license/install/": 403, "/api/v2/system/restore-execute": 403, "/api/v2/cluster/takeover-execute": 403} {
+		if got := runGate(t, gateFor(false), http.MethodPost, path); got != want {
+			t.Fatalf("%s got %d", path, got)
+		}
+	}
+}

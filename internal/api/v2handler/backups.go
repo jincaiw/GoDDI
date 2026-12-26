@@ -123,8 +123,12 @@ func GetBackup(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "the stored backup has no valid timestamp")
 		return
 	}
+	hash := backupDigest(id)
+	if hash == "" {
+		hash = manifestHashFrom(j.Description)
+	}
 	writeV2JSON(w, http.StatusOK, Backup{
 		ID: j.ID, Kind: v2BackupKind(j.Type), State: j.Status,
-		CreatedAt: created, ManifestHash: manifestHashFrom(j.Description),
+		CreatedAt: created, ManifestHash: hash,
 	})
 }

@@ -7665,7 +7665,7 @@ func TestRealHTTPM6EvidenceClusterReadNegatives(t *testing.T) {
 			dumpResponse(t, tc.op, body)
 			continue
 		}
-		if tc.op == "getClusterNodesId" {
+		if tc.op == "getClusterNodesId" || tc.op == "getClusterFenceEvidenceId" {
 			// The inventory is served now: an id that names no node is the
 			// contract's 404, not "not implemented".
 			if status != http.StatusNotFound {
@@ -11853,5 +11853,27 @@ func TestRealHTTPClusterDiagnostics(t *testing.T) {
 	}
 	if code, fresh := post("diagnostic-cluster-0002", "{}"); code != 200 || !strings.Contains(fresh, "standalone") {
 		t.Fatalf("standalone status=%d body=%s", code, fresh)
+	}
+}
+
+func TestControlRequiresRecentSession(t *testing.T) {
+	srv, _, token := integrationServer(t)
+	for _, path := range []string{"ipam/discovery", "cluster/pair-prepare", "cluster/pair-execute", "cluster/takeover-prepare", "cluster/takeover-execute", "cluster/recovery-prepare", "cluster/recovery-execute", "system/restore-prepare", "system/restore-execute", "license/install", "system/upgrade-prepare", "system/upgrade-execute", "system/notification-test", "cluster/fence-evidence"} {
+		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/"+path, strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+		req.Header.Set("X-CSRF-Token", csrfTokenFor(t, ""))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Errorf("%s status %d", path, resp.StatusCode)
+		}
 	}
 }
