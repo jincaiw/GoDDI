@@ -79,11 +79,11 @@ jobs:
           auth=(-H "Authorization: Bearer $token" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json')
 
           curl -fsS -X POST http://127.0.0.1:16090/api/v1/dns/zones "${auth[@]}" \
-            -d '{"name":"ci.test","type":"forward","enabled":true}' > /dev/null || true
+            -d '{"name":"ci.test","type":"primary","enabled":true}' > /dev/null
           zone_id=$(curl -fsS http://127.0.0.1:16090/api/v1/dns/zones "${auth[@]}" | \
             python3 -c 'import json,sys; d=json.load(sys.stdin); zs=d.get("data",d); items=zs if isinstance(zs,list) else zs.get("items",zs); print(next(z["id"] for z in items if z["name"].rstrip(".")=="ci.test"))')
           curl -fsS -X POST "http://127.0.0.1:16090/api/v1/dns/zones/${zone_id}/records" "${auth[@]}" \
-            -d '{"name":"www.ci.test","type":"A","value":"192.0.2.10","ttl":300}' > /dev/null
+            -d '{"name":"www","type":"A","enabled":true,"value":"192.0.2.10","ttl":300}' > /dev/null
 
           # UDP answer must contain the record value. Retry briefly:
           # the zone store may reload asynchronously after the API write.
