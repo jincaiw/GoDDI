@@ -195,6 +195,6 @@ func (c control) run(r *http.Request) (int, any) {
 	case "cluster/fence-evidence":
 		return c.submitEvidence(r)
 	default:
-		return c.maintenance(r)
+		return c.maintenance(r, c.host)
 	}
 }

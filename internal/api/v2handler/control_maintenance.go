@@ -51,8 +51,15 @@ func (c control) exchange(ctx context.Context, params map[string]string, phase, 
 }
 
 func backupDigest(id string) string {
+	if handler.SystemServices == nil {
+		return ""
+	}
 	m := handler.SystemServices.BackupMgr
 	if m == nil {
+		return ""
+	}
+	job, err := m.GetBackup(id)
+	if err != nil || job.Status != "completed" {
 		return ""
 	}
 	reader, _, err := m.DownloadBackup(id)
@@ -67,7 +74,7 @@ func backupDigest(id string) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-func (c control) maintenance(r *http.Request) (int, any) {
+func (c control) maintenance(r *http.Request, host func(context.Context, map[string]string, string) string) (int, any) {
 	p := c.params
 	if c.path == "system/notification-test" {
 		var rev int
@@ -75,7 +82,7 @@ func (c control) maintenance(r *http.Request) (int, any) {
 			return 404, "enabled route unavailable"
 		}
 		p["revision"] = fmt.Sprint(rev)
-		if c.host(r.Context(), p, "delivered") == "" {
+		if host(r.Context(), p, "delivered") == "" {
 			return 503, "delivery not confirmed by trusted notification service"
 		}
 		return c.job("other", "Test delivery confirmed by host service")
@@ -93,7 +100,7 @@ func (c control) maintenance(r *http.Request) (int, any) {
 		expires := time.Now().UTC().Add(2 * time.Minute)
 		p["challengeId"] = id
 		p["expiresAt"] = expires.Format(time.RFC3339)
-		digest := c.host(r.Context(), p, "prepared")
+		digest := host(r.Context(), p, "prepared")
 		blocked := digest == ""
 		reasons := []string{}
 		risk := "Host diagnosis requires independent fence verification and epoch CAS"
@@ -141,7 +148,7 @@ func (c control) maintenance(r *http.Request) (int, any) {
 			return 409, "live evidence required"
 		}
 		p["artifactRef"], p["nodeId"], p["kind"] = artifact, node, kind
-		if c.host(r.Context(), p, "fence-verified") != hash {
+		if host(r.Context(), p, "fence-verified") != hash {
 			return 409, "independent fencing proof unavailable"
 		}
 	}
@@ -165,7 +172,7 @@ func (c control) maintenance(r *http.Request) (int, any) {
 		}
 	}
 	p["preparedDigest"] = digest
-	if c.host(r.Context(), p, "committed") != digest {
+	if host(r.Context(), p, "committed") != digest {
 		return 503, "host commit unconfirmed; reconcile before retry"
 	}
 	_, kind, _ := strings.Cut(op, "/")
