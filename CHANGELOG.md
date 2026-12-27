@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.28.0 — 2026-12-27
+
+- DHCP and IPAM retry recoverable SQLite projection errors without a process restart. Regression drills cover blocked writes, lease continuity and backlog recovery.
+- Cluster coordination retains follower heartbeats and checks writer epochs during partitions. V2 diagnostics report local HA state.
+- V2 adds 14 guarded operations, including signed licence renewal, passive IPAM inventory and pending fence evidence. Renewal requires a restart to apply.
+- The dashboard and navigation expose DHCP and IPAM workflows. Control database migration 069 stores request reservations, challenges and evidence. Back up data before upgrading.
+
+**Site acceptance still required.** Pairing, takeover, recovery, backup restore, upgrade and notification delivery require an independently trusted host service, which is disabled by default and not included. See docs/CONFIG-REFERENCE.md. No live host execution, 72/168-hour soak, physical hardware fault or cross-host quorum validation is claimed.
+
 ## v0.27.1 — 2026-12-12
 
 Defect fixes found by running the product rather than by reading it. Each was

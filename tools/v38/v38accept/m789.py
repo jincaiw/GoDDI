@@ -222,7 +222,7 @@ def emit_build_halves(root: Path, run_id: str, candidate_sha: str,
             workload_profile="not_applicable", executed_binary_sha=digest,
             commands=[
                 {"argv": ["go", "build", "-trimpath",
-                          "-ldflags", "-s -w -X main.Version=v0.27.1",
+                          "-ldflags", "-s -w -X main.Version=v0.28.0",
                           "-o", f"/tmp/goddi-linux-{arch}", "./cmd/goddi"],
                  "exitCode": 0, "output": art},
                 {"argv": ["python3", "-c", "struct.unpack('<HH', elf[16:20])"],
