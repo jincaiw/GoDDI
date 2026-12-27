@@ -83,7 +83,6 @@ func (d *Driver) Run(ctx context.Context) error {
 	if d.lastContact.IsZero() {
 		d.lastContact = time.Now()
 	}
-	lastLeaderContact := d.lastContact
 	d.mu.Unlock()
 	previous := d.Coord.Role()
 
@@ -92,6 +91,17 @@ func (d *Driver) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case now := <-ticker.C:
+			// Inbound HTTP acknowledgements are recorded by the coordinator.
+			// Read the latest contact on every tick instead of the startup copy.
+			d.Coord.mu.Lock()
+			heartbeat := d.Coord.lastHeartbeat
+			d.Coord.mu.Unlock()
+			d.mu.Lock()
+			lastLeaderContact := d.lastContact
+			d.mu.Unlock()
+			if heartbeat.After(lastLeaderContact) {
+				lastLeaderContact = heartbeat
+			}
 			role := d.Coord.Role()
 			if role != previous {
 				log.Info("cluster coordinator: role changed", "from", string(previous), "to", string(role),
@@ -103,7 +113,6 @@ func (d *Driver) Run(ctx context.Context) error {
 			case RoleLeader:
 				_, ok := d.renew(ctx, log)
 				if ok {
-					lastLeaderContact = now
 					d.setContact(now)
 					continue
 				}
@@ -119,7 +128,6 @@ func (d *Driver) Run(ctx context.Context) error {
 				// A candidacy that never resolved (the process was busy, or the
 				// term moved on) is abandoned rather than left hanging.
 				if now.Sub(lastLeaderContact) > cfg.ElectionTimeout {
-					lastLeaderContact = now
 					d.setContact(now)
 				}
 
@@ -127,7 +135,6 @@ func (d *Driver) Run(ctx context.Context) error {
 				if now.Sub(lastLeaderContact) < cfg.ElectionTimeout {
 					continue
 				}
-				lastLeaderContact = now
 				d.setContact(now)
 				d.contest(ctx, log)
 			}
@@ -154,6 +161,10 @@ func (d *Driver) contest(ctx context.Context, log *slog.Logger) {
 	}
 	if err := d.Coord.ResolveElectionFrom(req.Term, votes); err != nil {
 		log.Debug("cluster coordinator: election not won", "term", req.Term, "error", err)
+		return
+	}
+	// Announce the result before followers reach their election deadline.
+	if _, ok := d.renew(ctx, log); !ok {
 		return
 	}
 	log.Info("cluster coordinator: won the election", "term", req.Term, "epoch", d.Coord.Epoch())

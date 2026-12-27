@@ -96,6 +96,18 @@ func isConfigWrite(r *http.Request) bool {
 	default:
 		return false
 	}
+	// V2 maintenance routes outside the legacy resource prefixes still
+	// require the configured writer. Keep this list exact.
+	switch r.URL.Path {
+	case "/api/v2/cluster/pair-prepare", "/api/v2/cluster/pair-execute",
+		"/api/v2/cluster/takeover-prepare", "/api/v2/cluster/takeover-execute",
+		"/api/v2/cluster/recovery-prepare", "/api/v2/cluster/recovery-execute",
+		"/api/v2/cluster/fence-evidence", "/api/v2/system/restore-prepare",
+		"/api/v2/system/restore-execute", "/api/v2/system/upgrade-prepare",
+		"/api/v2/system/upgrade-execute", "/api/v2/system/notification-test",
+		"/api/v2/license/install":
+		return true
+	}
 	for _, prefix := range configPaths {
 		if strings.Contains(r.URL.Path, prefix) {
 			return true

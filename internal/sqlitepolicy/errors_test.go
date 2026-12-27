@@ -1,6 +1,7 @@
 package sqlitepolicy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"syscall"
@@ -43,5 +44,23 @@ func TestClassifyError(t *testing.T) {
 	plain := errors.New("some other failure")
 	if ClassifyError(plain) != plain {
 		t.Fatal("unrelated error should pass through unchanged")
+	}
+}
+
+func TestProjectionRetry(t *testing.T) {
+	for _, code := range []int{5, 6, 13, 1811, 517} {
+		if !ProjectionRetry(context.Background(), fmt.Errorf("wrapped: %w", coderErr{code}), 0) {
+			t.Fatalf("no retry for %d", code)
+		}
+	}
+	for _, code := range []int{11, 19, 2067, 787, 10} {
+		if ProjectionRetry(context.Background(), coderErr{code}, 0) {
+			t.Fatalf("retried unsafe code %d", code)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if ProjectionRetry(ctx, ErrBusy, 30) {
+		t.Fatal("retry after cancellation")
 	}
 }

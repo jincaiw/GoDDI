@@ -133,3 +133,5 @@ waithealth node-a && waithealth node-b && ok "restored the standard pair" || bad
 
 printf '{"suite":"config-replication","timestamp":"%s","pass":%d,"fail":%d,"not_verified":%d}\n' "$TS" "$PASS" "$FAIL" "$NV" > "$OUT/config-replication-summary-$TS.json"
 echo "----"; echo "CONFIG-REPLICATION PASS=$PASS FAIL=$FAIL NOT_VERIFIED=$NV"
+
+[ "$FAIL" -eq 0 ]

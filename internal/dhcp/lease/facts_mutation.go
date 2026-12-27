@@ -595,7 +595,7 @@ func (w *FactsMutationWriter) enqueueMutationFact(ctx context.Context, tx *sql.T
 		}
 		eventID = identity.EventID
 	}
-	sequence, err := w.allocator.NextTx(ctx, tx)
+	sequence, err := w.allocator.SequenceForEventTx(ctx, tx, eventID)
 	if err != nil {
 		return fmt.Errorf("lease facts mutation: allocate sequence: %w", err)
 	}

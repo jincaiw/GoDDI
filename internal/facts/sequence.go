@@ -109,3 +109,21 @@ func (a *SequenceAllocator) CurrentOrZero(ctx context.Context) (int64, error) {
 	}
 	return current, nil
 }
+
+// SequenceForEventTx reuses an existing event's position. The caller must
+// still enqueue the envelope to validate its contents. Allocating before
+// an idempotent replay would leave a permanent hole in replica snapshots.
+func (a *SequenceAllocator) SequenceForEventTx(ctx context.Context, tx *sql.Tx, eventID string) (int64, error) {
+	if tx == nil || eventID == "" {
+		return 0, errors.New("facts: transaction and event ID required")
+	}
+	var sequence int64
+	err := tx.QueryRowContext(ctx, "SELECT sequence FROM dhcp_ipam_observation_events WHERE event_id = ?", eventID).Scan(&sequence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a.NextTx(ctx, tx)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("facts: read event sequence: %w", err)
+	}
+	return sequence, nil
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jincaiw/GoDDI/internal/sqlitepolicy"
 	"sync"
 	"sync/atomic"
 )
@@ -30,6 +31,7 @@ type AsyncApplier struct {
 
 	mu       sync.RWMutex
 	failed   error
+	retrying error
 	closeErr error
 	closed   bool
 	applied  atomic.Int64
@@ -106,7 +108,18 @@ func (a *AsyncApplier) run() {
 				return
 			}
 			err := a.applyOne(event)
+			for attempt := 0; err != nil; attempt++ {
+				a.mu.Lock()
+				a.retrying = err
+				a.mu.Unlock()
+				a.signal()
+				if !sqlitepolicy.ProjectionRetry(a.ctx, err, attempt) {
+					break
+				}
+				err = a.applyOne(event)
+			}
 			a.mu.Lock()
+			a.retrying = nil
 			if err != nil {
 				a.failed = err
 			}
@@ -129,7 +142,7 @@ func (a *AsyncApplier) applyOne(event WALEvent) error {
 		return fmt.Errorf("%w: expected=%d got=%d", ErrWALGap, last+1, event.Seq)
 	}
 	if err := a.apply(a.ctx, event); err != nil {
-		return fmt.Errorf("%w: seq=%d: %v", ErrApplierFailed, event.Seq, err)
+		return fmt.Errorf("%w: seq=%d: %w", ErrApplierFailed, event.Seq, err)
 	}
 	a.applied.Store(event.Seq)
 	return nil
@@ -191,6 +204,9 @@ func (a *AsyncApplier) Wait(ctx context.Context) error {
 	for {
 		a.mu.RLock()
 		failed := a.failed
+		if failed == nil {
+			failed = a.retrying
+		}
 		closed := a.closed
 		accepted := a.accepted
 		a.mu.RUnlock()
@@ -256,4 +272,12 @@ func (a *AsyncApplier) Close() error {
 		return a.closeErr
 	}
 	return a.failed
+}
+
+// projectionBlock is checked before appending. A submission already durably
+// appended when the worker first reports an error must still enter the queue.
+func (a *AsyncApplier) projectionBlock() error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.retrying
 }

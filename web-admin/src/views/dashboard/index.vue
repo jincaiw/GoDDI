@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue';
+import { usePermission } from '@/composables/usePermission';
 import { useI18n } from 'vue-i18n';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
 import {
@@ -153,19 +154,22 @@ const eventColumns = computed<PrimaryTableCol[]>(() => [
 
 const recentEvents = ref<unknown[]>([]);
 
+const permission = usePermission();
+const showStats = computed(() => permission.canRead('settings'));
+const showAudit = computed(() => permission.canRead('audit'));
 async function loadAll() {
   dashboardError.value = '';
   auditError.value = '';
   chartReady.value = false;
 
   const [dashboardResult, auditResult] = await Promise.allSettled([
-    getDashboardStats(),
-    listAuditLogs({ page: 1, page_size: 10 }),
-    loadTop(),
-    loadLongTermStats()
+    showStats.value ? getDashboardStats() : null,
+    showAudit.value ? listAuditLogs({ page: 1, page_size: 10 }) : null,
+    showStats.value && loadTop(),
+    showStats.value && loadLongTermStats()
   ]);
 
-  if (dashboardResult.status === 'fulfilled') {
+  if (dashboardResult.status === 'fulfilled' && dashboardResult.value) {
     const d = dashboardResult.value;
     stats.value.dnsQueries = d.dns_queries_today;
     stats.value.cacheHitRate = Math.round(d.cache_hit_rate);
@@ -181,13 +185,13 @@ async function loadAll() {
       });
       chartData.value = { hours, queries: hourlyData.map(item => item.queries) };
     }
-  } else {
+  } else if (dashboardResult.status === 'rejected') {
     dashboardError.value = errorText(dashboardResult.reason);
   }
 
-  if (auditResult.status === 'fulfilled') {
+  if (auditResult.status === 'fulfilled' && auditResult.value) {
     recentEvents.value = auditResult.value.data;
-  } else {
+  } else if (auditResult.status === 'rejected') {
     auditError.value = errorText(auditResult.reason);
   }
   chartReady.value = true;
@@ -199,7 +203,7 @@ onMounted(loadAll);
 <template>
   <div class="td-page dashboard-base">
     <h1 class="overview-title">{{ t('route.dashboard') }}</h1>
-    <ConfigReplicationAlert />
+    <ConfigReplicationAlert v-if="showStats" />
     <TAlert
       v-if="dashboardError || topError || statsError || auditError"
       theme="error"
@@ -213,7 +217,7 @@ onMounted(loadAll);
     </TAlert>
 
 
-    <TRow :gutter="[16, 16]" class="row-container">
+    <TRow v-if="showStats" :gutter="[16, 16]" class="row-container">
       <TCol :xs="6" :xl="3">
         <TCard :title="t('dashboard.dnsQueriesToday')" :bordered="false" class="dashboard-item dashboard-item--main-color">
           <div class="dashboard-item-top"><span>{{ stats.dnsQueries.toLocaleString('en-US') }}</span></div>
@@ -257,7 +261,7 @@ onMounted(loadAll);
     </TRow>
 
     <!-- MiddleChart: full-width DNS analytics card. -->
-    <TCard :bordered="false" class="dashboard-chart-card row-container">
+    <TCard v-if="showStats" :bordered="false" class="dashboard-chart-card row-container">
       <template #title>
         <div class="card-title-row">
           <span>{{ t('dashboard.dnsStats') }}</span>
@@ -270,7 +274,7 @@ onMounted(loadAll);
     </TCard>
 
     <!-- RankList: two side-by-side ranking tables. -->
-    <TRow :gutter="[16, 16]" class="row-container">
+    <TRow v-if="showStats" :gutter="[16, 16]" class="row-container">
       <TCol :xs="12" :xl="6">
         <TCard :title="t('dashboard.topClients')" :bordered="false" class="dashboard-rank-card">
           <template #actions>
@@ -290,7 +294,7 @@ onMounted(loadAll);
     </TRow>
 
     <!-- OutputOverview: wide DNS trend + response-code / blocked summary panel. -->
-    <TRow :gutter="[16, 16]" class="row-container">
+    <TRow v-if="showStats" :gutter="[16, 16]" class="row-container">
       <TCol :xs="12" :xl="9">
         <TCard :bordered="false" :title="t('dashboard.dnsQueryTrend')" class="dashboard-overview-card overview-panel">
           <TLoading :loading="!chartReady" size="small">
@@ -325,7 +329,7 @@ onMounted(loadAll);
       </TCol>
     </TRow>
 
-    <TCard :bordered="false" class="dashboard-rank-card" :title="t('dashboard.recentEvents')">
+    <TCard v-if="showAudit" :bordered="false" class="dashboard-rank-card" :title="t('dashboard.recentEvents')">
       <TTable :columns="eventColumns" :data="recentEvents" row-key="created_at" size="small" stripe hover />
     </TCard>
   </div>

@@ -145,13 +145,13 @@ func (s *WALLeaseStore) applyEvent(ctx context.Context, event WALEvent) error {
 }
 
 func (s *WALLeaseStore) enqueueFact(ctx context.Context, tx *sql.Tx, event WALEvent) error {
-	sequence, err := s.allocator.NextTx(ctx, tx)
-	if err != nil {
-		return fmt.Errorf("lease wal store: allocate fact sequence: %w", err)
-	}
 	identity, err := NewMutationFactIdentity(s.source, event.SpaceID, event.Mutation, event.Lease.ID, event.Lease.Generation)
 	if err != nil {
 		return fmt.Errorf("lease wal store: fact identity: %w", err)
+	}
+	sequence, err := s.allocator.SequenceForEventTx(ctx, tx, identity.EventID)
+	if err != nil {
+		return fmt.Errorf("lease wal store: allocate fact sequence: %w", err)
 	}
 	command := MutationCommand{Kind: event.Mutation, Before: event.Before, After: event.Lease}
 	envelope, err := command.FactEnvelope(identity.EventID, s.source, event.SpaceID, sequence, time.Now().UTC())

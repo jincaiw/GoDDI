@@ -157,8 +157,7 @@ func clusterNotServed(w http.ResponseWriter, r *http.Request) {
 		"this build does not serve authoritative cluster inventory")
 }
 
-func GetClusterRiskRanges(w http.ResponseWriter, r *http.Request)    { clusterNotServed(w, r) }
-func GetClusterFenceEvidence(w http.ResponseWriter, r *http.Request) { clusterNotServed(w, r) }
+func GetClusterRiskRanges(w http.ResponseWriter, r *http.Request) { clusterNotServed(w, r) }
 
 // clusterNode is the contract's Node object.
 //

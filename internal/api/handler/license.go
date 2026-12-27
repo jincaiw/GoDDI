@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/license"
@@ -118,29 +119,39 @@ func GetLicenseStatus(w http.ResponseWriter, r *http.Request) {
 // to undo. It is also on the gate's exemption list, so an expired installation
 // can be renewed through the API rather than by editing files by hand.
 func InstallLicense(w http.ResponseWriter, r *http.Request) {
+	result, code, message := InstallLicenseDocument(r.Body)
+	switch code {
+	case 400:
+		response.BadRequest(w, message)
+	case 500:
+		response.InternalError(w, message)
+	default:
+		response.OK(w, result)
+	}
+}
+
+var licenseWriteMu sync.Mutex
+
+// InstallLicenseDocument verifies and publishes a signed document for both API versions.
+func InstallLicenseDocument(reader io.Reader) (map[string]any, int, string) {
 	svc := licenseSvc
 	if svc == nil || len(svc.PublicKey) == 0 {
-		response.BadRequest(w, "licence enforcement is not configured on this deployment")
-		return
+		return nil, 400, "licence enforcement is not configured on this deployment"
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, licenseMaxDocumentBytes+1))
+	body, err := io.ReadAll(io.LimitReader(reader, licenseMaxDocumentBytes+1))
 	if err != nil {
-		response.BadRequest(w, "the licence document could not be read")
-		return
+		return nil, 400, "the licence document could not be read"
 	}
 	if len(body) > licenseMaxDocumentBytes {
-		response.BadRequest(w, "the licence document is too large")
-		return
+		return nil, 400, "the licence document is too large"
 	}
 	if len(body) == 0 {
-		response.BadRequest(w, "the licence document is empty")
-		return
+		return nil, 400, "the licence document is empty"
 	}
 
 	verifier, err := license.NewVerifier(svc.PublicKey)
 	if err != nil {
-		response.InternalError(w, "the configured licence public key is not usable")
-		return
+		return nil, 500, "the configured licence public key is not usable"
 	}
 	claims, err := verifier.Verify(body)
 	if err != nil {
@@ -155,8 +166,7 @@ func InstallLicense(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, license.ErrMalformed):
 			message = "the licence document is malformed"
 		}
-		response.BadRequest(w, message)
-		return
+		return nil, 400, message
 	}
 
 	// A bind-mounted single file cannot be replaced by rename: the mount point is
@@ -170,11 +180,12 @@ func InstallLicense(w http.ResponseWriter, r *http.Request) {
 	// place after truncating: the document was already verified, so the only risk
 	// is a truncated file if the process dies mid-write, and the operator can
 	// re-install.
+	licenseWriteMu.Lock()
+	defer licenseWriteMu.Unlock()
 	dir := filepath.Dir(svc.File)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		slog.Error("license: preparing the licence directory", "error", err)
-		response.InternalError(w, "the licence could not be stored")
-		return
+		return nil, 500, "the licence could not be stored"
 	}
 	tmp, err := os.CreateTemp(dir, ".license-*.tmp")
 	if err != nil {
@@ -184,43 +195,37 @@ func InstallLicense(w http.ResponseWriter, r *http.Request) {
 		// be stored" on its own sends an operator looking at the wrong thing.
 		slog.Error("license: creating a temporary licence file", "error", err, "dir", dir)
 		if errors.Is(err, os.ErrPermission) {
-			response.InternalError(w, "the licence directory is not writable by the server; mount it writable to allow renewal through the API")
-			return
+			return nil, 500, "the licence directory is not writable by the server; mount it writable to allow renewal through the API"
 		}
-		response.InternalError(w, "the licence could not be stored")
-		return
+		return nil, 500, "the licence could not be stored"
 	}
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
 	if _, err := tmp.Write(body); err != nil {
 		_ = tmp.Close()
 		slog.Error("license: writing the licence", "error", err)
-		response.InternalError(w, "the licence could not be stored")
-		return
+		return nil, 500, "the licence could not be stored"
 	}
 	if err := tmp.Close(); err != nil {
 		slog.Error("license: closing the licence file", "error", err)
-		response.InternalError(w, "the licence could not be stored")
-		return
+		return nil, 500, "the licence could not be stored"
 	}
 	if err := os.Rename(tmpName, svc.File); err != nil {
 		if !errors.Is(err, os.ErrInvalid) && !isBusy(err) {
 			slog.Error("license: publishing the licence", "error", err)
-			response.InternalError(w, "the licence could not be stored")
-			return
+			return nil, 500, "the licence could not be stored"
 		}
 		// The target is a mount point. Write through it instead.
 		if err := writeInPlace(svc.File, body); err != nil {
 			slog.Error("license: writing the licence in place", "error", err)
-			response.InternalError(w, "the licence could not be stored")
-			return
+			return nil, 500, "the licence could not be stored"
 		}
 	}
 
 	slog.Info("license: installed", "license_id", claims.LicenseID, "customer", claims.Customer, "expires_at", claims.ExpiresAt)
 	status := verifier.Evaluate(claims)
 	decision := license.Enforce(status)
-	response.OK(w, map[string]any{
+	return map[string]any{
 		"status":       string(decision.Status),
 		"allow_writes": decision.AllowWrites,
 		"license_id":   claims.LicenseID,
@@ -230,7 +235,7 @@ func InstallLicense(w http.ResponseWriter, r *http.Request) {
 		// told a restart is what applies it. Saying "installed" without that
 		// would read as "already in effect".
 		"restart_required": true,
-	})
+	}, 200, ""
 }
 
 // isBusy reports whether err is EBUSY, which is what renaming over a bind mount

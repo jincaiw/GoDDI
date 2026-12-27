@@ -129,3 +129,28 @@ func TestPushFactsRecoversAfterControlDatabaseWriteFailure(t *testing.T) {
 		t.Fatalf("control inbox rows after recovery = %d, want 1", count)
 	}
 }
+
+func TestPushFactsPreservesChainAndRelayTimestamp(t *testing.T) {
+	store := newStore(t, config.DataPlaneLease)
+	control := newControlDB(t)
+	enqueueTestFact(t, store.DB, "fact-1", 1)
+	if _, err := store.Exec("UPDATE dhcp_ipam_observation_events SET epoch=7, prev_hash='prev', payload_hash='payload', tip_hash='tip' WHERE event_id='fact-1'"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if n, err := NewReplicator(control, store).PushFacts(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("push=%d: %v", n, err)
+	}
+	inbox, err := facts.NewObservationOutbox(control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := inbox.After(ctx, 0, 1)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("read pushed event: %v, count=%d", err, len(events))
+	}
+	e := events[0]
+	if e.Epoch != 7 || e.PrevHash != "prev" || e.PayloadHash != "payload" || e.TipHash != "tip" {
+		t.Fatal("lost chain metadata")
+	}
+}

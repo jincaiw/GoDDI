@@ -72,7 +72,7 @@ func isLicenseExemptPath(path string) bool {
 		path == "/api/v1/auth/logout":
 		return true
 	case path == "/api/v1/system/license",
-		path == "/api/v1/system/license/install":
+		path == "/api/v1/system/license/install", path == "/api/v2/license/install":
 		return true
 	}
 	return false

@@ -30,27 +30,37 @@ sa=$(status node-a); sb=$(status node-b)
 printf '%s' "$sa" | grep -qE "role in force: +primary" && ok "baseline: node-a is primary" || bad "baseline: node-a not primary"
 printf '%s' "$sb" | grep -qE "role in force: +standby" && ok "baseline: node-b is standby" || bad "baseline: node-b not standby"
 
-echo "### cut every path between the two nodes"
-# Cut the replication path with tc/netem 100% loss on each node's replication
-# interface (a blackhole route collides with the connected /24 route). Applying
-# it inside each node's network namespace with the tools image is the mechanism
-# kernel-fault.sh already uses; here it simulates both cables gone.
-TOOLS=goddi:h2-tools
-docker image inspect "$TOOLS" >/dev/null 2>&1 || docker build -q -f Dockerfile.tools -t "$TOOLS" . >/dev/null
-replif(){ docker exec "$1" sh -c 'ip -4 -o addr show | awk "{print \$2,\$4}" | grep "10\.77\.2\." | awk "{print \$1}" | head -1'; }
-AIF=$(replif node-a); BIF=$(replif node-b)
-cut(){ docker run --rm --net=container:"$1" --cap-add NET_ADMIN --entrypoint sh "$TOOLS" -c "tc qdisc del dev $2 root 2>/dev/null; tc qdisc add dev $2 root netem loss 100%" >/dev/null 2>&1; }
-uncut(){ docker run --rm --net=container:"$1" --cap-add NET_ADMIN --entrypoint sh "$TOOLS" -c "tc qdisc del dev $2 root 2>/dev/null; true" >/dev/null 2>&1; }
-cut node-a "$AIF"; cut node-b "$BIF"
-ok "cut replication with 100% loss on both nodes (node-a/$AIF node-b/$BIF)"
+echo "### isolate the replication peers"
+# Use host routes so the connected /24 does not conflict and the peers
+# keep their listen addresses. A successful shell launch is not evidence of
+# isolation. Verify both routes and the live HA state, not old startup logs.
+cut_peer(){
+  docker exec "$1" ip route add blackhole "$2/32" &&
+    docker exec "$1" ip route show | awk -v peer="$2" '$1=="blackhole" && ($2==peer || $2==peer"/32"){found=1} END{exit !found}'
+}
+heal_peers(){
+  docker exec node-a ip route del blackhole 10.77.2.12/32 2>/dev/null || true
+  docker exec node-b ip route del blackhole 10.77.2.11/32 2>/dev/null || true
+}
+token=$(login 18181 | jget "d['data']['token']")
+state_a(){
+  curl -fsS --max-time 4 http://127.0.0.1:18181/api/v1/dhcp/ha -H "Authorization: Bearer $token" | jget "d['data']['state']"
+}
+if [ "$(state_a)" != primary ]; then bad "node-a is not serving before the partition"; exit 1; fi
+trap heal_peers EXIT
+if ! cut_peer node-a 10.77.2.12 || ! cut_peer node-b 10.77.2.11; then
+  bad "could not verify both replication blackholes"
+  exit 1
+fi
+ok "replication peer routes blackholed on both nodes"
 
-echo "### node-a (fail-closed) must pause and withhold the ACK"
+echo "### node-a must pause"
 paused=0
 for _ in $(seq 1 20); do
-  docker logs --since 40s node-a 2>&1 | grep -q '"state":"paused"' && { paused=1; break; }
+  if [ "$(state_a)" = paused ]; then paused=1; break; fi
   sleep 2
 done
-[ "$paused" -eq 1 ] && ok "node-a entered paused after losing the peer" || nv "node-a pause not seen in log window"
+[ "$paused" -eq 1 ] && ok "node-a entered paused after losing the peer" || bad "node-a pause not confirmed"
 
 echo "### node-b must auto-promote and come back as primary (restart policy)"
 promoted=0
@@ -67,18 +77,17 @@ else
 fi
 sleep 3
 if waithealth node-b; then ok "node-b healthy as the new primary"; else bad "node-b unhealthy after promotion"; fi
-# node-b must be the reader of the facts once primary; epoch must have advanced.
-epb=$(status node-b | grep -c "role in force")
-[ "$epb" -ge 1 ] && ok "node-b reports a stable primary role after restart" || bad "node-b status unstable"
+if status node-b | grep -E "role in force: +primary" >/dev/null; then
+  ok "node-b reports the primary role after restart"
+else bad "node-b status is not primary"; fi
 
-echo "### single-owner: node-a must not have become primary too"
-# node-a was blackholed, not promoted; it must be paused (not serving ACKs).
-if docker logs --since 120s node-a 2>&1 | grep -qE "withholding the ACK|state\":\"paused"; then
-  ok "node-a stayed fail-closed (no ACK) during the outage (no dual owner)"
-else nv "no explicit fail-closed log line captured for node-a"; fi
+if [ "$(state_a)" = paused ]; then
+  ok "node-a is still paused before healing the partition"
+else bad "node-a pause not confirmed before recovery"; fi
 
 echo "### heal the path and restart node-a: it must rejoin as standby"
-uncut node-a "$AIF"; uncut node-b "$BIF"
+heal_peers
+trap - EXIT
 docker restart node-a >/dev/null 2>&1
 waithealth node-a || true
 rejoined=0
@@ -116,3 +125,5 @@ waithealth node-a && waithealth node-b && ok "restored the standard pair" || bad
 
 printf '{"suite":"auto-failover","timestamp":"%s","pass":%d,"fail":%d,"not_verified":%d}\n' "$TS" "$PASS" "$FAIL" "$NV" > "$OUT/auto-failover-summary-$TS.json"
 echo "----"; echo "AUTO-FAILOVER PASS=$PASS FAIL=$FAIL NOT_VERIFIED=$NV"
+
+[ "$FAIL" -eq 0 ]

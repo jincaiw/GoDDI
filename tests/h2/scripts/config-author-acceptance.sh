@@ -5,7 +5,7 @@
 # configuration writes (409) while still serving reads and its data plane, so two
 # consoles can never publish divergent revisions of the same resource.
 # What it does NOT prove: leader election, quorum/witness, epoch fencing or
-# watermark catch-up -- those remain unimplemented (see docs/adr/0011).
+# watermark catch-up. Run coord-partition.sh for the three-member drill.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 TS=$(date -u +%Y%m%dT%H%M%SZ); OUT=reports; mkdir -p "$OUT"
@@ -49,7 +49,7 @@ st=$(docker exec node-b goddi ha status -c /etc/goddi/config.yaml 2>/dev/null | 
 left=$(docker exec node-b sh -c "sqlite3 /var/lib/goddi/goddi.db \"select count(*) from dns_zones where name like 'non%$NAME';\"" 2>/dev/null | tr -d '\r')
 [ "${left:-0}" -eq 0 ] && ok "refused write left no row in the non-author store" || bad "refused write persisted $left row(s)"
 
-nv "leader election / quorum / witness / epoch fencing remain unimplemented (full ADR-0005)"
+nv "physical multi-host quorum and fencing require a separate drill beyond this single-author fixture"
 printf '{"suite":"config-author","timestamp":"%s","pass":%d,"fail":%d,"not_verified":%d}\n' "$TS" "$PASS" "$FAIL" "$NV" > "$OUT/config-author-summary-$TS.json"
 echo "----"; echo "CONFIG-AUTHOR PASS=$PASS FAIL=$FAIL NOT_VERIFIED=$NV"
 [ "$FAIL" -eq 0 ]

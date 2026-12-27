@@ -900,6 +900,32 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftMutation).Patch("/subnets/{id}", v2handler.PatchIPAMSubnet)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write"), v2contract.DraftCAS).Delete("/subnets/{id}", v2handler.DeleteIPAMSubnet)
 			})
+			var controlLicense func(http.Handler) http.Handler
+			if cfg.License.Enabled() {
+				controlLicense = middleware.LicenseGate(licenseDecision(cfg))
+			}
+			controlRoute := func(permission func(http.Handler) http.Handler) chi.Router {
+				chain := r.With(permission, v2handler.RecentMFA(db.DB, 5*time.Minute))
+				chain = chain.With(middleware.ConfigAuthor(cfg.Cluster.IsConfigAuthor(), cfg.Cluster.NodeName))
+				if controlLicense != nil {
+					chain = chain.With(controlLicense)
+				}
+				return chain
+			}
+			controlRoute(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ipam/discovery", v2handler.ControlOperation("ipam/discovery", "spaceId cidr", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/pair-prepare", v2handler.ControlOperation("cluster/pair-prepare", "peerAddress fingerprint", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/pair-execute", v2handler.ControlOperation("cluster/pair-execute", "challengeId proof", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/takeover-prepare", v2handler.ControlOperation("cluster/takeover-prepare", "expectedEpoch reason", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/takeover-execute", v2handler.ControlOperation("cluster/takeover-execute", "challengeId diagnosisHash expectedEpoch fenceEvidenceId confirmation", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/recovery-prepare", v2handler.ControlOperation("cluster/recovery-prepare", "expectedEpoch reason", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/recovery-execute", v2handler.ControlOperation("cluster/recovery-execute", "challengeId diagnosisHash expectedEpoch fenceEvidenceId confirmation", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/system/restore-prepare", v2handler.ControlOperation("system/restore-prepare", "backupId manifestHash", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/system/restore-execute", v2handler.ControlOperation("system/restore-execute", "challengeId manifestHash confirmation", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/license/install", v2handler.ControlOperation("license/install", "signedLicense", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/system/upgrade-prepare", v2handler.ControlOperation("system/upgrade-prepare", "packageId sha256", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/system/upgrade-execute", v2handler.ControlOperation("system/upgrade-execute", "challengeId sha256 confirmation", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/system/notification-test", v2handler.ControlOperation("system/notification-test", "routeId", cfg.ClusterCoord.Enabled, clusterCoordinator))
+			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/fence-evidence", v2handler.ControlOperation("cluster/fence-evidence", "expectedEpoch nodeId kind artifactRef", cfg.ClusterCoord.Enabled, clusterCoordinator))
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/license/status", v2handler.GetLicenseStatus)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/overview", v2handler.GetOverview)
 			r.Route("/security", func(r chi.Router) {
@@ -928,6 +954,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/tokens", v2handler.ListTokens)
 			})
 			r.Route("/cluster", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/diagnostics", v2handler.DiagnoseCluster)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes", v2handler.GetClusterNodes)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/nodes/{id}", v2handler.GetClusterNode)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/status", v2handler.GetClusterStatus)

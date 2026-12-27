@@ -121,13 +121,25 @@ case "$tkout" in *"is now the primary"*) ok H2-014a "takeover accepted once the 
   *) nv H2-014a "takeover still refused: $(printf '%s' "$tkout" | tail -1)";; esac
 docker restart node-b >/dev/null 2>&1; waithealth node-b || true
 sleep 4
-docker exec node-b goddi ha status -c /etc/goddi/config.yaml 2>/dev/null | grep -qE "role in force: +primary" && ok H2-014b "node-b is now the owner (takes effect on restart)" || nv H2-014b "node-b role not yet primary"
+# Read the complete command output before matching. With pipefail, an early
+# grep -q exit can otherwise turn a closed docker output pipe into a role failure.
+assert_new_owner(){
+  local id="$1" message="$2" report="$OUT/$1-node-b-status.txt"
+  if ! docker exec node-b goddi ha status -c /etc/goddi/config.yaml >"$report" 2>&1; then
+    bad "$id" "could not read node-b role (see $report)"
+  elif grep -qE 'role in force: +primary$' "$report"; then
+    ok "$id" "$message"
+  else
+    bad "$id" "node-b is not primary (see $report)"
+  fi
+}
+assert_new_owner H2-014b "node-b is now the owner (takes effect on restart)"
 docker start node-a >/dev/null 2>&1; waithealth node-a || true; sleep 8
 sa=$(docker exec node-a goddi ha status -c /etc/goddi/config.yaml 2>/dev/null)
 printf '%s\n' "$sa" > "$OUT/H2-014-node-a-status.txt"
 case "$sa" in *"role in force:    standby"*) ok H2-014c "old owner returned as standby (no stale write authority)";;
   *) if loghas node-a 120s 'epoch|fenced|stale'; then ok H2-014c "old owner refused by epoch/fence (see logs)"; else bad H2-014c "old owner did not demote after takeover"; fi;; esac
-docker exec node-b goddi ha status -c /etc/goddi/config.yaml 2>/dev/null | grep -qE "role in force: +primary" && ok H2-014d "new owner kept authority after old owner rejoined" || bad H2-014d "ownership flapped"
+assert_new_owner H2-014d "new owner kept authority after old owner rejoined"
 
 echo "### H2-015 DNS publish interrupted (standby down during publish)"
 baseline
@@ -228,9 +240,10 @@ if [ "$lic_rc" -ne 0 ]; then
   nv H2-020 "licence fixture generation needs the python cryptography module (rc=$lic_rc); the mechanism is covered by internal/license contract tests"
 else
   PUB=$(cat "$LIC_DIR/public.b64")
-  cp "$LIC_DIR/expired.json" tests/h2/certs/license.json 2>/dev/null || true
+  cp "$LIC_DIR/expired.json" certs/license.json 2>/dev/null || true
   # Restart node-a with enforcement configured and the expired licence installed.
-  docker compose -f docker-compose.yml -f docker-compose.license.yml down -v --remove-orphans >/dev/null 2>&1
+  # Keep the verified DHCP scope and leases while changing the licence.
+  docker compose -f docker-compose.yml -f docker-compose.license.yml down --remove-orphans >/dev/null 2>&1
   GODDI_LICENSE_PUBLIC_KEY="$PUB" docker compose -f docker-compose.yml -f docker-compose.license.yml up -d >/dev/null 2>&1
   if waithealth node-a && waithealth node-b; then
     RL=$(login 18181); TL=$(printf '%s' "$RL"|jget "d['data']['token']"); CL=$(printf '%s' "$RL"|jget "d['data']['csrf_token']")
@@ -247,7 +260,7 @@ else
     [ -n "$LIP" ] && ok H2-020c "DHCP kept serving under an expired licence (client got $LIP)" \
       || bad H2-020c "expired licence stopped the data plane (no lease)"
     # And a valid licence restores writes, so the state is recoverable.
-    cp "$LIC_DIR/valid.json" tests/h2/certs/license.json
+    cp "$LIC_DIR/valid.json" certs/license.json
     docker restart node-a >/dev/null 2>&1; waithealth node-a || true
     RL=$(login 18181); TL=$(printf '%s' "$RL"|jget "d['data']['token']"); CL=$(printf '%s' "$RL"|jget "d['data']['csrf_token']")
     HL=(-H "Authorization: Bearer $TL" -H "X-CSRF-Token: $CL" -H 'Content-Type: application/json')
@@ -267,10 +280,11 @@ rm -rf "$LIC_DIR"
 # starts from a fresh, healthy pair. Without this reset their SQL probes inherit
 # a stopped node and report NOT_VERIFIED for a fault that was never exercised.
 baseline
-if [ -x scripts/app-fault.sh ]; then bash scripts/app-fault.sh; fi
+substatus=0
+bash scripts/app-fault.sh || substatus=1
 baseline
-if [ -x scripts/kernel-fault.sh ]; then bash scripts/kernel-fault.sh; fi
+bash scripts/kernel-fault.sh || substatus=1
 printf '{"suite":"faults","timestamp":"%s","pass":%d,"fail":%d,"not_verified":%d}\n' "$TS" "$PASS" "$FAIL" "$NV" > "$OUT/faults-summary-$TS.json"
 bash scripts/collect-evidence.sh >/dev/null 2>&1 || true
 echo "----"; echo "FAULTS PASS=$PASS FAIL=$FAIL NOT_VERIFIED=$NV"
-[ "$FAIL" -eq 0 ]
+[ "$FAIL" -eq 0 ] && [ "$substatus" -eq 0 ]

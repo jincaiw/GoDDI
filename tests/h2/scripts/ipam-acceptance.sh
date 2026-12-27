@@ -41,11 +41,15 @@ sleep 4  # the dataplane sync interval is 1s; give it a margin before DORA
 vlan=$(curl -s "http://127.0.0.1:18181/api/v1/ipam/subnets/$SN" -H "Authorization: Bearer $TOK" | jget "d['data']['vlan_id']")
 [ "$vlan" = "130" ] && ok "subnet VLAN persisted (130)" || bad "subnet VLAN = '$vlan'"
 
-# A freshly recreated standard pair may have no demo scope. Create a local
-# fixture so this suite is self-contained and does not inherit another suite's
-# data. Reuse only by exact name so repeat runs stay deterministic.
+# The DHCP suite creates h2-client first. Its pool already covers the
+# standalone IPAM fixture, so a second overlapping pool would be rejected.
+# Only reuse these two known, enabled lab pools on the client subnet.
 SCOPE=$(curl -s http://127.0.0.1:18181/api/v1/dhcp/scopes -H "Authorization: Bearer $TOK" \
-  | python3 -c "import sys,json;d=json.load(sys.stdin).get('data') or [];print(next((s['id'] for s in d if s.get('name')=='h2-ipam-fixture'),''))" 2>/dev/null)
+  | python3 -c "import sys,json
+pools = {'h2-client': ('10.77.3.100','10.77.3.200'), 'h2-ipam-fixture': ('10.77.3.150','10.77.3.180')}
+scopes = json.load(sys.stdin).get('data') or []
+print(next((s['id'] for s in scopes if s.get('enabled') and s.get('subnet') == '10.77.3.0/24'
+            and pools.get(s.get('name')) == (s.get('start_ip'), s.get('end_ip'))), ''))" 2>/dev/null)
 # DDNS is decided during ACK. Create the zones and set the scope flags before
 # the lease even when the scope already exists from a previous run.
 curl -s -X POST http://127.0.0.1:18181/api/v1/dns/zones "${H[@]}" -d '{"name":"h2ddns.test.","type":"primary"}' -o /dev/null
@@ -55,7 +59,7 @@ if [ -z "${SCOPE:-}" ]; then
     -d '{"name":"h2-ipam-fixture","subnet":"10.77.3.0/24","start_ip":"10.77.3.150","end_ip":"10.77.3.180","lease_time":600,"domain_name":"h2ddns.test","dns_updates":true}' \
     | jget "d['data']['id']")
   [ -n "${SCOPE:-}" ] && ok "created self-contained DHCP fixture scope" || bad "could not create DHCP fixture scope"
-else ok "reused self-contained DHCP fixture scope"; fi
+else ok "reused matching DHCP lab scope"; fi
 # Earlier suites may have created another scope covering 10.77.3.0/24. The
 # server picks the first matching scope, so enable DDNS on all of them before
 # the lease; otherwise the lease can come from a scope without update flags.

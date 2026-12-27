@@ -148,6 +148,7 @@ const searchResults = computed<SearchHit[]>(() => {
 });
 
 async function searchIpam(query: string) {
+  if (!authStore.hasPermission('ipam', 'read')) return;
   const seq = ++ipamSearchSeq;
   ipamSearching.value = true;
   try {
@@ -255,6 +256,10 @@ interface HeaderNotice {
 const notices = ref<HeaderNotice[]>([]);
 
 async function refreshNotices() {
+  if (!authStore.hasPermission('settings', 'read')) {
+    notices.value = [];
+    return;
+  }
   const found: HeaderNotice[] = [];
   const [ha, repl] = await Promise.allSettled([getHAStatus(), getConfigReplicationStatus()]);
 
@@ -400,7 +405,7 @@ function menuChange(value: string) { emit('menuChange', value); }
       </template>
     </TMenu>
     <div class="td-header-right">
-      <NodeModeBadge />
+      <NodeModeBadge v-if="authStore.hasPermission('settings', 'read')" />
       <StarterLanguageSwitcher />
       <TPopup trigger="click" placement="bottom-right" :overlay-inner-style="{ padding: '0' }">
         <template #content>

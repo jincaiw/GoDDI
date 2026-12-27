@@ -175,6 +175,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   await b2.close();
   step('cleanup removed reader and role', true, '');
 
+  step('restricted roles avoid forbidden requests', !errs.some(message => message.includes('status of 403')));
   step('restricted roles register only valid route groups', !errs.some(message => message.includes('Error transforming route')));
   console.log('errors:', errs.length);
   errs.slice(0, 8).forEach(e => console.log('  ' + e));
