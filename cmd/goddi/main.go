@@ -12,7 +12,7 @@ import (
 
 var (
 	// Build information, set at compile time via ldflags.
-	Version   = "v0.27.1"
+	Version   = "v0.28.0"
 	GitCommit = "unknown"
 	BuildDate = "unknown"
 )
