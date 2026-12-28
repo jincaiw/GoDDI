@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -978,6 +979,7 @@ func runServer(configPath string) error {
 	// the default config, and Config.Validate refuses it without lab_only and
 	// with lease_store=wal (the WAL/MemoryIndex path is IPv4 only).
 	var dhcp6Srv *dhcpserver6.Server
+	var dhcp6Listening *atomic.Bool
 	if cfg.ServesDHCP() && cfg.DHCPv6.Enabled {
 		store6, err6 := dhcpserver6.NewSQLStore(db.DB, dhcpStore.DB)
 		if err6 != nil {
@@ -987,8 +989,10 @@ func runServer(configPath string) error {
 		if err6 != nil {
 			return fmt.Errorf("initialize DHCPv6 server id: %w", err6)
 		}
+		dhcp6Listening = new(atomic.Bool)
 		dhcp6Srv = &dhcpserver6.Server{
-			ID: id6, Store: store6,
+			Listening: dhcp6Listening,
+			ID:        id6, Store: store6,
 			Lifetimes: dhcpserver6.DefaultLifetimes(),
 		}
 		slog.Warn("DHCPv6 R3 lab mode enabled; this is not a production release",
@@ -1028,6 +1032,7 @@ func runServer(configPath string) error {
 		}
 		handler.InitDHCPServices(&handler.DHCPServiceContainer{
 			ActiveLeaseDB:    activeLeaseDB,
+			IPv6Listening:    dhcp6Listening,
 			PoolMonitor:      poolMonitor,
 			DB:               db.DB,
 			LogDB:            logDB,
@@ -1657,7 +1662,7 @@ func runServer(configPath string) error {
 	// are started, so a listener that never comes up is reported through the
 	// same path as everything else instead of only in the startup log --
 	// the closures read the two variables the start attempts below fill in.
-	var dnsStartErr, dhcpStartErr error
+	var dnsStartFailed, dhcpStartFailed atomic.Bool
 
 	if controlPlane {
 		// The control plane keeps no local copy, so the only honest question
@@ -1714,7 +1719,7 @@ func runServer(configPath string) error {
 
 	if servesDNS {
 		handler.SetPlaneProbe("dns", func() handler.PlaneStatus {
-			if dnsStartErr != nil {
+			if dnsStartFailed.Load() {
 				return handler.PlaneStatus{
 					Level:   handler.LevelFailing,
 					Reasons: []string{"dns_listener_failed_to_start"},
@@ -1724,9 +1729,12 @@ func runServer(configPath string) error {
 		})
 	}
 
-	if servesDHCP {
+	if servesDHCP || dhcp6Srv != nil {
 		handler.SetPlaneProbe("dhcp", func() handler.PlaneStatus {
-			if dhcpStartErr != nil {
+			if dhcp6Listening != nil && !dhcp6Listening.Load() {
+				return handler.PlaneStatus{Level: handler.LevelFailing, Reasons: []string{"dhcpv6_listener_unavailable"}}
+			}
+			if dhcpStartFailed.Load() {
 				return handler.PlaneStatus{
 					Level:   handler.LevelFailing,
 					Reasons: []string{"dhcp_listener_failed_to_start"},
@@ -1973,7 +1981,7 @@ func runServer(configPath string) error {
 			// Recorded rather than marked here: the probe registered above
 			// turns it into a failing readiness, which is what an operator
 			// and an orchestrator both read.
-			dnsStartErr = err
+			dnsStartFailed.Store(true)
 			slog.Error("failed to start DNS server, running in degraded mode", "error", err)
 		}
 	}
@@ -1981,50 +1989,30 @@ func runServer(configPath string) error {
 	// Start DHCP server if enabled.
 	if servesDHCP && dhcpSrv != nil {
 		if err := dhcpSrv.Start(context.Background()); err != nil {
-			dhcpStartErr = err
+			dhcpStartFailed.Store(true)
 			slog.Error("failed to start DHCP server, running in degraded mode", "error", err)
 		}
 	}
 
-	if poolMonitor != nil && dhcpStartErr == nil {
+	if poolMonitor != nil && !dhcpStartFailed.Load() {
 		done := make(chan struct{})
 		go func() { defer close(done); poolMonitor.Run(backgroundCtx) }()
 		defer func() { backgroundCancel(); <-done }()
 	}
-	// Start DHCPv6 lab listener if enabled. It binds the standard port 547 on
-	// the explicit interfaces; no host network or production v6 is touched.
-	if dhcp6Srv != nil {
-		if err := dhcp6Srv.ListenAndServe(context.Background(), cfg.DHCPv6.Interfaces); err != nil {
-			dhcpStartErr = err
-			slog.Error("failed to start DHCPv6 server, running in degraded mode", "error", err)
-		}
-	}
-
-	// Wait for interrupt signal.
+	// Only the shutdown loop consumes signals. The IPv6 reader and expiry
+	// worker share a context and must stop before the serving store closes.
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-	// Nothing swept v6 bindings, so an address stayed out of the candidate pool
-	// for ever once its valid lifetime passed and the pool leaked one address per
-	// lease. The v4 server runs the same cadence in its own expiry loop; this is
-	// the v6 counterpart.
+	defer signal.Stop(quit)
 	if dhcp6Srv != nil {
+		done := make(chan struct{})
 		go func() {
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					if n, err := dhcp6Srv.ExpireBindings(); err != nil {
-						slog.Error("DHCPv6: failed to expire bindings", "error", err)
-					} else if n > 0 {
-						slog.Info("DHCPv6: expired bindings returned to the pool", "count", n)
-					}
-				case <-quit:
-					return
-				}
+			defer close(done)
+			if err := dhcp6Srv.ListenAndServe(backgroundCtx, cfg.DHCPv6.Interfaces); err != nil {
+				slog.Error("DHCPv6 listener unavailable, running in degraded mode", "error", err)
 			}
 		}()
+		defer func() { backgroundCancel(); <-done }()
 	}
 
 	select {

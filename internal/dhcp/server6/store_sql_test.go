@@ -5,6 +5,9 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+	"time"
+
+	goddiassets "github.com/jincaiw/GoDDI"
 
 	"github.com/jincaiw/GoDDI/internal/dataplane"
 	"github.com/pressly/goose/v3"
@@ -91,19 +94,13 @@ func newSQLTestDB(t *testing.T, name string) *sql.DB {
 
 func applyControlMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	// Only the tables the store needs: the migration itself is covered by the
-	// database package tests, and this test pins the store's SQL against it.
-	stmts := []string{
-		`CREATE TABLE dhcp_scopes (id TEXT PRIMARY KEY, name TEXT, subnet TEXT, start_ip TEXT, end_ip TEXT, lease_time INTEGER, enabled BOOLEAN)`,
-		`CREATE TABLE dhcp_v6_pools (id TEXT PRIMARY KEY, scope_id TEXT, kind TEXT, start_ip TEXT, end_ip TEXT, delegated_prefix_length INTEGER, enabled BOOLEAN)`,
-		`CREATE TABLE dhcp_v6_pool_exclusions (id TEXT PRIMARY KEY, pool_id TEXT, start_ip TEXT, end_ip TEXT)`,
-		`CREATE TABLE dhcp_reservation_identity (reservation_id TEXT PRIMARY KEY, scope_id TEXT,
-			identity_type TEXT, client_key TEXT, ip_address TEXT, enabled BOOLEAN)`,
+	goose.SetBaseFS(goddiassets.Migrations())
+	defer goose.SetBaseFS(nil)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
 	}
-	for _, s := range stmts {
-		if _, err := db.Exec(s); err != nil {
-			t.Fatal(err)
-		}
+	if err := goose.Up(db, "."); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -154,11 +151,27 @@ func TestAWithdrawnAddressIsNotReoffered(t *testing.T) {
 	duid := clientDUID(t).ToBytes()
 	iaid := [4]byte{0, 0, 0, 7}
 
-	// A binding outside the pool, as if the pool had been narrowed afterwards.
-	if err := store.Commit(Binding{
-		Address: net.ParseIP("2001:db8:1::99"), PrefixLen: 128,
-		DUID: duid, IAID: iaid, Kind: "na",
-	}); err != nil {
+	// Load the original pool, commit an address, then narrow the configured
+	// range on restart. A direct out-of-pool commit must also be refused.
+	old := Binding{Address: net.ParseIP("2001:db8:1::99"), PrefixLen: 128, DUID: duid, IAID: iaid, Kind: "na", Valid: time.Hour}
+	if err := store.Commit(old); err == nil {
+		t.Fatal("out-of-pool commit accepted")
+	}
+	if _, err := control.Exec("UPDATE dhcp_v6_pools SET end_ip='2001:db8:1::99'"); err != nil {
+		t.Fatal(err)
+	}
+	original, err := NewSQLStore(control, dataplane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := original.Commit(old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := control.Exec("UPDATE dhcp_v6_pools SET end_ip='2001:db8:1::20'"); err != nil {
+		t.Fatal(err)
+	}
+	store, err = NewSQLStore(control, dataplane)
+	if err != nil {
 		t.Fatal(err)
 	}
 	held, err := store.Held(duid, iaid, "na")
@@ -169,9 +182,12 @@ func TestAWithdrawnAddressIsNotReoffered(t *testing.T) {
 		t.Fatalf("a withdrawn address %s was re-offered", held.Address)
 	}
 
+	if err := original.Release(duid, iaid, "na"); err != nil {
+		t.Fatal(err)
+	}
 	// A binding inside the pool is still offered.
 	if err := store.Commit(Binding{
-		Address: net.ParseIP("2001:db8:1::15"), PrefixLen: 128,
+		Address: net.ParseIP("2001:db8:1::15"), PrefixLen: 128, Valid: time.Hour,
 		DUID: duid, IAID: iaid, Kind: "na",
 	}); err != nil {
 		t.Fatal(err)

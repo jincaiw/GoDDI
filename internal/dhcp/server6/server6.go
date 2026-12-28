@@ -28,6 +28,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dhcp/timeopt"
 	"github.com/jincaiw/GoDDI/internal/dhcp/v6ingress"
 	"net/netip"
+	"sync/atomic"
 )
 
 // Errors returned by the handler.
@@ -149,6 +150,8 @@ type Server struct {
 	// Ingress maps externally verified socket/relay facts to one pool. When
 	// nil, the server serves every configured pool (used only by legacy tests).
 	Ingress *v6ingress.Table
+	// Listening is shared by the socket owner and the local status probe.
+	Listening *atomic.Bool
 }
 
 // Handle answers one DHCPv6 message.

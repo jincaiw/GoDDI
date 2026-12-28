@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -41,6 +42,8 @@ type DHCPServiceContainer struct {
 	// ActiveLeaseDB is present only for the local SQLite mutation owner.
 	// WAL projections and control-plane replicas cannot establish ownership.
 	ActiveLeaseDB *sql.DB
+	// nil when this process does not own an enabled DHCPv6 lab socket.
+	IPv6Listening *atomic.Bool
 	ScopeMgr      *scope.Manager
 	LeaseMgr      dhcpserver.LeaseReader
 	MutationOwner dhcpserver.LeaseMutationOwner
