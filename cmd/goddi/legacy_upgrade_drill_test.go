@@ -51,8 +51,8 @@ func splitLegacyAndCurrent(t *testing.T) (legacyDir, currentDir string, legacyNa
 	// map required by R11-020.
 	// 068 adds the IPAM fenced-status triggers that bump the DHCP revision.
 	// 069 records V2 maintenance reservations, challenges and pending evidence.
-	if len(names) != 73 {
-		t.Fatalf("this drill pins the migration split: got %d files, want 73 (25 legacy + 48 current)", len(names))
+	if len(names) != 74 {
+		t.Fatalf("this drill pins the migration split: got %d files, want 74 (25 legacy + 49 current)", len(names))
 	}
 	legacyDir = t.TempDir()
 	currentDir = t.TempDir()

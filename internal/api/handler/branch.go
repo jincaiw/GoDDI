@@ -20,15 +20,27 @@ type branchOption struct {
 
 // BranchOptions reads existing v2 inventory, including v1 spaces without a site.
 func BranchOptions(w http.ResponseWriter, r *http.Request) {
+	inventoryOptions(w, r, true)
+}
+
+func InventoryOptions(w http.ResponseWriter, r *http.Request) {
+	inventoryOptions(w, r, false)
+}
+
+func inventoryOptions(w http.ResponseWriter, r *http.Request, views bool) {
 	if IPAMServices == nil || IPAMServices.DB == nil {
 		response.ServiceUnavailable(w, "IPAM unavailable", nil)
 		return
 	}
-	rows, err := IPAMServices.DB.QueryContext(r.Context(), `
+	query := `
  SELECT 'site',id,name,'','','0' FROM ipam_sites
  UNION ALL SELECT 'space',id,name,COALESCE(site_id,''),id,0 FROM ipam_spaces WHERE lifecycle_state='active'
  UNION ALL SELECT 'vlan',id,name,site_id,space_id,number FROM ipam_vlans
- UNION ALL SELECT 'view',id,name,'','',0 FROM dns_views ORDER BY name`)
+ UNION ALL SELECT 'link',space_id,'',site_id,space_id,0 FROM ipam_space_sites`
+	if views {
+		query += " UNION ALL SELECT 'view',id,name,'','',0 FROM dns_views"
+	}
+	rows, err := IPAMServices.DB.QueryContext(r.Context(), query+" ORDER BY name")
 	if err != nil {
 		response.InternalErrorWithLog(w, "cannot read site inventory", err)
 		return

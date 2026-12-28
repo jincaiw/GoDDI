@@ -427,6 +427,10 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/imports/addresses", handler.MigrateCSV("addresses"))
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/ddi/imports/reservations", handler.MigrateCSV("reservations"))
 			r.With(rbac.RequirePermission(rbacMgr, "dns", "read"), rbac.RequirePermission(rbacMgr, "dns", "write")).Post("/ddi/imports/records", handler.MigrateCSV("records"))
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/ipam/inventory-options", handler.InventoryOptions)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/imports/assets", handler.MigrateCSV("assets"))
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/ddi/inventory", handler.ReconcileInventory)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Post("/ddi/inventory/reviews", handler.ReconcileInventory)
 			// DHCP Leases.
 			r.Route("/dhcp/leases", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/", handler.ListDHCPLeases)

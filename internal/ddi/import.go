@@ -92,6 +92,7 @@ type batch struct {
 }
 
 var importFields = map[string]string{
+	"assets":       "site_id space_id subnet_id ip_address name mac_address source observed_at",
 	"addresses":    "space_id subnet_id ip_address status mac_address hostname owner device location description",
 	"reservations": "space_id scope_id ip_address mac_address hostname description",
 	"records":      "zone_id name type value ttl priority comment",

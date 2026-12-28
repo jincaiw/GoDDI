@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { usePermission } from '@/composables/usePermission';
 import { ApiError } from '@/service/api/goddi/client';
 import { migrate, type BatchReceipt, type ImportKind, type ImportReview } from '@/service/api/goddi/migration';
+import { inventoryOptions } from '@/service/api/goddi/inventory';
 import { listDHCPScopes } from '@/service/api/goddi/dhcp';
 import { listIPAMSpaces, listIPAMSubnets } from '@/service/api/goddi/ipam';
 import { listDNSZones } from '@/service/api/goddi/dns';
@@ -15,16 +16,17 @@ const {t}=useI18n();
 const perm=usePermission();
 const kinds=computed<ImportKind[]>(()=>{
   const visible:ImportKind[]=[];
-  if(perm.canRead('ipam')&&perm.canWrite('ipam')) visible.push('addresses');
+  if(perm.canRead('ipam')&&perm.canWrite('ipam')) visible.push('addresses','assets');
   if(perm.canRead('ipam')&&perm.canRead('dhcp')&&perm.canWrite('dhcp'))visible.push('reservations');
   if(perm.canRead('dns')&&perm.canWrite('dns'))visible.push('records');
   return visible;
 });
 const required:Record<ImportKind,string[]>={
+  assets:['site_id','space_id','subnet_id','ip_address','mac_address','name','source','observed_at'],
   addresses:['space_id','subnet_id','ip_address'],reservations:['space_id','scope_id','ip_address','mac_address'],
   records:['zone_id','name','type','value']
 };
-const hints={addresses:'impAddressHint',reservations:'impLeaseHint',records:'impRecordHint'};
+const hints={assets:'impAssetHint',addresses:'impAddressHint',reservations:'impLeaseHint',records:'impRecordHint'};
 const visible=ref(false);
 const busy=ref(false);
 const kind=ref<ImportKind>(props.initial);
@@ -76,7 +78,8 @@ async function open(next:ImportKind){
       options.value.zone_id=(await listDNSZones(params)).data.map(z=>({label:z.name,value:z.id}));
     }else{
       options.value.space_id=(await listIPAMSpaces(params)).data.map(s=>({label:s.name,value:s.id}));
-      if(next==='addresses'){
+      if(next==='assets'){options.value.site_id=(await inventoryOptions()).filter(x=>x.kind==='site').map(s=>({label:s.name,value:s.id}))}
+      if(next==='addresses'||next==='assets'){
         options.value.subnet_id=(await listIPAMSubnets(params)).data.map(n=>({label:n.name+' · '+n.cidr,value:n.id,space:n.space_id}));
       }else{
         options.value.scope_id=(await listDHCPScopes(params)).data.map(s=>({label:s.name+' · '+s.subnet,value:s.id}));

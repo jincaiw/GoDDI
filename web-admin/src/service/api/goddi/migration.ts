@@ -1,6 +1,6 @@
 import { post } from './client';
 
-export type ImportKind = 'addresses' | 'reservations' | 'records';
+export type ImportKind = 'addresses' | 'reservations' | 'records' | 'assets';
 export type ImportAction = 'history' | 'columns' | 'review' | 'commit';
 
 export interface BatchReceipt {
@@ -31,6 +31,7 @@ export function migrate(kind: ImportKind, action: ImportAction, input: {
 } = {}) {
   const body={action,...input};
   switch(kind){
+    case 'assets':return post<ImportReview>('/ddi/imports/assets',body);
     case 'addresses':return post<ImportReview>('/ddi/imports/addresses',body);
     case 'reservations':return post<ImportReview>('/ddi/imports/reservations',body);
     case 'records':return post<ImportReview>('/ddi/imports/records',body);

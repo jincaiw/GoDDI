@@ -10,6 +10,7 @@ import {
 } from 'tdesign-vue-next';
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
 import { usePermission } from '@/composables/usePermission';
+import InventoryPanel from '@/components/ipam/InventoryPanel.vue';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { lifecycleLabel, lifecycleTheme } from '@/composables/useIpamLifecycle';
 import { formatAPITime } from '@/utils/datetime';
@@ -172,10 +173,11 @@ function confirmDelete(row: IPAMSpace) {
         style="width: 140px"
         @change="handleLifecycleChange"
       />
+      <TSpace size="small"><InventoryPanel />
       <TButton v-if="perm.canWrite('ipam')" theme="primary" @click="openCreate">
         <template #icon><TIcon name="add" /></template>
         {{ t('ipam.spaces.createSpace') }}
-      </TButton>
+      </TButton></TSpace>
     </TCard>
 
     <RemoteTable

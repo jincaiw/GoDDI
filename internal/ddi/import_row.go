@@ -43,6 +43,8 @@ func (b *batch) stage(kind string, in inputRow) (ImportRow, UndoStep, error) {
 		err = b.record(v, &r, &step)
 	case "reservations":
 		err = b.reservation(v, &r, &step)
+	case "assets":
+		err = b.asset(v, &r, &step)
 	case "addresses":
 		err = b.address(v, &r, &step)
 	default:
