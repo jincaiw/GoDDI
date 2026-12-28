@@ -423,6 +423,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/ddi/branch-options", handler.BranchOptions)
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read")).Post("/ddi/branch-plan", handler.PreviewBranch)
 			r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/dhcp/pool-incidents", handler.PoolIncidents)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/ddi/host-readiness", handler.HostReadiness)
 			// DHCP Leases.
 			r.Route("/dhcp/leases", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/", handler.ListDHCPLeases)
@@ -636,6 +637,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			})
 
 			r.Route("/system/backups", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/{id}/coverage", handler.BackupEvidence)
+				r.With(rbac.RequirePermission(rbacMgr, "backup", "read"), rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/{id}/rehearse", handler.BackupEvidence)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/", handler.ListBackupsHandler)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/", handler.CreateBackupHandler)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/{id}/restore", handler.RestoreBackupHandler)

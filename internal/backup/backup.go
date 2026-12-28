@@ -252,15 +252,10 @@ func (m *Manager) executeBackup(job *BackupJob) (string, error) {
 		return "", fmt.Errorf("writing backup file: %w", err)
 	}
 
-	// Get file size.
-	fileInfo, _ := os.Stat(filePath)
-	var sizeBytes int64
-	if fileInfo != nil {
-		sizeBytes = fileInfo.Size()
+	sizeBytes := int64(len(data))
+	if err := m.recordFile(job.ID, filePath, fileName, sizeBytes, fileDigest(data)); err != nil {
+		return "", fmt.Errorf("record backup metadata: %w", err)
 	}
-
-	// Update size in database.
-	m.db.Exec(`UPDATE backup_jobs SET file_path = ?, size_bytes = ? WHERE id = ?`, filePath, sizeBytes, job.ID)
 	job.SizeBytes = sizeBytes
 
 	slog.Info("backup created", "id", job.ID, "type", job.Type, "size", sizeBytes)
@@ -291,23 +286,21 @@ func (m *Manager) RestoreBackup(jobID string) error {
 		return fmt.Errorf("backup file path is empty for job %s", jobID)
 	}
 
-	// Resolve and verify the on-disk path before reading.
-	safePath, err := m.safeBackupPath(job.FilePath)
+	file, report, err := m.readBackup(job)
 	if err != nil {
 		return err
 	}
-
-	// Read backup file.
-	data, err := os.ReadFile(safePath)
-	if err != nil {
-		return fmt.Errorf("reading backup file: %w", err)
+	if report.Checksum == "mismatch" {
+		return ErrChecksum
 	}
-
-	var backupFile BackupFile
-	if err := json.Unmarshal(data, &backupFile); err != nil {
-		return fmt.Errorf("parsing backup file: %w", err)
+	if err := m.restoreFile(*file); err != nil {
+		return err
 	}
+	slog.Info("backup restored", "id", jobID, "type", file.Metadata.Type)
+	return nil
+}
 
+func (m *Manager) restoreFile(backupFile BackupFile) error {
 	// Each backup section is restored in its own transaction (R3-1).
 	// A single mega-transaction over the whole restore would monopolise
 	// the single SQLite write connection for the entire run (with
@@ -355,7 +348,6 @@ func (m *Manager) RestoreBackup(jobID string) error {
 			strings.Join(restored, ","), strings.Join(errs, "; "))
 	}
 
-	slog.Info("backup restored", "id", jobID, "type", backupFile.Metadata.Type)
 	return nil
 }
 
@@ -583,7 +575,7 @@ func (m *Manager) DownloadBackup(id string) (io.ReadCloser, string, error) {
 		return nil, "", err
 	}
 
-	f, err := os.Open(safePath)
+	f, err := m.openRegular(safePath)
 	if err != nil {
 		return nil, "", fmt.Errorf("opening backup file: %w", err)
 	}
@@ -635,7 +627,7 @@ func (m *Manager) restoreSection(name string, data json.RawMessage, fn func(exec
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("committing %s restore transaction: %w", name, err)
 	}
-	slog.Info("backup section restored", "section", name, "duration", time.Since(start).String())
+	slog.Info("backup section restored", "isolated", m.dataDir == "", "section", name, "duration", time.Since(start).String())
 	return nil
 }
 
@@ -705,11 +697,12 @@ func restoreDHCP(db execOrQuery, data json.RawMessage) error {
 		Options      []map[string]interface{} `json:"options"`
 		Reservations []map[string]interface{} `json:"reservations"`
 		Leases       []map[string]interface{} `json:"leases"`
+		Identities   []map[string]interface{} `json:"identities"`
 	}
 	if err := json.Unmarshal(data, &d); err != nil {
 		return fmt.Errorf("parsing DHCP backup: %w", err)
 	}
-	for _, table := range []string{"dhcp_options", "dhcp_reservations", "dhcp_leases", "dhcp_scopes"} {
+	for _, table := range []string{"dhcp_options", "dhcp_reservation_identity", "dhcp_reservations", "dhcp_leases", "dhcp_scopes"} {
 		if _, err := db.Exec("DELETE FROM " + table); err != nil {
 			return fmt.Errorf("clearing %s: %w", table, err)
 		}
@@ -724,13 +717,16 @@ func restoreDHCP(db execOrQuery, data json.RawMessage) error {
 		map[string]interface{}{"enabled": true}); err != nil {
 		return err
 	}
+	if err := restoreRows(db, "dhcp_reservation_identity", d.Identities, []string{"reservation_id", "scope_id", "identity_type", "client_key", "ip_address", "enabled", "created_at"}, map[string]interface{}{"enabled": true}); err != nil {
+		return err
+	}
 	if err := restoreRows(db, "dhcp_options", d.Options,
 		[]string{"id", "scope_id", "reservation_id", "code", "value", "priority", "created_at", "updated_at"},
 		map[string]interface{}{"priority": "scope"}); err != nil {
 		return err
 	}
 	return restoreRows(db, "dhcp_leases", d.Leases,
-		[]string{"id", "scope_id", "ip_address", "mac_address", "hostname", "client_id", "lease_start", "lease_end", "status", "last_seen"}, nil)
+		[]string{"id", "scope_id", "ip_address", "mac_address", "hostname", "client_id", "lease_start", "lease_end", "status", "last_seen", "generation"}, map[string]interface{}{"generation": 1})
 }
 
 func restoreIPAM(db execOrQuery, data json.RawMessage) error {

@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
+import BackupEvidence from '@/components/BackupEvidence.vue';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import { formatAPITime } from '@/utils/datetime';
@@ -20,11 +21,12 @@ defineOptions({ name: 'BackupSettingsPage' });
 
 /** Starter CRUD page: TCard header + shared remote TTable + TDialog confirmations. */
 
-const { t } = useI18n();
+const { t,te } = useI18n();
 const perm = usePermission();
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
 const creating = ref(false);
+const selection = ref<Backup|null>(null);
 
 function formatSize(bytes: number | undefined | null): string {
   if (bytes == null || isNaN(bytes)) return '-';
@@ -35,14 +37,14 @@ function formatSize(bytes: number | undefined | null): string {
 
 function backupTypeLabel(value: string): string {
   if (value === 'full') return t('settings.backup.typeFull');
-  return value;
+  return te('ddi.backup_'+value) ? t('ddi.backup_'+value) : t('ddi.unknown');
 }
 
 function backupStatusLabel(value: string): string {
   if (value === 'completed') return t('settings.backup.statusCompleted');
   if (value === 'failed') return t('settings.backup.statusFailed');
   if (value === 'running') return t('settings.backup.statusRunning');
-  return value;
+  return t('ddi.unknown');
 }
 
 function backupName(row: Backup): string {
@@ -76,10 +78,11 @@ const columns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'op',
     title: t('common.actions'),
-    width: 260,
+    width: 320,
     cell: (h, { row }) => {
       const r = row as Backup;
       return h(TSpace, { size: 'small' }, () => [
+        h(TLink, {theme:'primary',disabled:!perm.canRead('backup')||r.status!=='completed',onClick:()=>{selection.value=r}},()=>t('ddi.backupReview')),
         h(
           TLink,
           {
@@ -189,6 +192,7 @@ function confirmDelete(id: string, label?: string) {
     </TCard>
 
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listBackups" :show-pagination="false" />
+    <BackupEvidence v-model:backup="selection" />
   </div>
 </template>
 
