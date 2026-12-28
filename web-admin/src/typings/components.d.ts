@@ -12,8 +12,10 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AccessPreview: typeof import('./../components/AccessPreview.vue')['default']
     AddressDetailDrawer: typeof import('./../components/ipam/AddressDetailDrawer.vue')['default']
     AddressEvidence: typeof import('./../components/ipam/AddressEvidence.vue')['default']
+    BackupEvidence: typeof import('./../components/BackupEvidence.vue')['default']
     BranchPlan: typeof import('./../components/ipam/BranchPlan.vue')['default']
     ConfigReplicationAlert: typeof import('./../components/ConfigReplicationAlert.vue')['default']
     DashboardChart: typeof import('./../components/DashboardChart.vue')['default']
@@ -23,10 +25,13 @@ declare module 'vue' {
     Header: typeof import('./../components/starter/Header.vue')['default']
     ImportAddressesDialog: typeof import('./../components/ipam/ImportAddressesDialog.vue')['default']
     ImportReportSummary: typeof import('./../components/ipam/ImportReportSummary.vue')['default']
+    InventoryPanel: typeof import('./../components/ipam/InventoryPanel.vue')['default']
     LanguageSwitcher: typeof import('./../components/starter/LanguageSwitcher.vue')['default']
     LeaseReservationDialog: typeof import('./../components/LeaseReservationDialog.vue')['default']
     LogTable: typeof import('./../components/LogTable.vue')['default']
+    MigrationWizard: typeof import('./../components/MigrationWizard.vue')['default']
     NodeModeBadge: typeof import('./../components/NodeModeBadge.vue')['default']
+    PoolIncidents: typeof import('./../components/PoolIncidents.vue')['default']
     PoolWizardDialog: typeof import('./../components/ipam/PoolWizardDialog.vue')['default']
     RemoteTable: typeof import('./../components/RemoteTable.vue')['default']
     ReverseZoneDialog: typeof import('./../components/ipam/ReverseZoneDialog.vue')['default']
@@ -44,8 +49,10 @@ declare module 'vue' {
 
 // For TSX support
 declare global {
+  const AccessPreview: typeof import('./../components/AccessPreview.vue')['default']
   const AddressDetailDrawer: typeof import('./../components/ipam/AddressDetailDrawer.vue')['default']
   const AddressEvidence: typeof import('./../components/ipam/AddressEvidence.vue')['default']
+  const BackupEvidence: typeof import('./../components/BackupEvidence.vue')['default']
   const BranchPlan: typeof import('./../components/ipam/BranchPlan.vue')['default']
   const ConfigReplicationAlert: typeof import('./../components/ConfigReplicationAlert.vue')['default']
   const DashboardChart: typeof import('./../components/DashboardChart.vue')['default']
@@ -55,10 +62,13 @@ declare global {
   const Header: typeof import('./../components/starter/Header.vue')['default']
   const ImportAddressesDialog: typeof import('./../components/ipam/ImportAddressesDialog.vue')['default']
   const ImportReportSummary: typeof import('./../components/ipam/ImportReportSummary.vue')['default']
+  const InventoryPanel: typeof import('./../components/ipam/InventoryPanel.vue')['default']
   const LanguageSwitcher: typeof import('./../components/starter/LanguageSwitcher.vue')['default']
   const LeaseReservationDialog: typeof import('./../components/LeaseReservationDialog.vue')['default']
   const LogTable: typeof import('./../components/LogTable.vue')['default']
+  const MigrationWizard: typeof import('./../components/MigrationWizard.vue')['default']
   const NodeModeBadge: typeof import('./../components/NodeModeBadge.vue')['default']
+  const PoolIncidents: typeof import('./../components/PoolIncidents.vue')['default']
   const PoolWizardDialog: typeof import('./../components/ipam/PoolWizardDialog.vue')['default']
   const RemoteTable: typeof import('./../components/RemoteTable.vue')['default']
   const ReverseZoneDialog: typeof import('./../components/ipam/ReverseZoneDialog.vue')['default']

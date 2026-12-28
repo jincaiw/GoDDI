@@ -84,8 +84,12 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     step('UI22 IPAM hit navigates to addresses', p.url().includes('/ipam/addresses'), p.url());
     const selected = new URL(p.url()).searchParams;
     step('UI22 selected exact address and space', selected.get('ip') === needle && Boolean(selected.get('space')));
-    const drawer = p.locator('.t-drawer:visible');
-    step('UI22 opens the selected device', (await drawer.first().innerText().catch(() => '')).includes(needle));
+    // Several mounted tools own drawers. Wait for the actual address detail,
+    // then verify its loaded device identity as well as the selected IP.
+    const drawer = p.locator('.t-drawer:visible').filter({ hasText: needle }).filter({ hasText: 'ui22-host' });
+    await drawer.first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+    const detail = await drawer.count() === 1 ? await drawer.first().innerText() : '';
+    step('UI22 opens the selected device', detail.includes(needle) && detail.includes('ui22-host'));
     await p.keyboard.press('Escape');
     await p.waitForTimeout(500);
   } else {
