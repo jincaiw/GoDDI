@@ -505,6 +505,7 @@ func ApplyEnvOverrides(cfg *Config) {
 	setEnvString("GODDI_LICENSE_FILE", &cfg.License.File)
 	setEnvInt("GODDI_LICENSE_CLOCK_TOLERANCE_SECONDS", &cfg.License.ClockToleranceSeconds)
 
+	setEnvString("GODDI_SSO_CLIENT_SECRET", &cfg.SSO.ClientSecret)
 	setEnvString("GODDI_SECURITY_JWT_SECRET", &cfg.Security.JWTSecret)
 	setEnvString("GODDI_SECURITY_ENCRYPTION_KEY", &cfg.Security.EncryptionKey)
 	setEnvInt("GODDI_SECURITY_LOGIN_RATE_LIMIT", &cfg.Security.LoginRateLimit)
@@ -533,6 +534,9 @@ func ValidateEdition(cfg *Config) error {
 
 // Validate validates the configuration using go-playground/validator.
 func Validate(cfg *Config) error {
+	if _, err := cfg.SSO.RoleMappings(); err != nil {
+		return err
+	}
 	if err := ValidateEdition(cfg); err != nil {
 		return err
 	}
@@ -806,6 +810,9 @@ func setEnvInt(key string, target *int) {
 // String returns a safe string representation of the config (secrets masked).
 func (c *Config) String() string {
 	clone := *c
+	clone.SSO.ClientSecret = "****"
+	clone.SSO.Subjects = nil
+	clone.SSO.GroupMapping = ""
 	clone.Security.JWTSecret = maskSecret(clone.Security.JWTSecret)
 	clone.Security.EncryptionKey = maskSecret(clone.Security.EncryptionKey)
 	out, _ := yaml.Marshal(&clone)

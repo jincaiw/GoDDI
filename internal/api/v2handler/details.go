@@ -27,6 +27,10 @@ func GetZone(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "zone id must be a UUID")
 		return
 	}
+	if !handler.ZoneAccess(r, id, "view") {
+		writeV2Error(w, http.StatusForbidden, "zone access denied")
+		return
+	}
 	var name, kind string
 	var ttl, serial int
 	err := handler.DNSServices.DB.QueryRow(`
@@ -68,6 +72,10 @@ func GetRecord(w http.ResponseWriter, r *http.Request) {
 		&priority, &weight, &port, &tag, &flag)
 	if err != nil {
 		writeV2Error(w, http.StatusNotFound, "record not found")
+		return
+	}
+	if !handler.ZoneAccess(r, zoneID, "view") {
+		writeV2Error(w, http.StatusForbidden, "record access denied")
 		return
 	}
 	rec := zoneRecordOf(zoneID, name, rtype, value, ttl, priority, weight, port, tag, flag)

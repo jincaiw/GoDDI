@@ -126,6 +126,17 @@ func RequireZonePermission(action string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			zoneID := chi.URLParam(r, "zoneId")
+			if record := chi.URLParam(r, "id"); zoneID != "" && record != "" {
+				if DNSServices == nil || DNSServices.DB == nil {
+					response.ServiceUnavailable(w, "DNS unavailable", nil)
+					return
+				}
+				var owner string
+				if DNSServices.DB.QueryRowContext(r.Context(), "SELECT zone_id FROM dns_records WHERE id=?", record).Scan(&owner) != nil || owner != zoneID {
+					response.NotFound(w, "Record not found")
+					return
+				}
+			}
 			if zoneID == "" {
 				zoneID = chi.URLParam(r, "id")
 			}
@@ -176,4 +187,18 @@ func GetCatalogMembers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.OK(w, members)
+}
+
+func ZoneSubject(r *http.Request) *zone.Subject {
+	return &zone.Subject{User: rbac.GetUserID(r.Context()), Roles: rbac.GetRoleIDs(r.Context())}
+}
+
+// ZoneAccess also guards v2 operations that do not carry a zone path parameter.
+func ZoneAccess(r *http.Request, id, action string) bool {
+	if DNSServices == nil || DNSServices.DB == nil {
+		return false
+	}
+	s := ZoneSubject(r)
+	ok, err := zone.NewZoneManager(DNSServices.DB, DNSServices.ZoneStore).ZonePermissionAllows(id, s.User, s.Roles, action)
+	return err == nil && ok
 }

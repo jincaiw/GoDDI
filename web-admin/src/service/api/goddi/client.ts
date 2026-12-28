@@ -177,7 +177,7 @@ client.interceptors.response.use(
 
     if (error.response) {
       const status = error.response.status
-      const isAuthEndpoint = ['/auth/login', '/auth/refresh'].some(url => originalRequest?.url?.includes(url))
+      const isAuthEndpoint = ['/auth/login', '/auth/refresh', '/auth/oidc'].some(url => originalRequest?.url?.includes(url))
       if (status === 401 && !originalRequest.isRetryAttempt && !isRefreshRequest && !isAuthEndpoint) {
         originalRequest.isRetryAttempt = true
 

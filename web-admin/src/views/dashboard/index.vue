@@ -153,9 +153,14 @@ const domainData = computed(() =>
   topStats.value.top_domains.map((item, index) => ({ rankIndex: index + 1, name: item.name, count: item.count }))
 );
 
+function auditAction(value: string) {
+  const key = `logs.audit.actionValues.${value.toLowerCase()}`;
+  const out = t(key);
+  return out === key ? value : out;
+}
 const eventColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'username', title: t('logs.audit.user'), width: 110 },
-  { colKey: 'action', title: t('logs.audit.action'), width: 110 },
+  { colKey: 'action', title: t('logs.audit.action'), width: 130, cell: (_h, { row }) => auditAction(String(row.action)) },
   { colKey: 'resource_type', title: t('logs.audit.resource'), width: 130 },
   {
     colKey: 'created_at',
@@ -223,12 +228,12 @@ onMounted(loadAll);
 <template>
   <div class="td-page dashboard-base">
     <div class="overview-head">
-     <h1 class="overview-title">{{ t('route.dashboard') }}</h1>
-     <nav class="shortcuts" :aria-label="t('route.dashboard')">
-      <RouterLink v-if="permission.canRead('ipam')" to="/ipam/addresses">{{t('ddi.ipamShortcut')}}</RouterLink>
-      <RouterLink v-if="permission.canRead('dhcp')" to="/dhcp/leases">{{t('ddi.dhcpShortcut')}}</RouterLink>
-      <RouterLink v-if="permission.canRead('dns')"  :to="{path:'/logs/dns', query:recentLogWindow()}">{{t('ddi.dnsShortcut')}}</RouterLink>
-     </nav>
+      <h1 class="overview-title">{{ t('route.dashboard') }}</h1>
+      <nav class="shortcuts" :aria-label="t('route.dashboard')">
+        <RouterLink v-if="permission.canRead('ipam')" to="/ipam/addresses">{{ t('ddi.ipamShortcut') }}</RouterLink>
+        <RouterLink v-if="permission.canRead('dhcp')" to="/dhcp/leases">{{ t('ddi.dhcpShortcut') }}</RouterLink>
+        <RouterLink v-if="permission.canRead('dns')" :to="{path:'/logs/dns', query:recentLogWindow()}">{{ t('ddi.dnsShortcut') }}</RouterLink>
+      </nav>
     </div>
     <ConfigReplicationAlert v-if="showStats" />
     <TAlert
@@ -292,38 +297,38 @@ onMounted(loadAll);
     </TRow>
 
     <section v-if="showStats" class="capacity-strip">
-     <div v-if="permission.canRead('ipam')" class="capacity-main">
-      <div class="capacity-title">
-       <RouterLink to="/ipam/subnets">{{ t('ddi.capacity') }}</RouterLink>
-       <span v-if="capacity">{{t('ddi.allocated')}} {{capacity.assigned}} / {{capacity.ipv4.total}}</span>
-      </div>
-      <template v-if="capacity">
-       <div class="capacity-list">
-        <RouterLink :to="{path:'/ipam/addresses',query:{status:'available'}}">{{t('ddi.available')}} <b>{{capacity.ipv4.available}}</b></RouterLink>
-        <RouterLink :to="{path:'/ipam/addresses',query:{status:'reserved'}}">{{t('ipam.addresses.statusReserved')}} <b>{{capacity.ipv4.reserved}}</b></RouterLink>
-        <RouterLink :to="{path:'/ipam/addresses',query:{status:'conflict'}}" :class="{risk:capacity.ipv4.conflict>0}">{{t('ddi.ipConflict')}} <b>{{capacity.ipv4.conflict}}</b></RouterLink>
-       </div>
-       <details class="by-status">
-        <summary>{{t('ddi.statusHelp')}}</summary>
-        <div class="capacity-list">
-        <RouterLink v-for="item in statusDetails" :key="item.status" :to="{path:'/ipam/addresses',query:{status:item.status}}">{{item.label}} {{item.count}}</RouterLink>
+      <div v-if="permission.canRead('ipam')" class="capacity-main">
+        <div class="capacity-title">
+          <RouterLink to="/ipam/subnets">{{ t('ddi.capacity') }}</RouterLink>
+          <span v-if="capacity">{{ t('ddi.allocated') }} {{ capacity.assigned }} / {{ capacity.ipv4.total }}</span>
         </div>
-        <p v-if="capacity.ipv6_prefixes">{{ t('ddi.prefixes') }} {{capacity.ipv6_prefixes}} · {{t('ddi.occupied')}} {{capacity.ipv6_occupied}} / {{capacity.ipv6_total}}</p>
-       </details>
-      </template>
-      <span v-else>{{t('ddi.unavailable')}}</span>
-     </div>
-     <div v-if="permission.canRead('dhcp')" class="capacity-main">
-      <div class="capacity-title"><RouterLink to="/dhcp/scopes">{{t('ddi.minFree')}}</RouterLink></div>
-      <template v-if="low">
-       <div class="capacity-list">
-        <RouterLink :to="{path:'/logs/dhcp',query:{scope_id:low.id,...recentLogWindow()}}">{{low.name}}</RouterLink>
-        <span :class="{risk: low.available<3}">{{t('ddi.poolCount')}} <b>{{low.available}} / {{low.total}}</b></span>
-       </div>
-      </template>
-      <span v-else>{{summary?.pools_known?t('ddi.noPool'):t('ddi.unavailable')}}</span>
-      <RouterLink class="by-status" to="/settings/dataplane">{{t('ddi.pending')}} {{pending??'—'}}</RouterLink>
-     </div>
+        <template v-if="capacity">
+          <div class="capacity-list">
+            <RouterLink :to="{path:'/ipam/addresses',query:{status:'available'}}">{{ t('ddi.available') }} <b>{{ capacity.ipv4.available }}</b></RouterLink>
+            <RouterLink :to="{path:'/ipam/addresses',query:{status:'reserved'}}">{{ t('ipam.addresses.statusReserved') }} <b>{{ capacity.ipv4.reserved }}</b></RouterLink>
+            <RouterLink :to="{path:'/ipam/addresses',query:{status:'conflict'}}" :class="{risk:capacity.ipv4.conflict>0}">{{ t('ddi.ipConflict') }} <b>{{ capacity.ipv4.conflict }}</b></RouterLink>
+          </div>
+          <details class="by-status">
+            <summary>{{ t('ddi.statusHelp') }}</summary>
+            <div class="capacity-list">
+              <RouterLink v-for="item in statusDetails" :key="item.status" :to="{path:'/ipam/addresses',query:{status:item.status}}">{{ item.label }} {{ item.count }}</RouterLink>
+            </div>
+            <p v-if="capacity.ipv6_prefixes">{{ t('ddi.prefixes') }} {{ capacity.ipv6_prefixes }} · {{ t('ddi.occupied') }} {{ capacity.ipv6_occupied }} / {{ capacity.ipv6_total }}</p>
+          </details>
+        </template>
+        <span v-else>{{ t('ddi.unavailable') }}</span>
+      </div>
+      <div v-if="permission.canRead('dhcp')" class="capacity-main">
+        <div class="capacity-title"><RouterLink to="/dhcp/scopes">{{ t('ddi.minFree') }}</RouterLink></div>
+        <template v-if="low">
+          <div class="capacity-list">
+            <RouterLink :to="{path:'/logs/dhcp',query:{scope_id:low.id,...recentLogWindow()}}">{{ low.name }}</RouterLink>
+            <span :class="{risk: low.available<3}">{{ t('ddi.poolCount') }} <b>{{ low.available }} / {{ low.total }}</b></span>
+          </div>
+        </template>
+        <span v-else>{{ summary?.pools_known?t('ddi.noPool'):t('ddi.unavailable') }}</span>
+        <RouterLink class="by-status" to="/settings/dataplane">{{ t('ddi.pending') }} {{ pending??'—' }}</RouterLink>
+      </div>
     </section>
     <!-- MiddleChart: full-width DNS analytics card. -->
     <TCard v-if="showStats" :bordered="false" class="dashboard-chart-card row-container">

@@ -60,7 +60,8 @@ func ListRevisions(w http.ResponseWriter, r *http.Request) {
 	}
 	page, pageSize := responsePage(r)
 	f := configverListFilter{
-		Page: page, PageSize: pageSize,
+		Visibility: handler.ConfigVisibility(r),
+		Page:       page, PageSize: pageSize,
 		ResourceType: configver.ResourceType(strings.TrimSpace(r.URL.Query().Get("resourceType"))),
 		ResourceID:   strings.TrimSpace(r.URL.Query().Get("resourceId")),
 	}
@@ -73,6 +74,9 @@ func ListRevisions(w http.ResponseWriter, r *http.Request) {
 	for _, rev := range revs {
 		if _, err := uuid.Parse(rev.ID); err != nil {
 			continue
+		}
+		if !allowResource(w, r, string(rev.ResourceType), rev.ResourceID, "read") {
+			return
 		}
 		hash := strings.ToLower(strings.TrimSpace(rev.ContentHash))
 		if len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {

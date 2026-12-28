@@ -111,7 +111,7 @@ func ListRecords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, pageSize := responsePage(r)
-	filter := zone.RecordFilter{
+	filter := zone.RecordFilter{Viewer: handler.ZoneSubject(r),
 		Page: page, PageSize: pageSize,
 		ZoneID: r.URL.Query().Get("zoneId"),
 		Name:   r.URL.Query().Get("name"),
@@ -177,6 +177,10 @@ func CreateDNSRecord(w http.ResponseWriter, r *http.Request) {
 	zid, err := uuid.Parse(body.ZoneID)
 	if err != nil {
 		writeV2Error(w, http.StatusBadRequest, "zoneId must be a UUID")
+		return
+	}
+	if !handler.ZoneAccess(r, zid.String(), "modify") {
+		writeV2Error(w, http.StatusForbidden, "zone access denied")
 		return
 	}
 	var zoneExists int

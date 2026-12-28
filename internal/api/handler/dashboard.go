@@ -82,6 +82,6 @@ func CanRead(r *http.Request, mgr *rbac.RBACManager, resource string) bool {
 	if t := rbac.GetAPIToken(r.Context()); t != nil && !auth.TokenScopeAllows(t.Scope, resource, "read") {
 		return false
 	}
-	allowed, err := mgr.CheckPermission(rbac.GetUserID(r.Context()), resource, "read")
+	allowed, err := mgr.RequestPermission(r, resource, "read")
 	return err == nil && allowed
 }

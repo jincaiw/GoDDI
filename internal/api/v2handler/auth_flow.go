@@ -18,12 +18,13 @@ import (
 // AuthDeps carries the real services the v2 auth endpoints need. The
 // bootstrap installs them before the router accepts requests.
 type AuthDeps struct {
-	DB         *sql.DB
-	CSRFKey    []byte
-	Sessions   *auth.SessionManager
-	TOTP       *auth.TOTPManager
-	AuditLogin func(userID, username, authType, sourceIP, userAgent string, success bool, reason string) error
-	RateLimit  *auth.RateLimiter
+	LocalAllowed func(string, string) bool
+	DB           *sql.DB
+	CSRFKey      []byte
+	Sessions     *auth.SessionManager
+	TOTP         *auth.TOTPManager
+	AuditLogin   func(userID, username, authType, sourceIP, userAgent string, success bool, reason string) error
+	RateLimit    *auth.RateLimiter
 }
 
 var (
@@ -154,7 +155,7 @@ func Login(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	if !enabled {
+	if !enabled || d.LocalAllowed != nil && !d.LocalAllowed(userID, body.Username) {
 		failed()
 		writeV2Error(w, http.StatusUnauthorized, "invalid credentials")
 		return

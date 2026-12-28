@@ -203,11 +203,12 @@ type ZoneOptions struct {
 
 // ZoneFilter contains filter options for listing zones.
 type ZoneFilter struct {
-	Page     int    `json:"page"`
-	PageSize int    `json:"page_size"`
-	Type     string `json:"type,omitempty"`
-	Enabled  *bool  `json:"enabled,omitempty"`
-	Name     string `json:"name,omitempty"`
+	Viewer   *Subject `json:"-"`
+	Page     int      `json:"page"`
+	PageSize int      `json:"page_size"`
+	Type     string   `json:"type,omitempty"`
+	Enabled  *bool    `json:"enabled,omitempty"`
+	Name     string   `json:"name,omitempty"`
 }
 
 // ZoneManager provides CRUD operations for DNS zones.
@@ -493,6 +494,11 @@ func (m *ZoneManager) ListZones(filter ZoneFilter) ([]Zone, int64, error) {
 
 	var conditions []string
 	var args []interface{}
+	if filter.Viewer != nil {
+		where, params := filter.Viewer.viewPredicate("dns_zones.id")
+		conditions = append(conditions, where)
+		args = append(args, params...)
+	}
 
 	if filter.Type != "" {
 		if filter.Type == "authoritative" {

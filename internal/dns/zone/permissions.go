@@ -2,6 +2,7 @@ package zone
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -163,4 +164,78 @@ func permissionsAllow(perms []ZonePermission, userID string, groupIDs []string, 
 		}
 	}
 	return false
+}
+
+// Subject is supplied by the authenticated handler, never by JSON. A nil
+// subject is reserved for internal work, such as publishing the complete zone.
+type Subject struct {
+	User  string
+	Roles []string
+}
+
+// Apply the same allowlist before counting and paging, including record
+// searches which span several zones. The column is a package constant.
+func (s *Subject) viewPredicate(column string) (string, []any) {
+	return s.permissionPredicate(column, "can_view")
+}
+func (s *Subject) permissionPredicate(column, flag string) (string, []any) {
+	roles, _ := json.Marshal(s.Roles)
+	return `(NOT EXISTS(SELECT 1 FROM dns_zone_permissions p WHERE p.zone_id=` + column + `)
+ OR EXISTS(SELECT 1 FROM dns_zone_permissions p WHERE p.zone_id=` + column + ` AND p.` + flag + `=1
+ AND ((p.principal_type='user' AND p.principal_id=?) OR (p.principal_type='group' AND p.principal_id IN (SELECT value FROM json_each(?))))))`, []any{s.User, string(roles)}
+}
+
+// RevisionViewPredicate scopes configuration history before counting or paging.
+func (s *Subject) RevisionViewPredicate(modify bool) (string, []any) {
+	if modify {
+		return s.permissionPredicate("resource_id", "can_modify")
+	}
+	return s.viewPredicate("resource_id")
+}
+
+func (s *Subject) allowsTx(tx *sql.Tx, zoneID, action string) error {
+	if s == nil {
+		return nil
+	}
+	perms, err := listZonePermissions(tx, zoneID)
+	if err != nil {
+		return err
+	}
+	if !permissionsAllow(perms, s.User, s.Roles, action) {
+		return ErrImportDenied
+	}
+	return nil
+}
+
+// Rights is the object-specific half of the permission matrix.
+type Rights struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Read   bool   `json:"read"`
+	Write  bool   `json:"write"`
+	Delete bool   `json:"delete"`
+}
+
+// RightsFor returns each zone visible to the reviewing administrator and
+// the ACL of the subject being reviewed. An empty ACL delegates to RBAC.
+func (m *ZoneManager) RightsFor(reviewer, subject Subject, after string) ([]Rights, error) {
+	filter, args := reviewer.viewPredicate("dns_zones.id")
+	ids, _ := json.Marshal(subject.Roles)
+	rows, err := m.db.Query(`WITH visible AS (SELECT id,name FROM dns_zones WHERE id>? AND `+filter+` ORDER BY id LIMIT 101),
+ allowed AS (SELECT p.* FROM dns_zone_permissions p WHERE (p.principal_type='user' AND p.principal_id=?) OR (p.principal_type='group' AND p.principal_id IN (SELECT value FROM json_each(?))))
+ SELECT v.id,v.name,coalesce(max(a.can_view),count(p.id)=0),coalesce(max(a.can_modify),count(p.id)=0),coalesce(max(a.can_delete),count(p.id)=0)
+ FROM visible v LEFT JOIN dns_zone_permissions p ON p.zone_id=v.id LEFT JOIN allowed a ON a.id=p.id GROUP BY v.id,v.name ORDER BY v.id`, after, args[0], args[1], subject.User, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var rights []Rights
+	for rows.Next() {
+		var a Rights
+		if err = rows.Scan(&a.ID, &a.Name, &a.Read, &a.Write, &a.Delete); err != nil {
+			return nil, err
+		}
+		rights = append(rights, a)
+	}
+	return rights, rows.Err()
 }

@@ -920,13 +920,12 @@ type addressViewAccessKey struct{}
 func WithIPAMAddressViewPermissions(rbacMgr *rbac.RBACManager) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			userID := rbac.GetUserID(r.Context())
 			access := ipam.AddressViewAccess{}
 			for _, resource := range []string{"dns", "dhcp"} {
 				if token := rbac.GetAPIToken(r.Context()); token != nil && !auth.TokenScopeAllows(token.Scope, resource, "read") {
 					continue
 				}
-				allowed, err := rbacMgr.CheckPermission(userID, resource, "read")
+				allowed, err := rbacMgr.RequestPermission(r, resource, "read")
 				if err != nil {
 					response.InternalErrorWithLog(w, "权限检查失败", err)
 					return

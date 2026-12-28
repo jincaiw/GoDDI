@@ -9,6 +9,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api/v2handler"
 	"github.com/jincaiw/GoDDI/internal/configdraft"
+	"github.com/jincaiw/GoDDI/internal/rbac"
 )
 
 const (
@@ -245,4 +246,38 @@ func TestPatchDraftReturnsTheResourceNotTheDraft(t *testing.T) {
 		t.Fatal("PATCH did not return the next draft CAS token")
 	}
 	dumpResponse(t, "patchDnsZonesId", rec.Body.Bytes())
+}
+
+func TestDraftEditsRecheckParentAndChangedZone(t *testing.T) {
+	ds := newPatchDraft(t)
+	_, err := ds.DB().Exec(`INSERT INTO dns_zones(id,name,type,soa_mname,soa_rname,serial) VALUES('secret','secret.test.','primary','ns.','admin.',1);
+ INSERT INTO dns_zone_permissions(id,zone_id,principal_type,principal_id,can_view,can_modify) VALUES('acl','secret','user','reviewer',1,0);
+ UPDATE config_drafts SET content='[{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"old.test."}]'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := chiRouter(map[string]http.HandlerFunc{"/api/v2/dns/zones/{id}": v2handler.PatchDNSZone})
+	try := func(patch string, write bool) {
+		t.Helper()
+		req := patchReq(t, patchDraftID, `"d:`+patchDraftID+`:1"`, patchDraftKey, patch)
+		a := &rbac.Access{}
+		if write {
+			a.Permissions = []rbac.Permission{{Resource: "dns", Action: "write"}}
+		}
+		req = req.WithContext(rbac.WithAccess(rbac.WithUserID(req.Context(), "reviewer"), a))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatal(rec.Code, rec.Body)
+		}
+	}
+	try(`{"name":"other.test."}`, false)
+	try(`{"zoneId":"secret"}`, true)
+	if _, err = ds.DB().Exec("UPDATE config_drafts SET resource_id='secret'"); err != nil {
+		t.Fatal(err)
+	}
+	try(`{"name":"other.test."}`, true)
+	if d, err := ds.Get(patchDraftID); err != nil || d.Version != 1 {
+		t.Fatal(d, err)
+	}
 }

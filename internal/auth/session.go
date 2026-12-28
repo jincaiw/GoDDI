@@ -49,12 +49,20 @@ func NewSessionManager(db *sql.DB) *SessionManager {
 // session record (with the stored token hash) and the raw session token
 // (which the caller should hand to the client exactly once).
 func (sm *SessionManager) CreateSession(userID, ipAddress, userAgent string) (rawToken string, session *Session, err error) {
+	return sm.CreateSessionUntil(userID, ipAddress, userAgent, time.Now().Add(RefreshTokenDuration))
+}
+
+// CreateSessionUntil also bounds the server-side session by the external
+// credential lifetime. Never silently lengthen the usual refresh interval.
+func (sm *SessionManager) CreateSessionUntil(userID, ipAddress, userAgent string, expiresAt time.Time) (rawToken string, session *Session, err error) {
+	if !expiresAt.After(time.Now()) || expiresAt.After(time.Now().Add(RefreshTokenDuration)) {
+		return "", nil, fmt.Errorf("invalid session lifetime")
+	}
 	sessionID := uuid.New().String()
 	token := uuid.New().String() // This is the raw session token
 	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
 
 	now := time.Now()
-	expiresAt := now.Add(RefreshTokenDuration)
 
 	_, dbErr := sm.db.Exec(`
 		INSERT INTO sessions (id, user_id, token_hash, ip_address, user_agent, expires_at, created_at)

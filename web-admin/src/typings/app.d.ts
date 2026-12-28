@@ -357,6 +357,27 @@ declare namespace App {
       };
     };
     ddi: {
+      signInOIDC: string;
+      signInEmergency: string;
+      signInDenied: string;
+      signInCode: string;
+      signInReturn: string;
+      accessPreview: string;
+      accessIntro: string;
+      accessModules: string;
+      accessZones: string;
+      accessZoneHint: string;
+      accessAssignment: string;
+      accessGroups: string;
+      accessNone: string;
+      accessAllow: string;
+      accessDeny: string;
+      accessDisabled: string;
+      accessExternal: string;
+      accessLocal: string;
+      accessSubject: string;
+      accessMore: string;
+      accessBadge: string;
       invTitle: string;
       invIntro: string;
       invAllSites: string;
@@ -1877,6 +1898,7 @@ declare namespace App {
           rollback: string;
           retire: string;
           get: string;
+          access_preview: string;
           assign_role: string;
           set_permissions: string;
           dns_dynamic_update: string;

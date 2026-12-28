@@ -47,19 +47,20 @@ type Record struct {
 
 // RecordOptions contains options for creating or updating a record.
 type RecordOptions struct {
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	Value    string `json:"value"`
-	TTL      *int   `json:"ttl,omitempty"`
-	Priority *int   `json:"priority,omitempty"`
-	Weight   *int   `json:"weight,omitempty"`
-	Port     *int   `json:"port,omitempty"`
-	Tag      string `json:"tag,omitempty"`
-	Flag     *int   `json:"flag,omitempty"`
-	Enabled  *bool  `json:"enabled,omitempty"`
-	Comment  string `json:"comment,omitempty"`
-	Tags     string `json:"tags,omitempty"`
-	Owner    string `json:"owner,omitempty"`
+	Caller   *Subject `json:"-"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	Value    string   `json:"value"`
+	TTL      *int     `json:"ttl,omitempty"`
+	Priority *int     `json:"priority,omitempty"`
+	Weight   *int     `json:"weight,omitempty"`
+	Port     *int     `json:"port,omitempty"`
+	Tag      string   `json:"tag,omitempty"`
+	Flag     *int     `json:"flag,omitempty"`
+	Enabled  *bool    `json:"enabled,omitempty"`
+	Comment  string   `json:"comment,omitempty"`
+	Tags     string   `json:"tags,omitempty"`
+	Owner    string   `json:"owner,omitempty"`
 	// CreatePTR indicates that a PTR record should be auto-created for A/AAAA records.
 	CreatePTR bool `json:"create_ptr,omitempty"`
 	// ExpiresAt sets an expiry timestamp for record aging. When it passes,
@@ -77,12 +78,13 @@ type RecordOptions struct {
 
 // RecordFilter contains filter options for listing records.
 type RecordFilter struct {
-	Page     int    `json:"page"`
-	PageSize int    `json:"page_size"`
-	ZoneID   string `json:"zone_id,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Type     string `json:"type,omitempty"`
-	Enabled  *bool  `json:"enabled,omitempty"`
+	Viewer   *Subject `json:"-"`
+	Page     int      `json:"page"`
+	PageSize int      `json:"page_size"`
+	ZoneID   string   `json:"zone_id,omitempty"`
+	Name     string   `json:"name,omitempty"`
+	Type     string   `json:"type,omitempty"`
+	Enabled  *bool    `json:"enabled,omitempty"`
 }
 
 // RecordManager provides CRUD operations for DNS records.
@@ -213,6 +215,14 @@ func (m *RecordManager) CreateRecord(zoneID string, opts RecordOptions) (*Record
 		return nil, fmt.Errorf("begin record create transaction: %w", err)
 	}
 	defer tx.Rollback()
+	if err := opts.Caller.allowsTx(tx, zoneID, "modify"); err != nil {
+		return nil, err
+	}
+	if ptrZone != nil {
+		if err := opts.Caller.allowsTx(tx, ptrZone.ID, "modify"); err != nil {
+			return nil, err
+		}
+	}
 	if enabled {
 		if err := validateCNAMEExclusivityTx(tx, zoneID, name, opts.Type, opts.Value, ""); err != nil {
 			return nil, err
@@ -432,6 +442,11 @@ func (m *RecordManager) ListRecords(filter RecordFilter) ([]Record, int64, error
 
 	var conditions []string
 	var args []interface{}
+	if filter.Viewer != nil {
+		where, params := filter.Viewer.viewPredicate("dns_records.zone_id")
+		conditions = append(conditions, where)
+		args = append(args, params...)
+	}
 
 	if filter.ZoneID != "" {
 		conditions = append(conditions, "zone_id = ?")

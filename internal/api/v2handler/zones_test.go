@@ -4,9 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	goddiassets "github.com/jincaiw/GoDDI"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -28,6 +31,16 @@ func newZoneServices(t *testing.T) *dataplane.Store {
 		t.Fatalf("opening the zone store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
+	// This test runs console requests over the data-plane fixture to keep
+	// authored_locally. Include the ACL schema used by the control plane too.
+	schema, err := fs.ReadFile(goddiassets.Migrations(), "013_zone_permissions.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(schema), "-- +goose Down")
+	if _, err = store.DB.Exec(up); err != nil {
+		t.Fatal(err)
+	}
 	zs := zone.NewStore(store.DB)
 	t.Cleanup(func() { zs.Close() })
 	previous := handler.DNSServices

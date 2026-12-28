@@ -84,6 +84,9 @@ func GetConfigDraftImpact(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
+	if !allowDraft(w, r, d, "read") {
+		return
+	}
 	var counts ImpactCounts
 	reasons := []string{}
 	if d.ResourceType == "dhcp_scope" {
@@ -157,6 +160,9 @@ func GetConfigRevisionImpact(w http.ResponseWriter, r *http.Request) {
 	rev, err := vs.Get(id)
 	if err != nil {
 		writeV2Error(w, http.StatusNotFound, "revision not found")
+		return
+	}
+	if !allowResource(w, r, string(rev.ResourceType), rev.ResourceID, "read") {
 		return
 	}
 	w.Header().Set("X-GoDDI-Impact-Basis", "global")

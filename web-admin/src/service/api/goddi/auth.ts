@@ -89,3 +89,28 @@ export function listSessions(params?: Record<string, unknown>) {
 export function deleteSession(id: string) {
   return deleteRaw(`/auth/sessions/${id}`)
 }
+
+export const oidcAvailable=()=> get<{enabled:boolean}>('/auth/oidc')
+export const finishOIDC=(totp_code?:string)=>post<LoginResponse>('/auth/oidc/complete',{totp_code})
+
+export interface Rights {
+ id:string
+ name:string
+ read:boolean
+ write:boolean
+ delete:boolean
+}
+export interface AccessPreview {
+ user_id:string
+ username:string
+ enabled:boolean
+ bound:boolean
+ local:boolean
+ groups:string[]
+ roles:{id:string;name:string}[]
+ permissions:{resource:string;action:string}[]
+ modules:Rights[]
+ zones:Rights[]|null
+ next?:string
+}
+export const previewAccess=(id:string,federated:boolean,groups:string[],after?:string)=>post<AccessPreview>(`/users/${id}/access-preview`,{federated,groups,after})

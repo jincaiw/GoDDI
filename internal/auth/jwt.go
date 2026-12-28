@@ -36,6 +36,7 @@ func allowWeakJWTSecret() bool {
 
 // Claims represents the JWT claims for an access token.
 type Claims struct {
+	Federated bool     `json:"federated,omitempty"`
 	UserID    string   `json:"uid"`
 	Username  string   `json:"uname"`
 	RoleIDs   []string `json:"rids,omitempty"`
@@ -64,15 +65,27 @@ func NewJWTManager(secretKey string) (*JWTManager, error) {
 
 // GenerateToken generates a new JWT access token for the given user.
 func (m *JWTManager) GenerateToken(userID, username string, roleIDs []string, sessionID string) (string, error) {
+	return m.issueToken(userID, username, roleIDs, sessionID, false, time.Now().Add(AccessTokenDuration))
+}
+
+// GenerateFederatedToken is bounded by the upstream identity and access
+// token. This marker survives server restarts and prevents local refresh.
+func (m *JWTManager) GenerateFederatedToken(userID, username string, roles []string, sid string, expires time.Time) (string, error) {
+	if sid == "" || !time.Now().Before(expires) || len(roles) == 0 {
+		return "", fmt.Errorf("invalid federated session")
+	}
+	return m.issueToken(userID, username, roles, sid, true, expires)
+}
+func (m *JWTManager) issueToken(userID, username string, roleIDs []string, sessionID string, federated bool, expires time.Time) (string, error) {
 	now := time.Now()
-	claims := Claims{
+	claims := Claims{Federated: federated,
 		UserID:    userID,
 		Username:  username,
 		RoleIDs:   roleIDs,
 		SessionID: sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(AccessTokenDuration)),
+			ExpiresAt: jwt.NewNumericDate(expires),
 			NotBefore: jwt.NewNumericDate(now),
 			Issuer:    "goddi",
 			Subject:   userID,

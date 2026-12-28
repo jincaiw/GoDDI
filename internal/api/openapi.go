@@ -262,6 +262,10 @@ var documentedQueryParams = map[string][]apiQueryParam{
 // routeDocs enumerates the public API surface of /api/v1.
 var routeDocs = []apiRouteDoc{
 	{"/auth/init", "POST", "Auth", "初始化管理员", false, nil},
+	{"/auth/oidc", "GET", "Auth", "单点登录可用状态", false, nil},
+	{"/auth/oidc/start", "GET", "Auth", "启动单点登录", false, nil},
+	{"/auth/oidc/callback", "GET", "Auth", "核验身份源回调", false, nil},
+	{"/auth/oidc/complete", "POST", "Auth", "换取一次性单点登录会话", false, nil},
 	{"/auth/login", "POST", "Auth", "登录并获取会话令牌", false, nil},
 	{"/auth/refresh", "POST", "Auth", "刷新访问令牌", false, nil},
 	{"/auth/logout", "POST", "Auth", "登出", true, nil},
@@ -418,6 +422,7 @@ var routeDocs = []apiRouteDoc{
 	{"/ddi/imports/assets", "POST", "DDI", "导入站点资产只读观测", true, nil},
 	{"/ddi/inventory", "GET", "DDI", "按空间比对规划、资产与租约观测", true, nil},
 	{"/ddi/inventory/reviews", "POST", "DDI", "核对负责人、忽略期限与移交记录", true, nil},
+	{"/users/{id}/access-preview", "POST", "DDI", "核对用户角色、组织组映射与区域权限", true, []string{"id"}},
 	{"/ddi/draft-impact", "GET", "DDI", "查看指定作用域的待发布草案影响", true, nil},
 	{"/ipam/addresses/history", "GET", "IPAM", "按时间读取地址规划、租约事件和已授权的 DNS 变更", true, nil},
 	{"/ipam/addresses/view", "GET", "IPAM", "统一 IP 详情（地址 + DNS + DHCP + 占位）", true, nil},

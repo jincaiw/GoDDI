@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"database/sql"
+	goddiassets "github.com/jincaiw/GoDDI"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -63,6 +65,16 @@ func newRecordOwnershipTestDB(t *testing.T) *sql.DB {
 		t.Fatalf("opening the zone store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
+	// This test runs console requests over the data-plane fixture to keep
+	// authored_locally. Include the ACL schema used by the control plane too.
+	schema, err := fs.ReadFile(goddiassets.Migrations(), "013_zone_permissions.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(schema), "-- +goose Down")
+	if _, err = store.DB.Exec(up); err != nil {
+		t.Fatal(err)
+	}
 
 	seed := func(query string, args ...interface{}) {
 		t.Helper()

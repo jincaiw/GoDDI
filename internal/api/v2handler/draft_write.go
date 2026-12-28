@@ -176,6 +176,16 @@ func CreateDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusServiceUnavailable, "the control-plane store is not available")
 		return
 	}
+	rt := strings.TrimSpace(r.URL.Query().Get("resourceType"))
+	rid := strings.TrimSpace(r.URL.Query().Get("resourceId"))
+	if rt == "" || rid == "" {
+		writeV2Error(w, http.StatusBadRequest, "resourceType and resourceId are required")
+		return
+	}
+
+	if !allowResource(w, r, rt, rid, "write") {
+		return
+	}
 	scope := "post-config-drafts"
 	digest := requestDigest(r)
 	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
@@ -203,13 +213,6 @@ func CreateDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "label must be 1-128 characters")
 		return
 	}
-	rt := strings.TrimSpace(r.URL.Query().Get("resourceType"))
-	rid := strings.TrimSpace(r.URL.Query().Get("resourceId"))
-	if rt == "" || rid == "" {
-		writeV2Error(w, http.StatusBadRequest, "resourceType and resourceId are required")
-		return
-	}
-
 	// A draft starts as an empty change set. It must be an array: every draft
 	// mutation appends an element to it, and CreateInDraft refuses content it
 	// cannot append to. Creating an object here made a draft that no resource
@@ -286,6 +289,9 @@ func DeleteDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
+	if !allowDraft(w, r, d, "write") {
+		return
+	}
 	if etag != d.ETag() {
 		writeV2Error(w, http.StatusPreconditionFailed,
 			"the draft changed since it was read; re-read its ETag")
@@ -340,13 +346,7 @@ func RollbackConfig(w http.ResponseWriter, r *http.Request) {
 	// re-running it would leave two identical drafts waiting for review.
 	scope := "post-config-rollback"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	} else if prior != nil {
-		replayStoredMutation(w, prior)
-		return
-	}
+
 	var body rollbackRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
@@ -369,6 +369,16 @@ func RollbackConfig(w http.ResponseWriter, r *http.Request) {
 	target, err := vs.Get(rid.String())
 	if err != nil {
 		writeV2Error(w, http.StatusNotFound, "revision not found")
+		return
+	}
+	if !allowResource(w, r, string(target.ResourceType), target.ResourceID, "write") {
+		return
+	}
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredMutation(w, prior)
 		return
 	}
 	draftID, err := vs.RollbackToDraft(configverRollbackReq(target, expected, body.Reason))

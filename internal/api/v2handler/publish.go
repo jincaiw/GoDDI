@@ -93,13 +93,6 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 	// cannot tell it is the same command.
 	scope := "post-config-publish"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	} else if prior != nil {
-		replayStoredJob(w, prior)
-		return
-	}
 
 	var body publishRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -136,6 +129,16 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 	d, err := ds.Get(draftID.String())
 	if err != nil {
 		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	if !allowDraft(w, r, d, "write") {
+		return
+	}
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredJob(w, prior)
 		return
 	}
 	active, err := currentRevision(db, d.ResourceType, d.ResourceID)
