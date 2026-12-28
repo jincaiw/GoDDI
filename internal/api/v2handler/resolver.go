@@ -42,9 +42,8 @@ func settingBool(key string, fallback bool) bool {
 
 // GetResolver handles GET /api/v2/dns/resolver.
 //
-// The values are the ones in effect, not a configuration file's contents: a
-// setting changed at runtime is reflected immediately, which is what an
-// operator checking "is recursion on right now" needs.
+// Keep the six-field v2 response stable. Headers distinguish local runtime
+// evidence from configured values when DNS is disabled or runs elsewhere.
 func GetResolver(w http.ResponseWriter, r *http.Request) {
 	if handler.DNSServices == nil || handler.DNSServices.DB == nil {
 		writeV2Error(w, http.StatusServiceUnavailable, "DNS services are not initialized")
@@ -58,34 +57,34 @@ func GetResolver(w http.ResponseWriter, r *http.Request) {
 		cacheEntries = 0
 	}
 
-	// The resolver's ACL is not persisted as a settings key in this release.
-	// An empty list is reported rather than a fabricated one: a client that
-	// reads this expects the zones the resolver actually answers for.
+	svc := handler.DNSServices
+	state := "unknown"
+	enabled := settingBool("dns_recursion", true)
+	nets := []string{}
+	validating := false
+	if srv := svc.DNSServer; srv != nil {
+		var anchors int
+		enabled, nets, anchors = srv.ResolverConfig()
+		state = "stopped"
+		if srv.IsRunning() {
+			state = "running"
+			validating = enabled && anchors > 0
+		}
+		w.Header().Set("X-GoDDI-Anchor-Count", strconv.Itoa(anchors))
+	} else if svc.Config != nil {
+		if !svc.Config.ServesDNS() {
+			state = "remote"
+		} else if !svc.Config.DNS.Enabled {
+			state = "disabled"
+		}
+	}
+	w.Header().Set("X-GoDDI-Resolver-State", state)
+	w.Header().Set("X-GoDDI-Observed-At", time.Now().UTC().Format(time.RFC3339))
+	w.Header().Set("Cache-Control", "no-store")
 	writeV2JSON(w, http.StatusOK, ResolverSettings{
-		Enabled:          settingBool("dns_recursion", true),
-		AllowedCidrs:     []string{},
-		DNSSECValidation: dnssecValidationInEffect(),
-		CacheEntries:     cacheEntries,
-		ServeStale:       settingBool("dns_cache_serve_stale", true),
-		Revision:         "0",
+		Enabled: enabled, AllowedCidrs: nets, DNSSECValidation: validating, CacheEntries: cacheEntries,
+		ServeStale: settingBool("dns_cache_serve_stale", true), Revision: "0",
 	})
-}
-
-// dnssecValidationInEffect reports whether any authoritative zone is signed.
-//
-// The resolver has no separate validation switch: validation happens where a
-// signed zone exists. Reporting "true" when no zone is signed would claim a
-// protection that is not engaged.
-func dnssecValidationInEffect() bool {
-	if handler.DNSServices == nil || handler.DNSServices.DB == nil {
-		return false
-	}
-	var n int
-	if err := handler.DNSServices.DB.QueryRow(
-		`SELECT COUNT(*) FROM dns_zones WHERE dnssec_enabled = 1`).Scan(&n); err != nil {
-		return false
-	}
-	return n > 0
 }
 
 // soloHaStatus reports the facts this build can actually observe about its own

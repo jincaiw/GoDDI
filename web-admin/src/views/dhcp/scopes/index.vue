@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {formatAPITime} from '@/utils/datetime';
 import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -51,16 +52,21 @@ const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'start_ip', title: t('dhcp.scopes.startIp'), width: 140 },
   { colKey: 'end_ip', title: t('dhcp.scopes.endIp'), width: 140 },
   { colKey: 'lease_time', title: t('dhcp.scopes.leaseTime'), width: 110 },
-  { colKey: 'active_leases', title: t('dhcp.scopes.activeLeases'), width: 110 },
+  { colKey:'active_leases',title:t('dhcp.scopes.activeLeases'),width:110,cell:(_h,{row})=>row.usage_known?row.active_leases:'—' },
+  { colKey:'reserved_addresses',title:t('ipam.addresses.statusReserved'),width:100,cell:(_h,{row})=>row.usage_known?row.reserved_addresses:'—' },
+  { colKey:'available_addresses',title:t('ddi.available'),width:100,cell:(h,{row})=>row.usage_known?
+    h('span',{style:{color:row.available_addresses<3?'var(--td-error-color)':'inherit'}},String(row.available_addresses)+(row.available_addresses<3?' · '+t('ddi.lowFree'):'')):'—'},
   {
-    colKey: 'usage',
-    title: t('dhcp.scopes.usage'),
-    width: 140,
-    cell: (h, { row }) => {
-      const r = row as DHCPScope;
-      const pct = r.total_addresses > 0 ? Math.round((r.active_leases / r.total_addresses) * 100) : 0;
-      const status = pct > 90 ? 'error' : pct > 70 ? 'warning' : 'success';
-      return h(TProgress, { percentage: pct, status, theme: 'line', size: 'small', label: true });
+    colKey:'usage', title:t('ddi.held'),width:175,
+    cell:(h,{row})=>{
+      const r=row as DHCPScope;
+      if(!r.usage_known)return r.enabled?t('ddi.unknown'):t('common.disabled');
+      const pct=Math.round(r.held_addresses*100/r.total_addresses);
+      const status=pct>90?'error':pct>70?'warning':'success';
+      return h('div',{title:t('ddi.observed')+' '+formatAPITime(r.sampled_at)},[
+        h('span',null,`${r.held_addresses} / ${r.total_addresses} · ${pct}%`),
+        h(TProgress,{percentage:pct,status,theme:'line',size:'small',label:false})
+      ]);
     }
   },
   {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jincaiw/GoDDI/internal/api/response"
@@ -1322,4 +1323,62 @@ func ExportIPAMData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.BadRequest(w, "不支持的导出类型或格式")
+}
+
+// IPAMAddressEvents requires both IPAM and DHCP read permission.
+func IPAMAddressEvents(w http.ResponseWriter, r *http.Request) {
+	if IPAMServices == nil || IPAMServices.Linkage == nil || IPAMServices.AddressMgr == nil {
+		response.InternalError(w, "IPAM unavailable")
+		return
+	}
+	q := r.URL.Query()
+	at, err := time.Parse(time.RFC3339Nano, q.Get("at"))
+	space, ip := q.Get("space_id"), q.Get("ip")
+	if err != nil || space == "" || ip == "" || at.After(time.Now().Add(time.Minute)) {
+		response.BadRequest(w, "expected space_id, ip and a past RFC3339 timestamp")
+		return
+	}
+	addr, err := IPAMServices.AddressMgr.GetAddressBySpaceIP(space, ip)
+	if err != nil || addr == nil {
+		response.BadRequest(w, "address not found in this space")
+		return
+	}
+	records, err := IPAMServices.Linkage.AddressEvents(r.Context(), space, ip, at)
+	if err != nil {
+		response.InternalErrorWithLog(w, "cannot read address history", err)
+		return
+	}
+	plan, err := IPAMServices.Linkage.PlanAt(r.Context(), space, addr.IPAddress, at)
+	if err != nil {
+		response.InternalErrorWithLog(w, "cannot read address plan", err)
+		return
+	}
+	access, _ := r.Context().Value(addressViewAccessKey{}).(ipam.AddressViewAccess)
+	var publications []ipam.PublicationChange
+	if access.DNS && DNSServices != nil && DNSServices.DB != nil {
+		candidates, err := IPAMServices.Linkage.PublicationChanges(r.Context(), addr.IPAddress, at)
+		if err != nil {
+			response.InternalErrorWithLog(w, "cannot read DNS history", err)
+			return
+		}
+		publications = make([]ipam.PublicationChange, 0)
+		zm := getZoneManager()
+		zones := map[string]bool{}
+		for _, candidate := range candidates {
+			allowed, checked := zones[candidate.ZoneID]
+			if !checked {
+				allowed, err = zm.ZonePermissionAllows(candidate.ZoneID, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "view")
+				if err != nil {
+					response.InternalErrorWithLog(w, "cannot check zone access", err)
+					return
+				}
+				zones[candidate.ZoneID] = allowed
+			}
+			if allowed {
+				publications = append(publications, candidate)
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	response.OK(w, map[string]any{"at": at.UTC(), "plan": plan, "publications": publications, "events": records[:min(len(records), 50)], "truncated": len(records) > 50})
 }

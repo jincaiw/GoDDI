@@ -111,12 +111,11 @@ export async function listJobs(page = 1, pageSize = 20): Promise<JobPage> {
   return response.data
 }
 
-/**
- * The recursive resolver's effective settings. `allowedCidrs` is empty because
- * this release does not persist a resolver ACL: the field reports that fact
- * rather than inventing a list.
- */
+// Runtime evidence is optional when talking to older or remote nodes.
 export interface ResolverSettings {
+  state?: string
+  observedAt?: string
+  anchors?: number
   enabled: boolean
   allowedCidrs: string[]
   dnssecValidation: boolean
@@ -126,5 +125,9 @@ export interface ResolverSettings {
 }
 
 export function getResolverSettings() {
-  return getRaw<ResolverSettings>('../v2/dns/resolver').then(r => r.data)
+  return getRaw<ResolverSettings>('../v2/dns/resolver').then(({data, headers}) => ({
+    ...data, state: String(headers['x-goddi-resolver-state'] ?? 'unknown'),
+    observedAt: headers['x-goddi-observed-at'] as string | undefined,
+    anchors: headers['x-goddi-anchor-count'] == null ? undefined : Number(headers['x-goddi-anchor-count'])
+  }))
 }

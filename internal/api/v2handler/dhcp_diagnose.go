@@ -11,6 +11,7 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/v2contract"
+	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 )
 
 // DiagnoseDHCP handles POST /api/v2/dhcp/diagnose.
@@ -76,9 +77,15 @@ func DiagnoseDHCP(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusInternalServerError, "reading option count failed")
 		return
 	}
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM dhcp_leases WHERE scope_id = ? AND status = 'active'`,
-		sid.String()).Scan(&leaseCount); err != nil {
+	var countErr error
+	if svc := handler.DHCPServices; svc != nil && svc.LeaseMgr != nil {
+		_, n, err := svc.LeaseMgr.ListLeases(lease.LeaseFilter{Status: lease.LeaseStatusActive, ScopeID: sid.String(), PageSize: 1})
+		leaseCount = int(n)
+		countErr = err
+	} else {
+		countErr = db.QueryRow(`SELECT COUNT(*) FROM dhcp_leases WHERE scope_id = ? AND status = 'active'`, sid.String()).Scan(&leaseCount)
+	}
+	if countErr != nil {
 		writeV2Error(w, http.StatusInternalServerError, "reading lease count failed")
 		return
 	}

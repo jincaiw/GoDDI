@@ -250,10 +250,13 @@ export async function get<T>(url: string, params?: Record<string, unknown>): Pro
 
 export async function getList<T>(
   url: string,
-  params?: Record<string, unknown>
-): Promise<{ data: T[]; meta: PaginatedApiResponse<T>['meta'] }> {
-  const response = await client.get<unknown>(url, { params })
-  return normalizeList<T>(response.data)
+  params?: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<{ data: T[]; collection?: string; meta: PaginatedApiResponse<T>['meta'] }> {
+  const response = await client.get<unknown>(url, { params, signal })
+  const list = normalizeList<T>(response.data)
+  const collection = response.headers['x-goddi-log-collection']
+  return collection === undefined ? list : { ...list, collection: String(collection) }
 }
 
 export async function post<T>(url: string, data?: unknown): Promise<T> {

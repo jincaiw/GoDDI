@@ -7,7 +7,7 @@ import { $t, getLocale } from '@/locales';
 import { useAppStore } from '@/store/modules/app';
 import { useThemeStore } from '@/store/modules/theme';
 import { accessibleNav, NAV, navParent, PATHS } from '@/components/starter/nav';
-import { listIPAMAddresses, listIPAMSubnets } from '@/service/api/goddi/ipam';
+import { listIPAMAddresses } from '@/service/api/goddi/ipam';
 import { getConfigReplicationStatus } from '@/service/api/goddi/ha';
 import { getHAStatus } from '@/service/api/goddi/ha';
 import NodeModeBadge from '@/components/NodeModeBadge.vue';
@@ -94,19 +94,11 @@ const searchItems = computed(() => {
   return flatten(navItems.value);
 });
 
-/**
- * Starter-style quick search: results appear as you type instead of requiring
- * Enter, and an empty result set is reported rather than silently ignored.
- *
- * PL04 (UI22) extends the menu search into an associated search: an address or
- * subnet query also hits the real IPAM API, and each hit carries its source so
- * an operator can tell a page they can navigate to from an object the IPAM
- * space holds.
- */
+// Keep menu hits local. The server resolves address identities across spaces.
 const searchOpen = ref(false);
 
 interface SearchHit {
-  kind: 'page' | 'address' | 'subnet';
+  kind: 'page' | 'address' | 'more';
   key: string;
   label: string;
   detail: string;
@@ -116,24 +108,23 @@ interface SearchHit {
 
 const ipamHits = ref<SearchHit[]>([]);
 const ipamSearching = ref(false);
-let ipamSearchSeq = 0;
+const searchFailed = ref(false);
 
 const quickSearchText = ref('');
 const quickSearch = computed({
   get: () => quickSearchText.value,
   set: (v: string) => { quickSearchText.value = v; }
 });
-// A watcher on the bound model catches every change, including those TDesign
-// emits without a native input event. The query is captured per result so a
-// stale lookup cannot leak into a newer panel.
-watch(quickSearchText, (v) => {
+watch(quickSearchText, (v, _old, cleanup) => {
   const q = v.trim();
-  if (!q) {
-    ipamSearchSeq += 1;
-    ipamHits.value = [];
-    return;
-  }
-  void searchIpam(q);
+  ipamHits.value = [];
+  searchFailed.value = false;
+  ipamSearching.value = false;
+  if (!q || !authStore.hasPermission('ipam', 'read')) return;
+  const cancel = new AbortController();
+  ipamSearching.value = true;
+  const timer = window.setTimeout(() => void searchIpam(q, cancel.signal), 200);
+  cleanup(() => {window.clearTimeout(timer);cancel.abort()});
 });
 const searchResults = computed<SearchHit[]>(() => {
   const query = quickSearch.value.trim().toLowerCase();
@@ -144,74 +135,30 @@ const searchResults = computed<SearchHit[]>(() => {
     .map(item => ({ kind: 'page', key: item.key, label: item.label, detail: $t('common.globalSearchSources.page') }));
   // IPAM hits come from the API, not the menu, and land after the page hits.
   const ipam = ipamHits.value.filter(hit => hit.query === query);
-  return [...pages, ...ipam].slice(0, 12);
+  return [...pages, ...ipam];
 });
 
-async function searchIpam(query: string) {
-  if (!authStore.hasPermission('ipam', 'read')) return;
-  const seq = ++ipamSearchSeq;
-  ipamSearching.value = true;
+async function searchIpam(query: string, signal: AbortSignal) {
   try {
-    // The v1 list endpoint filters by an exact `ip` and by `subnet_id`, not by
-    // a fuzzy `q`, so the associated search narrows the space first: an IP-ish
-    // query targets the subnet whose CIDR the query falls inside, then pages
-    // through that subnet filtering locally. It never claims a server-side
-    // text search it cannot perform.
-    const needle = query.toLowerCase();
-    const items: Array<{ id: string; ip_address?: string; cidr?: string; kind?: string; name?: string; hostname?: string }> = [];
-    const subnetsResult = await listIPAMSubnets({ page: 1, page_size: 100 });
-    if (seq !== ipamSearchSeq) return;
-    const allSubnets = (Array.isArray(subnetsResult?.data) ? subnetsResult.data : []) as Array<{ id: string; cidr?: string }>;
-    const qIsIpish = /^\d{1,3}(\.\d{1,3}){0,3}$/.test(query);
-    const target = qIsIpish
-      ? allSubnets.find(sn => {
-          const [net, bitsStr] = String(sn.cidr ?? '').split('/');
-          const bits = Number(bitsStr);
-          if (!net || Number.isNaN(bits)) return false;
-          const qParts = query.split('.').map(Number);
-          const nParts = net.split('.').map(Number);
-          if (qParts.length !== 4 || nParts.length !== 4) return false;
-          const toInt = (o: number[]) => ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0;
-          const mask = bits === 0 ? 0 : (0xFFFFFFFF << (32 - bits)) >>> 0;
-          return (toInt(qParts) & mask) === (toInt(nParts) & mask);
-        })
-      : undefined;
-    for (let pageNum = 1; pageNum <= 6 && items.length < 5; pageNum += 1) {
-      const result = await listIPAMAddresses(
-        target ? { subnet_id: target.id, page: pageNum, page_size: 50 } : { page: pageNum, page_size: 50 }
-      );
-      if (seq !== ipamSearchSeq) return; // a newer query superseded this one
-      const rows = Array.isArray(result?.data) ? result.data : [];
-      if (!rows.length) break; // the space is exhausted
-      for (const a of rows as Array<{ id: string; ip_address?: string; cidr?: string; kind?: string; name?: string; hostname?: string }>) {
-        if (items.length >= 5) break;
-        if (String(a.ip_address ?? '').toLowerCase().includes(needle) ||
-            String(a.hostname ?? '').toLowerCase().includes(needle) ||
-            String(a.cidr ?? '').toLowerCase().includes(needle)) {
-          items.push(a);
-        }
-      }
-    }
-    ipamHits.value = items.map((a: { id: string; ip_address?: string; cidr?: string; kind?: string; name?: string }) => {
-      const isSubnet = a.kind === 'SUBNET' || Boolean(a.cidr);
-      return {
-        kind: isSubnet ? 'subnet' : 'address',
-        key: a.id,
-        label: isSubnet ? String(a.cidr ?? a.name ?? a.id) : String(a.ip_address ?? a.id),
-        detail: isSubnet ? $t('common.globalSearchSources.subnet') : $t('common.globalSearchSources.address'),
-        to: '/ipam/addresses',
-        query
-      };
-    });
+    const { data,meta } = await listIPAMAddresses({search: query, page: 1, page_size: 8},signal);
+    if (signal.aborted) return;
+    const hits: SearchHit[] = data.map(a => ({
+      kind: 'address',
+      key: a.id,
+      label: [a.ip_address, a.hostname].filter(Boolean).join(' · '),
+      detail: [$t('common.globalSearchSources.address'),a.space_name||a.space_id,a.subnet_cidr].filter(Boolean).join(' · '),
+      to: router.resolve({path:'/ipam/addresses',query:{space:a.space_id,ip:a.ip_address}}).fullPath,
+      query:query.toLowerCase()
+    }));
+    if (meta.total > data.length) hits.push({kind:'more',key:'more',label:$t('ddi.searchAll'),detail:String(meta.total),
+      query:query.toLowerCase(),to:router.resolve({path:'/ipam/addresses',query:{search:query}}).fullPath});
+    ipamHits.value=hits;
   } catch {
-    // A failed associated search must not break the menu search: the panel
-    // simply shows pages only, and the error is visible in the network layer.
-    if (seq === ipamSearchSeq) ipamHits.value = [];
+    if (!signal.aborted) searchFailed.value=true;
   } finally {
-    if (seq === ipamSearchSeq) ipamSearching.value = false;
+    if (!signal.aborted) ipamSearching.value=false;
   }
 }
-
 
 function goToResult(hit: SearchHit) {
   searchOpen.value = false;
@@ -228,6 +175,12 @@ function goToResult(hit: SearchHit) {
 
 function handleQuickSearch() {
   const first = searchResults.value[0];
+  if (first?.kind === 'address' && searchResults.value.length > 1) {
+    // Never resolve an ambiguous IP to the first space by accident.
+    const query = quickSearch.value.trim();
+    goToResult({kind:'more',key:'more',label:'',detail:'',to:router.resolve({path:'/ipam/addresses',query:{search:query}}).fullPath});
+    return;
+  }
   if (first) goToResult(first);
 }
 
@@ -360,13 +313,14 @@ function menuChange(value: string) { emit('menuChange', value); }
           role="option"
           :aria-selected="false"
           class="td-search-item"
-          @mousedown.prevent="goToResult(item)"
+          @mousedown.prevent @click="goToResult(item)"
         >
           <TIcon name="search" />
-          <span>{{ item.label }}</span>
-          <span class="td-search-source">{{ item.detail }}</span>
+          <span class="td-hit">{{ item.label }}<span class="td-search-source">{{ item.detail }}</span></span>
         </button>
-        <p v-if="!searchResults.length" class="td-search-empty" role="status">
+        <p v-if="searchFailed" role="status" class="td-search-empty">{{ $t('ddi.searchError') }}</p>
+        <p v-else-if="ipamSearching" role="status" class="td-search-empty">{{ $t('ddi.searching') }}</p>
+        <p v-else-if="!searchResults.length" class="td-search-empty" role="status">
           {{ $t('common.searchNoResult') }}
         </p>
       </div>
@@ -453,8 +407,10 @@ function menuChange(value: string) { emit('menuChange', value); }
 </template>
 
 <style scoped>
+.td-search-panel { width: min(440px, calc(100vw - 140px)); min-width: min(248px, calc(100vw - 105px)); }
+.td-hit { overflow-wrap: anywhere; min-width: 0; }
 .td-search-source {
-  margin-left: auto;
+  display: block;
   font-size: 12px;
   color: var(--td-text-color-secondary);
 }

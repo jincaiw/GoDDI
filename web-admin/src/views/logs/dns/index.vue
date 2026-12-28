@@ -4,8 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
 import { formatAPITime } from '@/utils/datetime';
-import RemoteTable from '@/components/RemoteTable.vue';
-import { listDNSQueryLogs, type DNSQueryLog } from '@/service/api/goddi/dns';
+import LogTable from '../LogTable.vue';
+import type { DNSQueryLog } from '@/service/api/goddi/dns';
 
 defineOptions({ name: 'DNSQueryLogsPage' });
 
@@ -46,7 +46,7 @@ const columns = computed<PrimaryTableCol[]>(() => [
         <h2>{{ t('logs.dns.title') }}</h2>
       </div>
     </TCard>
-    <RemoteTable :columns="columns" :fetcher="listDNSQueryLogs" />
+    <LogTable kind="dns" :columns="columns" />
   </div>
 </template>
 

@@ -494,6 +494,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				// Static segments before "/{id}" so the router does not treat
 				// "view" as an address id.
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), handler.WithIPAMAddressViewPermissions(rbacMgr)).Get("/view", handler.GetIPAMAddressView)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), handler.WithIPAMAddressViewPermissions(rbacMgr)).Get("/history", handler.IPAMAddressEvents)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/{id}", handler.GetIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Put("/{id}", handler.UpdateIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/{id}/transition", handler.TransitionIPAMAddress)
@@ -521,7 +522,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			// --- Phase 7: Dashboard, Backup, Settings, Tasks ---
 
 			// Dashboard.
-			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/dashboard", handler.GetDashboard)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/dashboard", handler.GetDashboard(rbacMgr))
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/dashboard/top", handler.GetDashboardTop)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/stats", handler.GetStats)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/stats/top", handler.GetTopStats)

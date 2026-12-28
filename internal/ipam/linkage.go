@@ -419,10 +419,12 @@ const maxScopesInView = 200
 // cross-referencing three screens: what IPAM decided, what DNS publishes, what
 // DHCP is doing, and where those disagree.
 type AddressView struct {
-	Address *address.Address  `json:"address"`
-	Subnet  *subnet.Subnet    `json:"subnet,omitempty"`
-	Space   *space.Space      `json:"space,omitempty"`
-	Access  AddressViewAccess `json:"access"`
+	// Records by value are evidence about an IP, not proof of host identity.
+	SharedIP bool              `json:"shared_ip"`
+	Address  *address.Address  `json:"address"`
+	Subnet   *subnet.Subnet    `json:"subnet,omitempty"`
+	Space    *space.Space      `json:"space,omitempty"`
+	Access   AddressViewAccess `json:"access"`
 
 	DNSRecords       []PublishingRecord     `json:"dns_records"`
 	DHCPScopes       []ScopeSummary         `json:"dhcp_scopes"`
@@ -466,6 +468,9 @@ func (l *Linkage) ViewAddress(spaceID, ip string) (*AddressView, error) {
 	}
 
 	view := &AddressView{Address: a, Access: AddressViewAccess{DNS: true, DHCP: true}}
+	if err := l.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ipam_addresses a JOIN ipam_subnets s ON s.id=a.subnet_id JOIN ipam_spaces p ON p.id=a.space_id WHERE a.ip_address=? AND a.space_id<>? AND s.lifecycle_state='active' AND p.lifecycle_state='active')`, canonical, spaceID).Scan(&view.SharedIP); err != nil {
+		return nil, fmt.Errorf("checking address spaces: %w", err)
+	}
 
 	if sp, err := l.spaceMgr.GetSpace(a.SpaceID); err == nil {
 		view.Space = sp

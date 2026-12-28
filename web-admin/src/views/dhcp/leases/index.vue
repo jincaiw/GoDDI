@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useRoute} from 'vue-router';
 import { namedDeleteBody } from '@/utils/confirm';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -17,8 +18,9 @@ const { t } = useI18n();
 const perm = usePermission();
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
-const searchQuery = ref('');
-const statusFilter = ref<string | undefined>(undefined);
+const route=useRoute();
+const searchQuery = ref(typeof route.query.search==='string'?route.query.search:'');
+const statusFilter = ref<string | undefined>(typeof route.query.status==='string'?route.query.status:undefined);
 
 const statusValues = ['active', 'offered', 'expired', 'released', 'conflict'];
 const statusOptions = statusValues.map(value => ({ label: dhcpLeaseStatusLabel(t, value), value }));

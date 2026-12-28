@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"slices"
+	"sort"
 )
 
 // ScopeUsage is one DHCP scope's address utilisation.
@@ -19,6 +21,11 @@ type ScopeUsage struct {
 	// neither unique nor stable, and a renamed scope must not become a second
 	// time series.
 	Scope string
+	Name  string
+	// Active counts current bindings, not offers, reservations or quarantines.
+	Active int
+	// Reserved is the number of enabled in-pool reservations (may overlap a binding).
+	Reserved int
 	// Held is the number of addresses held in the pool.
 	Held int
 	// Pool is the number of addresses the pool spans.
@@ -33,49 +40,98 @@ type ScopeUsage struct {
 // not a capacity signal -- an alert written against it would fire on a scope
 // that was deliberately switched off.
 //
-// The count is a single grouped statement rather than one query per scope: a
-// tick that runs every ten seconds on a management database with one connection
-// must not become an N+1 on the request path.
+// A read transaction keeps the optional IPAM projection and lease facts
+// consistent. Each set is read once, regardless of the number of scopes.
 func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
+	tx, err := m.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var hasFence bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses')").Scan(&hasFence); err != nil {
+		return nil, err
+	}
+	var fenced []uint32
+	if hasFence {
+		rows, err := tx.Query("SELECT ip_address FROM ipam_fenced_addresses")
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if ip := net.ParseIP(raw).To4(); ip != nil {
+				fenced = append(fenced, binary.BigEndian.Uint32(ip))
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		slices.Sort(fenced)
+		fenced = slices.Compact(fenced)
+	}
 	placeholders, args := heldStatusPlaceholders()
-
-	query := `
-		SELECT s.id, s.start_ip, s.end_ip,
-		       (SELECT COUNT(DISTINCT ip_address) FROM (
-					SELECT l.ip_address
-					FROM dhcp_leases l
-					WHERE l.scope_id = s.id AND l.status IN (` + placeholders + `)
-					UNION
-					SELECT r.ip_address
-					FROM dhcp_reservations r
-					WHERE r.scope_id = s.id AND r.enabled = 1
-				)) AS held
-		FROM dhcp_scopes s
-		WHERE s.enabled = 1
-		ORDER BY s.id`
-
-	rows, err := m.db.Query(query, args...)
+	rows, err := tx.Query(`
+        SELECT s.id,s.name,s.start_ip,s.end_ip,COALESCE(f.ip_address,''),COALESCE(f.active,0),COALESCE(f.reserved,0)
+        FROM dhcp_scopes s
+        LEFT JOIN (
+            SELECT scope_id,ip_address,MAX(active) active,MAX(reserved) reserved
+            FROM (
+                SELECT scope_id,ip_address,status='active' active,0 reserved FROM dhcp_leases
+                WHERE status IN (`+placeholders+`)
+                UNION ALL
+                SELECT scope_id,ip_address,0,1 FROM dhcp_reservations WHERE enabled=1
+            ) GROUP BY scope_id,ip_address
+        ) f ON f.scope_id=s.id WHERE s.enabled=1 ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading scope utilisation: %w", err)
 	}
 	defer rows.Close()
-
 	var out []ScopeUsage
+	var lo, hi uint32
 	for rows.Next() {
-		var id, startIP, endIP string
-		var held int
-		if err := rows.Scan(&id, &startIP, &endIP, &held); err != nil {
-			return nil, fmt.Errorf("scanning scope utilisation: %w", err)
+		var id, name, first, last, raw string
+		var active, reserved int
+		if err := rows.Scan(&id, &name, &first, &last, &raw, &active, &reserved); err != nil {
+			return nil, err
 		}
-		pool := poolSize(startIP, endIP)
-		usage := ScopeUsage{Scope: id, Held: held, Pool: pool}
-		if pool > 0 {
-			usage.Ratio = float64(held) / float64(pool)
+		if len(out) == 0 || out[len(out)-1].Scope != id {
+			u := ScopeUsage{Scope: id, Name: name, Pool: poolSize(first, last)}
+			if u.Pool > 0 {
+				lo, hi, _ = ipv4Range(first, last)
+				start, _ := slices.BinarySearch(fenced, lo)
+				end := sort.Search(len(fenced), func(i int) bool { return fenced[i] > hi })
+				u.Held = end - start
+			}
+			out = append(out, u)
 		}
-		out = append(out, usage)
+		u := &out[len(out)-1]
+		u.Active += active
+		ip := net.ParseIP(raw).To4()
+		if u.Pool == 0 || ip == nil {
+			continue
+		}
+		n := binary.BigEndian.Uint32(ip)
+		if n < lo || n > hi {
+			continue
+		}
+		u.Reserved += reserved
+		if _, found := slices.BinarySearch(fenced, n); !found {
+			u.Held++
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading scope utilisation: %w", err)
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Pool > 0 {
+			out[i].Ratio = float64(out[i].Held) / float64(out[i].Pool)
+		}
 	}
 	return out, nil
 }

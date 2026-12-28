@@ -111,6 +111,19 @@ groups:
       # The utilization values are retained across a failed lease-store read;
       # alert on the health signal separately so a stale value is not mistaken
       # for a fresh measurement.
+      # Tune the free-address floor and the hold time per installation.
+      - alert: GoDDIDHCPScopeLowFree
+        expr: |
+          (goddi_dhcp_available_addresses < 3)
+          and on() (goddi_dhcp_scope_utilization_scrape_error == 0)
+          and on() (time() - goddi_dhcp_scope_utilization_last_success_timestamp_seconds < 900)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DHCP 地址池剩余地址不足"
+          description: "作用域 {{ $labels.scope }} 仅剩 {{ $value }} 个动态地址。请核对预留和冲突。"
+
       - alert: GoDDIDHCPScopeNearlyFull
         expr: goddi_dhcp_scope_usage_ratio > 0.9
         for: 15m

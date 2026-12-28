@@ -54,3 +54,17 @@ export function formatAPITimeWithUTC(value: string | null | undefined, empty = "
   }).format(date)
   return `${formatAPITime(value)} · ${utc}`
 }
+
+// Native datetime-local inputs do not accept a UTC suffix. Use the offset for
+// the selected instant (it may differ from today's across a DST boundary).
+export function toLocalInput(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19)
+}
+
+export function logTime(date: Date): string {
+  return date.toISOString().slice(0, 19).replace('T', ' ')
+}
+
+export function recentLogWindow(end = new Date()) {
+  return { start_time: logTime(new Date(end.getTime() - 900_000)), end_time: logTime(end) }
+}

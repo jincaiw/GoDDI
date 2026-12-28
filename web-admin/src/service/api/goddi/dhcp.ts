@@ -11,6 +11,11 @@ export interface DHCPScope {
   lease_time: number
   enabled: boolean
   active_leases: number
+  held_addresses: number
+  available_addresses: number
+  reserved_addresses: number
+  usage_known: boolean
+  sampled_at?:string
   total_addresses: number
   /**
    * The free-text note on a scope.

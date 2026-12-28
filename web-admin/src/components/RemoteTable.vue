@@ -69,7 +69,9 @@ const pagination = reactive({
   pageSizeOptions: [10, 20, 50]
 });
 
+let requestNumber = 0;
 async function reload() {
+  const current = ++requestNumber;
   loading.value = true;
   error.value = '';
   try {
@@ -78,12 +80,13 @@ async function reload() {
       page: pagination.current,
       page_size: pagination.pageSize
     });
+    if (current !== requestNumber) return;
     rows.value = result.data;
     pagination.total = result.meta?.total ?? result.data.length;
   } catch (err: unknown) {
-    error.value = err instanceof Error ? err.message : 'Request failed';
+    if (current === requestNumber) error.value = err instanceof Error ? err.message : t('common.failed');
   } finally {
-    loading.value = false;
+    if (current === requestNumber) loading.value = false;
   }
 }
 

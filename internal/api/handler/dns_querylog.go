@@ -23,6 +23,10 @@ func ListDNSQueryLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
+	if cfg := DNSServices.Config; cfg != nil {
+		w.Header().Set("X-GoDDI-Log-Collection", strconv.FormatBool(cfg.Log.QueryLogEnabled && DNSServices.DNSServer != nil && DNSServices.DNSServer.IsRunning()))
+	}
 	// Parse pagination.
 	page, pageSize := response.ParsePagination(r)
 

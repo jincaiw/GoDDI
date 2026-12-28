@@ -2,6 +2,7 @@ package lease
 
 import (
 	"database/sql"
+	"fmt"
 	"math"
 	"testing"
 )
@@ -157,4 +158,28 @@ func TestNoScopesIsNotAnError(t *testing.T) {
 	if len(usage) != 0 {
 		t.Fatalf("got %d scopes, want none: %+v", len(usage), usage)
 	}
+}
+func TestScopeUsageDistinguishesBindingsExclusionsAndOverlap(t *testing.T) {
+	store := newLeaseStore(t)
+	seedScope(t, store.DB, "s", "Test", "192.0.2.0/24", "192.0.2.10", "192.0.2.19")
+	for i, addr := range []string{"192.0.2.10", "192.0.2.11", "192.0.2.200"} {
+		if _, err := store.Exec("INSERT INTO dhcp_reservations(id,scope_id,ip_address,mac_address,enabled) VALUES(?,'s',?,?,1)", addr, addr, fmt.Sprintf("02:00:00:00:00:%02d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(active, held int) {
+		t.Helper()
+		rows, err := NewManager(store.DB).ScopeUtilization()
+		if err != nil || len(rows) != 1 || rows[0].Active != active || rows[0].Reserved != 2 || rows[0].Held != held || rows[0].Pool != 10 {
+			t.Fatalf("got %+v err=%v, expected %d active %d held", rows, err, active, held)
+		}
+	}
+	check(0, 2)
+	seedLease(t, store.DB, "a", "s", "192.0.2.10", "active")
+	check(1, 2)
+	_, err := store.Exec(`CREATE TABLE IF NOT EXISTS ipam_fenced_addresses(ip_address TEXT PRIMARY KEY,status TEXT); INSERT INTO ipam_fenced_addresses(ip_address,status) VALUES('192.0.2.11','reserved'),('192.0.2.15','static'),('198.51.100.1','static')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(1, 3)
 }

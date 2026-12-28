@@ -27,14 +27,15 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('UI49 DNSSEC validation shown', /DNSSEC/i.test(body));
   step('UI49 cache entries shown', /缓存条数|Cache entries/i.test(body));
   step('UI49 serve-stale shown', /serve-stale/i.test(body));
-  step('UI49 ACL absence stated', /未持久化解析器 ACL|does not persist a resolver ACL/i.test(body));
+  step('UI49 runtime ACL or explicit absence', /未持久化解析器 ACL|does not persist a resolver ACL|\d+\.\d+\.\d+\.\d+\/\d+|[a-f\d:]+::\/\d+/i.test(body));
+  step('UI49 separates local DNS and validation state', /本机 DNS 服务|Local DNS service/i.test(body));
   step('UI49 no raw i18n keys', !/dns\.resolver\.|route\.dns_resolver/.test(body));
   step('UI49 no raw ISO timestamp', !/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(body));
 
   // The values must come from the server: change what it reports and see the
   // page follow, rather than trusting a hard-coded screen.
   await p.route('**/api/v2/dns/resolver', (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
+    status: 200, headers: { 'X-GoDDI-Resolver-State': 'running','X-GoDDI-Anchor-Count':'0' }, contentType: 'application/json',
     body: JSON.stringify({
       enabled: false, allowedCidrs: [], dnssecValidation: false,
       cacheEntries: 4242, serveStale: false, revision: '7'
@@ -45,6 +46,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   await respP;
   await p.waitForTimeout(700);
   const served = await p.locator('body').innerText();
+  step('UI49 empty ACL explicitly shown', /未持久化解析器 ACL|does not persist a resolver ACL/i.test(served));
   step('UI49 reports the served cache size', /4242/.test(served), served.slice(0, 160).replace(/\n/g, '|'));
   step('UI49 reports the served revision', /(^|\D)7(\D|$)/.test(served));
   await p.unroute('**/api/v2/dns/resolver');

@@ -228,7 +228,6 @@ func (s *Server) parseRecursionACL() {
 	s.recursionMu.Unlock()
 }
 
-// SetRecursionEnabled hot-updates the recursion master switch.
 // LogExternalQuery records a query executed by an API diagnostic client. Such
 // queries bypass the DNS listener handler but belong in the same operator log.
 func (s *Server) LogExternalQuery(name string, qtype uint16, rcode, upstream string, duration time.Duration, blocked bool) {
@@ -261,7 +260,9 @@ func (s *Server) SetViewStore(v *dnsview.Store) { s.viewStore = v }
 // the response is served exactly as before -- an unsigned deployment does not
 // silently acquire an AD claim it cannot back.
 func (s *Server) SetTrustAnchors(anchors []dnssecvalidate.TrustAnchor) {
-	s.trustAnchors = anchors
+	s.recursionMu.Lock()
+	defer s.recursionMu.Unlock()
+	s.trustAnchors = append([]dnssecvalidate.TrustAnchor(nil), anchors...)
 }
 
 // validateUpstream applies the DNSSEC verdict to a forwarded answer and returns
@@ -275,17 +276,34 @@ func (s *Server) validateUpstream(req, resp *dns.Msg) (bool, int) {
 	if resp == nil {
 		return true, dns.RcodeServerFailure
 	}
-	if len(s.trustAnchors) == 0 {
+	s.recursionMu.RLock()
+	anchors := s.trustAnchors
+	s.recursionMu.RUnlock()
+	if len(anchors) == 0 {
 		return true, resp.Rcode
 	}
-	verdict := dnssecvalidate.ValidateResponse(resp, s.trustAnchors, time.Now().UTC())
+	verdict := dnssecvalidate.ValidateResponse(resp, anchors, time.Now().UTC())
 	policy := dnssecvalidate.AnswerPolicy{
 		CheckingDisabled: req != nil && req.CheckingDisabled,
 	}
 	return policy.Apply(resp, verdict)
 }
 
+// ResolverConfig snapshots effective runtime configuration. No public keys or
+// upstream secrets are returned. Authoritative zone signing is independent.
+func (s *Server) ResolverConfig() (bool, []string, int) {
+	s.recursionMu.RLock()
+	defer s.recursionMu.RUnlock()
+	nets := make([]string, 0, len(s.recursionNets))
+	for _, n := range s.recursionNets {
+		nets = append(nets, n.String())
+	}
+	return s.cfg.DNS.Recursion.Enabled, nets, len(s.trustAnchors)
+}
+
 func (s *Server) SetRecursionEnabled(enabled bool) {
+	s.recursionMu.Lock()
+	defer s.recursionMu.Unlock()
 	s.cfg.DNS.Recursion.Enabled = enabled
 	slog.Info("dns_server: recursion", "enabled", enabled)
 }
@@ -434,12 +452,11 @@ func (s *Server) PrepareUpstreamMsg(req *dns.Msg, clientIP net.IP) *dns.Msg {
 
 // isRecursionAllowed checks if a client IP is allowed to use recursive resolution.
 func (s *Server) isRecursionAllowed(clientIP net.IP) bool {
+	s.recursionMu.RLock()
+	defer s.recursionMu.RUnlock()
 	if !s.cfg.DNS.Recursion.Enabled {
 		return false
 	}
-
-	s.recursionMu.RLock()
-	defer s.recursionMu.RUnlock()
 	for _, ipNet := range s.recursionNets {
 		if ipNet.Contains(clientIP) {
 			return true

@@ -16,11 +16,13 @@ import (
 // different actors; see status.go. The observed_* columns are the only ones a
 // data-plane sync may touch on its own.
 type Address struct {
-	ID        string `json:"id"`
-	SubnetID  string `json:"subnet_id"`
-	SpaceID   string `json:"space_id"`
-	IPAddress string `json:"ip_address"`
-	Status    Status `json:"status"`
+	ID         string `json:"id"`
+	SubnetID   string `json:"subnet_id"`
+	SpaceID    string `json:"space_id"`
+	SpaceName  string `json:"space_name,omitempty"`
+	SubnetCIDR string `json:"subnet_cidr,omitempty"`
+	IPAddress  string `json:"ip_address"`
+	Status     Status `json:"status"`
 
 	MACAddress  string `json:"mac_address,omitempty"`
 	Hostname    string `json:"hostname,omitempty"`
@@ -149,24 +151,31 @@ type querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-const addressColumns = `a.id, a.subnet_id, a.space_id, a.ip_address, a.status, a.mac_address, a.hostname,
+const addressFields = `a.id, a.subnet_id, a.space_id, a.ip_address, a.status, a.mac_address, a.hostname,
 	a.dns_record_id, a.dhcp_lease_id, a.owner, a.device, a.location, a.description, a.last_seen,
 	COALESCE(o.state, 'unknown'), o.observed_at, COALESCE(o.source, ''),
 	COALESCE(o.mac_address, ''), COALESCE(o.hostname, ''),
-	a.allocated_at, a.allocated_by, a.created_at, a.updated_at
-	FROM ipam_addresses a LEFT JOIN ipam_address_observations o ON o.address_id = a.id`
+	a.allocated_at, a.allocated_by, a.created_at, a.updated_at`
+const addressFrom = ` FROM ipam_addresses a LEFT JOIN ipam_address_observations o ON o.address_id = a.id`
+
+const addressColumns = addressFields + addressFrom
 
 type rowScanner interface{ Scan(dest ...any) error }
 
-func scanAddress(row rowScanner) (*Address, error) {
+func scanAddress(row rowScanner) (*Address, error) { return scanAddressFields(row, false) }
+func scanAddressFields(row rowScanner, labels bool) (*Address, error) {
 	a := &Address{}
 	var mac, host, dnsRecordID, leaseID, owner, device, location, description, lastSeen sql.NullString
 	var observedAt, observedMAC, observedHostname, allocatedAt sql.NullString
 
-	err := row.Scan(&a.ID, &a.SubnetID, &a.SpaceID, &a.IPAddress, &a.Status,
+	fields := []any{&a.ID, &a.SubnetID, &a.SpaceID, &a.IPAddress, &a.Status,
 		&mac, &host, &dnsRecordID, &leaseID, &owner, &device, &location, &description, &lastSeen,
 		&a.ObservedState, &observedAt, &a.ObservedSource, &observedMAC, &observedHostname,
-		&allocatedAt, &a.AllocatedBy, &a.CreatedAt, &a.UpdatedAt)
+		&allocatedAt, &a.AllocatedBy, &a.CreatedAt, &a.UpdatedAt}
+	if labels {
+		fields = append(fields, &a.SpaceName, &a.SubnetCIDR)
+	}
+	err := row.Scan(fields...)
 	if err != nil {
 		return nil, err
 	}
@@ -288,21 +297,25 @@ func (m *Manager) ListAddresses(filter AddressFilter) ([]Address, int64, error) 
 		conditions = append(conditions, "a.owner = ?")
 		args = append(args, filter.Owner)
 	}
-	if filter.Search != "" {
-		like := "%" + filter.Search + "%"
-		// An address typed in full is matched exactly rather than by substring:
-		// `LIKE '%192.0.2.20%'` also returns 192.0.2.200 through 192.0.2.209,
-		// so "find this address" would come back with the whole neighbourhood
-		// and the operator would have to pick their row out of it by eye.
-		if canonical, err := NormalizeIP(filter.Search); err == nil {
-			conditions = append(conditions, "(a.ip_address = ? OR a.hostname LIKE ? OR a.mac_address LIKE ? OR a.owner LIKE ?)")
-			args = append(args, canonical, like, like, like)
+	if q := strings.TrimSpace(filter.Search); q != "" {
+		if canonical, err := NormalizeIP(q); err == nil {
+			conditions = append(conditions, "a.ip_address = ?")
+			args = append(args, canonical)
+		} else if mac, err := net.ParseMAC(q); err == nil {
+			conditions = append(conditions, "lower(replace(replace(replace(a.mac_address, ':',''),'-',''),'.','')) = ?")
+			args = append(args, strings.ReplaceAll(mac.String(), ":", ""))
 		} else {
-			conditions = append(conditions, "(a.ip_address LIKE ? OR a.hostname LIKE ? OR a.mac_address LIKE ? OR a.owner LIKE ?)")
-			args = append(args, like, like, like, like)
+			// LIKE wildcards are data in a search box, including DNS underscores.
+			esc := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+			like := "%" + esc.Replace(q) + "%"
+			conditions = append(conditions, `(a.ip_address LIKE ? ESCAPE '!' OR a.hostname LIKE ? ESCAPE '!' OR a.mac_address LIKE ? ESCAPE '!' OR a.owner LIKE ? ESCAPE '!' OR a.dhcp_lease_id = ?)`)
+			host := strings.TrimSuffix(q, ".")
+			if host == "" {
+				host = q
+			}
+			args = append(args, like, "%"+esc.Replace(host)+"%", like, like, q)
 		}
 	}
-
 	whereClause := ""
 	if len(conditions) > 0 {
 		whereClause = "WHERE " + strings.Join(conditions, " AND ")
@@ -315,8 +328,9 @@ func (m *Manager) ListAddresses(filter AddressFilter) ([]Address, int64, error) 
 
 	page, pageSize, offset := normalizePage(filter.Page, filter.PageSize)
 
-	querySQL := `SELECT ` + addressColumns + ` ` + whereClause + `
-		ORDER BY a.ip_address ASC LIMIT ? OFFSET ?`
+	querySQL := `SELECT ` + addressFields + `,COALESCE(sp.name,''),COALESCE(sn.cidr,'')` + addressFrom +
+		` LEFT JOIN ipam_spaces sp ON sp.id=a.space_id LEFT JOIN ipam_subnets sn ON sn.id=a.subnet_id ` + whereClause +
+		` ORDER BY a.ip_address ASC,a.space_id,a.id LIMIT ? OFFSET ?`
 	rows, err := m.db.Query(querySQL, append(args, pageSize, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -325,7 +339,7 @@ func (m *Manager) ListAddresses(filter AddressFilter) ([]Address, int64, error) 
 
 	var addresses []Address
 	for rows.Next() {
-		a, err := scanAddress(rows)
+		a, err := scanAddressFields(rows, true)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -360,40 +374,36 @@ func (m *Manager) UpdateAddress(id string, opts AddressOptions) (*Address, error
 		}
 	}
 
-	existing, err := m.GetAddress(id)
+	tx, err := m.db.Begin()
 	if err != nil {
 		return nil, err
 	}
-
-	if opts.MACAddress != "" {
-		existing.MACAddress = opts.MACAddress
+	defer func() { _ = tx.Rollback() }()
+	var h historyEntry
+	var owner, host string
+	err = tx.QueryRow(`SELECT space_id,subnet_id,ip_address,status,COALESCE(owner,''),COALESCE(hostname,'') FROM ipam_addresses WHERE id=?`, id).Scan(&h.SpaceID, &h.SubnetID, &h.IPAddress, &h.OldStatus, &owner, &host)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: %s", ErrAddressNotFound, id)
 	}
-	if opts.Hostname != "" {
-		existing.Hostname = opts.Hostname
+	if err != nil {
+		return nil, err
 	}
-	if opts.Owner != "" {
-		existing.Owner = opts.Owner
-	}
-	if opts.Device != "" {
-		existing.Device = opts.Device
-	}
-	if opts.Location != "" {
-		existing.Location = opts.Location
-	}
-	if opts.Description != "" {
-		existing.Description = opts.Description
-	}
-
-	if _, err := m.db.Exec(`
-		UPDATE ipam_addresses SET mac_address=?, hostname=?, owner=?,
-			device=?, location=?, description=?, updated_at=datetime('now')
-		WHERE id=?`,
-		nullIfEmpty(existing.MACAddress), nullIfEmpty(existing.Hostname),
-		nullIfEmpty(existing.Owner), nullIfEmpty(existing.Device), nullIfEmpty(existing.Location),
-		nullIfEmpty(existing.Description), id); err != nil {
+	if _, err := tx.Exec(`UPDATE ipam_addresses SET mac_address=COALESCE(NULLIF(?,''),mac_address),hostname=COALESCE(NULLIF(?,''),hostname),
+    owner=COALESCE(NULLIF(?,''),owner),device=COALESCE(NULLIF(?,''),device),location=COALESCE(NULLIF(?,''),location),
+    description=COALESCE(NULLIF(?,''),description),updated_at=datetime('now') WHERE id=?`, opts.MACAddress, opts.Hostname, opts.Owner, opts.Device, opts.Location, opts.Description, id); err != nil {
 		return nil, fmt.Errorf("failed to update address: %w", err)
 	}
-
+	if (opts.Owner != "" && owner != opts.Owner) || (opts.Hostname != "" && host != opts.Hostname) {
+		h.Action = "metadata"
+		h.NewStatus = h.OldStatus
+		h.Actor, h.Reason, h.Source = opts.Actor, opts.Reason, opts.Source
+		if err := insertHistoryTx(tx, h); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return m.GetAddress(id)
 }
 
@@ -987,11 +997,12 @@ func insertHistoryTx(tx querier, h historyEntry) error {
 	if _, err := tx.Exec(`
 		INSERT INTO ipam_history
 			(id, space_id, subnet_id, ip_address, action, old_status, new_status,
-			 changed_by, reason, source, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+			 changed_by, reason, source, created_at,plan_owner,plan_hostname)
+        SELECT ?,?,?,?,?,?,?,?,?,?,datetime('now'),a.owner,a.hostname
+        FROM (SELECT 1) LEFT JOIN ipam_addresses a ON a.space_id=? AND a.ip_address=?`,
 		uuid.New().String(), h.SpaceID, h.SubnetID, h.IPAddress, h.Action,
 		nullIfEmpty(h.OldStatus), nullIfEmpty(h.NewStatus),
-		nullIfEmpty(h.Actor), h.Reason, defaultSource(h.Source)); err != nil {
+		nullIfEmpty(h.Actor), h.Reason, defaultSource(h.Source), h.SpaceID, h.IPAddress); err != nil {
 		return fmt.Errorf("write ipam history: %w", err)
 	}
 	return nil

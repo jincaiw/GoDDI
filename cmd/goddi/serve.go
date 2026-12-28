@@ -1772,7 +1772,7 @@ func runServer(configPath string) error {
 			for _, u := range usage {
 				out = append(out, metrics.DHCPScopeSample{
 					Scope: u.Scope,
-					Held:  u.Held,
+					Held:  u.Held, Active: u.Active, Pool: u.Pool,
 					Ratio: u.Ratio,
 				})
 			}

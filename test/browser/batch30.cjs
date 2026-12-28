@@ -82,6 +82,12 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     await ipamHit.click();
     await p.waitForTimeout(1400);
     step('UI22 IPAM hit navigates to addresses', p.url().includes('/ipam/addresses'), p.url());
+    const selected = new URL(p.url()).searchParams;
+    step('UI22 selected exact address and space', selected.get('ip') === needle && Boolean(selected.get('space')));
+    const drawer = p.locator('.t-drawer:visible');
+    step('UI22 opens the selected device', (await drawer.first().innerText().catch(() => '')).includes(needle));
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(500);
   } else {
     step('UI22 IPAM hit clickable', false, 'no ipam hit rendered');
   }

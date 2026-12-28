@@ -581,6 +581,8 @@ func (m *Manager) GetUsageStats(subnetID string) (*UsageStats, error) {
 	// representable value).
 	hostBits := bits - ones
 	switch {
+	case bits == 32:
+		stats.Total = usableV4(hostBits)
 	case hostBits >= 63:
 		stats.Total = 1 << 62 // cap at a very large but representable value
 	case hostBits < 0:
@@ -588,16 +590,6 @@ func (m *Manager) GetUsageStats(subnetID string) (*UsageStats, error) {
 	default:
 		stats.Total = int64(1) << uint(hostBits)
 	}
-	// Reserve network and broadcast for IPv4, but only where they exist:
-	// /31 is a point-to-point link (RFC 3021) and /32 is a host route, so
-	// neither has a reserved pair to subtract.
-	if bits == 32 && hostBits >= 2 {
-		stats.Total -= 2
-	}
-	if stats.Total < 0 {
-		stats.Total = 0
-	}
-
 	stats.Materialized = materialize(ipNet)
 
 	// Count by status.

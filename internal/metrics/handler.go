@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -19,10 +20,15 @@ func PrometheusHandler() http.Handler {
 
 // DashboardData holds the data returned by the dashboard API.
 type DashboardData struct {
+	LowestFree *PoolHeadroom `json:"lowest_free,omitempty"`
+	PoolsKnown bool          `json:"pools_known"`
+
 	Uptime          float64                `json:"uptime"`
 	DNSQueriesToday int64                  `json:"dns_queries_today"`
 	CacheHitRate    float64                `json:"cache_hit_rate"`
 	ActiveLeases    int64                  `json:"active_leases"`
+	Capacity        *subnet.Capacity       `json:"capacity,omitempty"`
+	LeasesKnown     bool                   `json:"leases_known"`
 	IPAMUsage       float64                `json:"ipam_usage"`
 	RecentDNSStats  []HourlyDNSStats       `json:"recent_dns_stats"`
 	SystemInfo      map[string]interface{} `json:"system_info"`
@@ -36,9 +42,21 @@ type HourlyDNSStats struct {
 	Cached  int64  `json:"cached"`
 }
 
+type PoolHeadroom struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Total     int    `json:"total"`
+	Available int    `json:"available"`
+}
+type DashboardAccess struct {
+	LowestFree  func() (*PoolHeadroom, error)
+	IPAM        bool
+	CountActive func() (int64, error)
+}
+
 // DashboardDataHandler returns an http.HandlerFunc that serves dashboard data as JSON.
 // It requires a database connection to query live statistics.
-func DashboardDataHandler(db *sql.DB, version string) http.HandlerFunc {
+func DashboardDataHandler(db *sql.DB, version string, access DashboardAccess) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data := DashboardData{
 			Uptime: GetUptime().Seconds(),
@@ -78,28 +96,32 @@ func DashboardDataHandler(db *sql.DB, version string) http.HandlerFunc {
 		}
 		data.DNSQueriesToday = dnsQueriesToday
 
-		// Active DHCP leases and IPAM usage combined into a single query via
-		// UNION ALL with conditional aggregation. The previous code issued
-		// three separate COUNT(*) queries against ipam_addresses and one
-		// against dhcp_leases; we now do it in one round trip.
-		//
-		// The query uses parameterized UNIONs so there is no string
-		// interpolation of caller-controlled data.
-		var activeLeases, ipamTotal, ipamUsed int64
-		if err := db.QueryRow(`
-			SELECT
-				COALESCE((SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'), 0),
-				COALESCE((SELECT COUNT(*) FROM ipam_addresses), 0),
-				COALESCE((SELECT COUNT(*) FROM ipam_addresses WHERE status = 'used'), 0)
-		`).Scan(&activeLeases, &ipamTotal, &ipamUsed); err != nil {
-			slog.Warn("metrics: failed to query DHCP/IPAM stats", "error", err)
+		if access.LowestFree != nil {
+			if low, err := access.LowestFree(); err == nil {
+				data.PoolsKnown = true
+				data.LowestFree = low
+			} else {
+				slog.Warn("dashboard: pool usage unavailable", "error", err)
+			}
 		}
-		data.ActiveLeases = activeLeases
-		if ipamTotal > 0 {
-			data.IPAMUsage = float64(ipamUsed) / float64(ipamTotal) * 100
+		if access.CountActive != nil {
+			if n, err := access.CountActive(); err == nil {
+				data.ActiveLeases = n
+				data.LeasesKnown = true
+			} else {
+				slog.Warn("dashboard: lease count unavailable", "error", err)
+			}
 		}
-
-		// Recent DNS stats by hour (last 24h).
+		if access.IPAM {
+			if capacity, err := subnet.NetworkCapacity(r.Context(), db); err == nil {
+				data.Capacity = capacity
+				if n := capacity.IPv4.Total; n > 0 {
+					data.IPAMUsage = float64(capacity.Assigned) * 100 / float64(n)
+				}
+			} else {
+				slog.Warn("dashboard: IPAM capacity unavailable", "error", err)
+			}
+		}
 		data.RecentDNSStats = getRecentDNSStats(db)
 
 		// System info.

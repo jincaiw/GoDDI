@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jincaiw/GoDDI/internal/api/response"
@@ -344,14 +345,17 @@ func DeleteDHCPScope(w http.ResponseWriter, r *http.Request) {
 // scopeUsage is the pool-occupancy view of one scope.
 type scopeUsage struct {
 	scope.Scope
-	ActiveLeases   int `json:"active_leases"`
-	TotalAddresses int `json:"total_addresses"`
+	ActiveLeases       int    `json:"active_leases"`
+	TotalAddresses     int    `json:"total_addresses"`
+	HeldAddresses      int    `json:"held_addresses"`
+	AvailableAddresses int    `json:"available_addresses"`
+	ReservedAddresses  int    `json:"reserved_addresses"`
+	UsageKnown         bool   `json:"usage_known"`
+	SampledAt          string `json:"sampled_at,omitempty"`
 }
 
-// withScopeUsage joins a scope list with its held-address counts. A database
-// error leaves the counts at zero rather than failing the list: a page that
-// shows a scope with no utilisation is less wrong than a page that shows
-// nothing at all.
+// A missing or disabled pool has no current sample. Keep legacy numeric fields
+// for older clients. New clients must check usage_known first.
 func withScopeUsage(reader dhcpserver.LeaseReader, scopes []scope.Scope) []scopeUsage {
 	out := make([]scopeUsage, 0, len(scopes))
 	usage := map[string]lease.ScopeUsage{}
@@ -362,9 +366,20 @@ func withScopeUsage(reader dhcpserver.LeaseReader, scopes []scope.Scope) []scope
 			}
 		}
 	}
+	now := time.Now().UTC().Format(time.RFC3339)
 	for _, sc := range scopes {
-		u := usage[sc.ID]
-		out = append(out, scopeUsage{Scope: sc, ActiveLeases: u.Held, TotalAddresses: u.Pool})
+		u, ok := usage[sc.ID]
+		sample := scopeUsage{Scope: sc}
+		if ok && u.Pool > 0 && sc.Enabled {
+			sample.UsageKnown = true
+			sample.SampledAt = now
+			sample.ActiveLeases = u.Active
+			sample.TotalAddresses = u.Pool
+			sample.HeldAddresses = u.Held
+			sample.ReservedAddresses = u.Reserved
+			sample.AvailableAddresses = max(0, u.Pool-u.Held)
+		}
+		out = append(out, sample)
 	}
 	return out
 }
