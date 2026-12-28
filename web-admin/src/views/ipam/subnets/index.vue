@@ -220,7 +220,7 @@ function confirmDelete(id: string) {
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('ipam.subnets.title') }}</h2>
       <TSpace size="small">
-        <TButton v-if="perm.canRead('dns')&&perm.canRead('dhcp')" variant="outline" @click="branch=true">{{t('ddi.branch')}}</TButton>
+        <TButton v-if="perm.canRead('dns')&&perm.canRead('dhcp')&&perm.canWrite('ipam')" variant="outline" @click="branch=true">{{t('ddi.branch')}}</TButton>
         <TButton v-if="perm.canWrite('ipam')" theme="primary" @click="openCreate">
           <template #icon><TIcon name="add" /></template>
           {{ t('ipam.subnets.createSubnet') }}

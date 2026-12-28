@@ -279,6 +279,10 @@ func summarizeBody(r *http.Request) string {
 		return encodeWhitelistedDetail(obj)
 	}
 
+	// Even malformed import requests may contain inventory or credentials.
+	if r.URL != nil && strings.HasPrefix(r.URL.Path, "/api/v1/ddi/imports/") {
+		return ""
+	}
 	// Fall back to a raw text snippet.
 	const maxSnippet = 256
 	snippet := string(body)

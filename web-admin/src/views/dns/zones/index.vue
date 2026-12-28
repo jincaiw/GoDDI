@@ -6,6 +6,7 @@ import { Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag a
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePersistedRef } from '@/composables/usePersistedRef';
+import MigrationWizard from '@/components/MigrationWizard.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
   batchDeleteDNSZones,
@@ -331,10 +332,13 @@ async function handleBatchDeleteConfirm() {
   <div class="td-page">
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('dns.zones.title') }}</h2>
+      <TSpace size="small">
       <TButton v-if="perm.canWrite('dns')" theme="primary" @click="openCreate">
         <template #icon><TIcon name="add" /></template>
         {{ t('dns.zones.createZone') }}
       </TButton>
+      <MigrationWizard initial="records" @applied="tableRef?.reload()" />
+      </TSpace>
     </TCard>
 
     <TCard :bordered="false" class="filter-bar">

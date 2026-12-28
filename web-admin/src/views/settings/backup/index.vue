@@ -37,7 +37,7 @@ function formatSize(bytes: number | undefined | null): string {
 
 function backupTypeLabel(value: string): string {
   if (value === 'full') return t('settings.backup.typeFull');
-  return te('ddi.backup_'+value) ? t('ddi.backup_'+value) : t('ddi.unknown');
+  return te(`ddi.backup_${value}`) ? t(`ddi.backup_${value}`) : t('ddi.unknown');
 }
 
 function backupStatusLabel(value: string): string {

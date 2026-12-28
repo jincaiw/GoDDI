@@ -1,6 +1,7 @@
 package zone
 
 import (
+	"database/sql"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -22,11 +23,17 @@ type ZonePermission struct {
 
 // GetZonePermissions returns the permission rows configured for a zone.
 func (m *ZoneManager) GetZonePermissions(zoneID string) ([]ZonePermission, error) {
+	return listZonePermissions(m.db, zoneID)
+}
+
+func listZonePermissions(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, zoneID string) ([]ZonePermission, error) {
 	if zoneID == "" {
 		return nil, fmt.Errorf("zone id is required")
 	}
 
-	rows, err := m.db.Query(`
+	rows, err := db.Query(`
 		SELECT id, zone_id, principal_type, principal_id, can_view, can_modify, can_delete
 		FROM dns_zone_permissions WHERE zone_id = ? ORDER BY principal_type, principal_id
 	`, zoneID)
@@ -40,7 +47,7 @@ func (m *ZoneManager) GetZonePermissions(zoneID string) ([]ZonePermission, error
 		var p ZonePermission
 		if err := rows.Scan(&p.ID, &p.ZoneID, &p.PrincipalType, &p.PrincipalID,
 			&p.CanView, &p.CanModify, &p.CanDelete); err != nil {
-			continue
+			return nil, err
 		}
 		perms = append(perms, p)
 	}
@@ -117,8 +124,12 @@ func (m *ZoneManager) ZonePermissionAllows(zoneID, userID string, groupIDs []str
 	if err != nil {
 		return false, err
 	}
+	return permissionsAllow(perms, userID, groupIDs, action), nil
+}
+
+func permissionsAllow(perms []ZonePermission, userID string, groupIDs []string, action string) bool {
 	if len(perms) == 0 {
-		return true, nil
+		return true
 	}
 
 	groupSet := make(map[string]bool, len(groupIDs))
@@ -148,8 +159,8 @@ func (m *ZoneManager) ZonePermissionAllows(zoneID, userID string, groupIDs []str
 			}
 		}
 		if allowed {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }

@@ -7,6 +7,7 @@ import { DialogPlugin, Link as TLink, MessagePlugin, Tag as TTag } from 'tdesign
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import AddressDetailDrawer from '@/components/ipam/AddressDetailDrawer.vue';
+import MigrationWizard from '@/components/MigrationWizard.vue';
 import { usePermission } from '@/composables/usePermission';
 import { ipamStatusLabel, ipamStatusTheme } from '@/composables/useIpamLifecycle';
 import {
@@ -207,6 +208,7 @@ function confirmRelease(id: string) {
           <template #icon><TIcon name="add" /></template>
           {{ t('ipam.addresses.allocate') }}
         </TButton>
+        <MigrationWizard initial="addresses" @applied="tableRef?.reload()" />
         <TButton variant="outline" @click="tableRef?.reload()">{{ t('common.refresh') }}</TButton>
       </TSpace>
     </TCard>

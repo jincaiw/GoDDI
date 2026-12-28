@@ -46,7 +46,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   await respP;
   await p.waitForTimeout(700);
   const served = await p.locator('body').innerText();
-  step('UI49 empty ACL explicitly shown', /未持久化解析器 ACL|does not persist a resolver ACL/i.test(served));
+  step('UI49 ACL absence stated for an empty list', /未持久化解析器 ACL|does not persist a resolver ACL/i.test(served));
   step('UI49 reports the served cache size', /4242/.test(served), served.slice(0, 160).replace(/\n/g, '|'));
   step('UI49 reports the served revision', /(^|\D)7(\D|$)/.test(served));
   await p.unroute('**/api/v2/dns/resolver');

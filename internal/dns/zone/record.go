@@ -906,31 +906,45 @@ func (m *RecordManager) BatchCreateRecords(zoneID string, records []RecordOption
 		}
 		created = append(created, *rec)
 	}
+	if err := journalRecordBatchTx(tx, zoneID, created); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit batch create transaction: %w", err)
+	}
+	m.AfterRecordBatch([]string{zoneID})
+	return created, nil
+}
+
+// AfterRecordBatch publishes only committed zones, and refreshes the store once.
+func (m *RecordManager) AfterRecordBatch(zoneIDs []string) {
+	if len(zoneIDs) == 0 {
+		return
+	}
+	for _, zoneID := range zoneIDs {
+		m.notifyPrimary(zoneID)
+	}
+	if m.zoneStore != nil {
+		m.zoneStore.Reload()
+	}
+}
+
+func journalRecordBatchTx(tx *sql.Tx, zoneID string, created []Record) error {
 	serial, err := bumpZoneSerialTx(tx, zoneID)
 	if err != nil {
-		return nil, fmt.Errorf("bumping zone serial: %w", err)
+		return fmt.Errorf("bumping zone serial: %w", err)
 	}
 	for _, rec := range created {
 		if err := logChangeTx(tx, rec.ZoneID, serial, "add", rec.Name, rec.Type, rec.Value,
 			rec.TTL, rec.Priority, rec.Weight, rec.Port, rec.Flag, rec.Tag); err != nil {
-			return nil, fmt.Errorf("journaling created record: %w", err)
+			return fmt.Errorf("journaling created record: %w", err)
 		}
 	}
 	if err := logCurrentSOAStateTx(tx, zoneID, serial); err != nil {
-		return nil, fmt.Errorf("journaling updated SOA: %w", err)
+		return fmt.Errorf("journaling updated SOA: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit batch create transaction: %w", err)
-	}
-	m.notifyPrimary(zoneID)
-
-	// Reload in-memory zone store once for the whole batch.
-	if m.zoneStore != nil {
-		m.zoneStore.Reload()
-	}
-
-	return created, nil
+	return nil
 }
 
 // BatchDeleteRecords deletes multiple records by IDs atomically. The

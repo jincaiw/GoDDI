@@ -77,13 +77,13 @@ onMounted(refresh);
     <p class="hint">{{t('ddi.hostReadinessHint')}}</p>
     <div v-if="operations" class="checks">
       <article v-for="item of operations" :key="item.operation">
-        <strong>{{ t('ddi.host_'+item.operation) }}</strong>
-        <span>{{ item.missing.length ? t('ddi.hostMissing')+' · '+item.missing.map(k=>t('ddi.host_'+k)).join(' · ') : t('ddi.hostCheck') }}</span>
-        <span class="hint">{{t('ddi.'+guidance[item.operation])}}</span>
+        <strong>{{ t(`ddi.host_${item.operation}`) }}</strong>
+        <span>{{ item.missing.length ? t('ddi.hostMissing')+' · '+item.missing.map(k=>t(`ddi.host_${k}`)).join(' · ') : t('ddi.hostCheck') }}</span>
+        <span class="hint">{{t(`ddi.${guidance[item.operation]}`)}}</span>
         <span v-if="!item.last" class="hint">{{ t('ddi.hostNone') }}</span>
         <div v-else>
-          <span>{{t('ddi.hostLast')}} · {{t('ddi.host_'+item.last.stage)}} · {{formatAPITime(item.last.at)}}</span>
-          <div>{{ t('ddi.host_'+item.last.status) }} <span v-if="item.last.http">(HTTP {{item.last.http}})</span></div>
+          <span>{{t('ddi.hostLast')}} · {{t(`ddi.host_${item.last.stage}`)}} · {{formatAPITime(item.last.at)}}</span>
+          <div>{{ t(`ddi.host_${item.last.status}`) }} <span v-if="item.last.http">(HTTP {{item.last.http}})</span></div>
           <code>{{t('ddi.hostReference')}} {{item.last.reference}}</code>
           <div v-if="item.last.job"><code>{{item.last.job}}</code></div>
         </div>

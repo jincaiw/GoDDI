@@ -421,9 +421,12 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/ddi/draft-impact", handler.DraftScopeImpacts)
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/ddi/branch-options", handler.BranchOptions)
-			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read")).Post("/ddi/branch-plan", handler.PreviewBranch)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/branch-plan", handler.PreviewBranch)
 			r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/dhcp/pool-incidents", handler.PoolIncidents)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/ddi/host-readiness", handler.HostReadiness)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/imports/addresses", handler.MigrateCSV("addresses"))
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/ddi/imports/reservations", handler.MigrateCSV("reservations"))
+			r.With(rbac.RequirePermission(rbacMgr, "dns", "read"), rbac.RequirePermission(rbacMgr, "dns", "write")).Post("/ddi/imports/records", handler.MigrateCSV("records"))
 			// DHCP Leases.
 			r.Route("/dhcp/leases", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/", handler.ListDHCPLeases)
