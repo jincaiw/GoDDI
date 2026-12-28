@@ -13,6 +13,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AddressDetailDrawer: typeof import('./../components/ipam/AddressDetailDrawer.vue')['default']
+    AddressEvidence: typeof import('./../components/ipam/AddressEvidence.vue')['default']
     ConfigReplicationAlert: typeof import('./../components/ConfigReplicationAlert.vue')['default']
     DashboardChart: typeof import('./../components/DashboardChart.vue')['default']
     DashboardSparkline: typeof import('./../components/DashboardSparkline.vue')['default']
@@ -40,6 +41,7 @@ declare module 'vue' {
 // For TSX support
 declare global {
   const AddressDetailDrawer: typeof import('./../components/ipam/AddressDetailDrawer.vue')['default']
+  const AddressEvidence: typeof import('./../components/ipam/AddressEvidence.vue')['default']
   const ConfigReplicationAlert: typeof import('./../components/ConfigReplicationAlert.vue')['default']
   const DashboardChart: typeof import('./../components/DashboardChart.vue')['default']
   const DashboardSparkline: typeof import('./../components/DashboardSparkline.vue')['default']

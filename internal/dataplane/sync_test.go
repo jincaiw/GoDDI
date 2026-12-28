@@ -625,3 +625,27 @@ func TestSyncRetainsTheChildrenOfARetainedScope(t *testing.T) {
 		t.Error("the retained scope's option was deleted")
 	}
 }
+
+func TestSyncScopedReservationClientID(t *testing.T) {
+	control, store, rep := newPair(t)
+	insertControlScope(t, control, "s1", "lan", "10.0.0.0/24", "10.0.0.10", "10.0.0.20")
+	if _, err := control.Exec(`INSERT INTO dhcp_reservations(id,scope_id,ip_address,mac_address) VALUES('r','s1','10.0.0.10','02:00:00:00:00:01');
+  INSERT INTO dhcp_reservation_identity(reservation_id,scope_id,identity_type,client_key,ip_address) VALUES ('r','s1','client_id','01ab','10.0.0.10')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.Sync(t.Context(), DomainDHCP); err != nil {
+		t.Fatal(err)
+	}
+	if got := countLocal(t, store, "SELECT COUNT(*) FROM dhcp_reservation_identity WHERE client_key='01ab' AND enabled=1"); got != 1 {
+		t.Fatal(got)
+	}
+	if _, err := control.Exec("DELETE FROM dhcp_reservations WHERE id='r'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.Sync(t.Context(), DomainDHCP); err != nil {
+		t.Fatal(err)
+	}
+	if got := countLocal(t, store, "SELECT COUNT(*) FROM dhcp_reservation_identity"); got != 0 {
+		t.Fatal(got)
+	}
+}

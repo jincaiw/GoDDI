@@ -35,7 +35,10 @@ type DHCPServiceContainer struct {
 	// plane's lease store, not the control plane: the request path logs there,
 	// so a query against the control database reads a table that was never
 	// written and fails with "no such column" rather than returning nothing.
-	LogDB         *sql.DB
+	LogDB *sql.DB
+	// ActiveLeaseDB is present only for the local SQLite mutation owner.
+	// WAL projections and control-plane replicas cannot establish ownership.
+	ActiveLeaseDB *sql.DB
 	ScopeMgr      *scope.Manager
 	LeaseMgr      dhcpserver.LeaseReader
 	MutationOwner dhcpserver.LeaseMutationOwner

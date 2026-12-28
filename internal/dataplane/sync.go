@@ -87,6 +87,9 @@ var dhcpTables = []table{
 		"id", "scope_id", "ip_address", "mac_address", "hostname", "description",
 		"enabled", "created_at", "updated_at",
 	}},
+	{name: "dhcp_reservation_identity", key: "reservation_id", mode: replaceWhole, columns: []string{
+		"reservation_id", "scope_id", "identity_type", "client_key", "ip_address", "enabled", "created_at",
+	}},
 	{name: "dhcp_options", key: "id", mode: replaceWhole, columns: []string{
 		"id", "scope_id", "reservation_id", "code", "value", "priority",
 		"created_at", "updated_at",
@@ -894,7 +897,7 @@ func keepColumn(t table) string {
 	switch t.name {
 	case "dhcp_scopes":
 		return "id"
-	case "dhcp_reservations", "dhcp_options":
+	case "dhcp_reservations", "dhcp_options", "dhcp_reservation_identity":
 		return "scope_id"
 	}
 	return ""

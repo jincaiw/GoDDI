@@ -229,6 +229,9 @@ var documentedQueryParams = map[string][]apiQueryParam{
 		{Name: "space_id", Type: "string", Required: true},
 		{Name: "ip", Type: "string", Required: true},
 	},
+	"GET /ipam/addresses/history": {
+		{Name: "space_id", Type: "string", Required: true}, {Name: "ip", Type: "string", Required: true}, {Name: "at", Type: "string", Required: true, Description: "RFC 3339"},
+	},
 	"GET /ipam/export": {
 		{Name: "type", Type: "string", Description: "addresses 或 subnets"},
 		{Name: "format", Type: "string", Description: "csv（默认）或 json"},
@@ -401,6 +404,7 @@ var routeDocs = []apiRouteDoc{
 
 	// IPAM Addresses.
 	{"/ipam/addresses", "GET", "IPAM", "地址列表", true, nil},
+	{"/ipam/addresses/history", "GET", "IPAM", "按时间读取地址规划、租约事件和已授权的 DNS 变更", true, nil},
 	{"/ipam/addresses/view", "GET", "IPAM", "统一 IP 详情（地址 + DNS + DHCP + 占位）", true, nil},
 	{"/ipam/addresses/{id}", "GET", "IPAM", "地址详情", true, []string{"id"}},
 	{"/ipam/addresses/{id}", "PUT", "IPAM", "更新地址", true, []string{"id"}},
@@ -461,6 +465,8 @@ var routeDocs = []apiRouteDoc{
 	{"/auth/totp/verify", "POST", "Auth", "校验并启用 TOTP", true, nil},
 	{"/auth/totp/disable", "POST", "Auth", "关闭 TOTP", true, nil},
 	{"/ddi/tenants/{tenantId}/ipam/spaces/{spaceId}/allocations", "POST", "IPAM", "租户空间内分配地址（兼容路径）", true, []string{"tenantId", "spaceId"}},
+	{"/dhcp/leases/{id}/reservation", "GET", "DHCP", "预览有效租约的保留与应用状态", true, []string{"id"}},
+	{"/dhcp/leases/{id}/reservation", "POST", "DHCP", "按已核对的租约摘要创建保留", true, []string{"id"}},
 	{"/dhcp/leases/{id}", "GET", "DHCP", "租约详情", true, []string{"id"}},
 	{"/dhcp/leases/{id}", "DELETE", "DHCP", "释放租约", true, []string{"id"}},
 	{"/dhcp/options", "POST", "DHCP", "创建 DHCP 选项", true, nil},

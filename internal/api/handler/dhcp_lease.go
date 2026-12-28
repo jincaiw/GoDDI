@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
+	"errors"
+	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -96,4 +99,35 @@ func DeleteDHCPLease(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.OK(w, map[string]string{"id": id})
+}
+
+// LeaseReservation is read-only on GET. A POST must carry the reviewed
+// digest and passes through the normal DHCP writer and configuration gates.
+func LeaseReservation(w http.ResponseWriter, r *http.Request) {
+	svc := DHCPServices
+	if svc == nil || svc.ReservMgr == nil || svc.LeasesAreReplica || svc.ActiveLeaseDB == nil {
+		response.ServiceUnavailable(w, "无法在此节点核实租约归属，请在租约所属节点操作", nil)
+		return
+	}
+	var input struct {
+		Digest string `json:"digest"`
+	}
+	if r.Method == http.MethodPost {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input); err != nil || len(input.Digest) != 64 {
+			response.BadRequest(w, "请先核对当前租约并提交预览摘要")
+			return
+		}
+	}
+	plan, err := svc.ReservMgr.Promote(r.Context(), svc.ActiveLeaseDB, chi.URLParam(r, "id"), input.Digest)
+	switch {
+	case errors.Is(err, reservation.ErrBindingChanged):
+		response.Conflict(w, "租约或作用域无效或已变化，请重新预览")
+	case errors.Is(err, reservation.ErrDuplicate):
+		response.Conflict(w, "已有保留或地址保护与当前租约冲突")
+	case err != nil:
+		response.InternalErrorWithLog(w, "无法核实租约或创建保留", err)
+	default:
+		w.Header().Set("Cache-Control", "private, no-store")
+		response.OK(w, plan)
+	}
 }

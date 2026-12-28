@@ -423,6 +423,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.Route("/dhcp/leases", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/", handler.ListDHCPLeases)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/{id}", handler.GetDHCPLease)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/{id}/reservation", handler.LeaseReservation)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/{id}/reservation", handler.LeaseReservation)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "delete")).Delete("/{id}", handler.DeleteDHCPLease)
 			})
 

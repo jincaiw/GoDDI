@@ -357,6 +357,21 @@ declare namespace App {
       };
     };
     ddi: {
+      promote: string;
+      planLease: string;
+      reservationOnly: string;
+      keepLease: string;
+      clientId: string;
+      dnsPreview: string;
+      dnsSeparate: string;
+      noDnsAction: string;
+      submitted: string;
+      applied: string;
+      bindingConflict: string;
+      leaseChanged: string;
+      needOwner: string;
+      recheck: string;
+      notApplied: string;
       metadata: string;
       observation: string;
       pastDNS: string;

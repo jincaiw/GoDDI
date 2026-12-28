@@ -118,12 +118,9 @@ func (s *Server) findScopedReservation(sc *scope.Scope, msg *dhcpv4.DHCPv4, mac 
 		return nil, err
 	}
 	if raw := msg.Options.Get(dhcpv4.OptionClientIdentifier); len(raw) > 0 {
-		if len(raw) > 0 {
-			ident, err = reservation.NewIdentity(reservation.IdentityClientID,
-				hex.EncodeToString(raw))
-			if err != nil {
-				return nil, err
-			}
+		ident, err = reservation.NewIdentity(reservation.IdentityClientID, hex.EncodeToString(raw))
+		if err != nil {
+			return nil, err
 		}
 	}
 	found, err := s.reservMgr.GetScopedReservation(sc.ID, ident)
@@ -150,7 +147,10 @@ func (s *Server) HandleDiscover(msg *dhcpv4.DHCPv4, ifaceName string, serverIP n
 	var targetIP string
 	var reservID string
 	reserv, err := s.findScopedReservation(sc, msg, mac)
-	if err == nil && reserv != nil && reserv.Enabled {
+	if err != nil {
+		return nil, fmt.Errorf("resolve scoped reservation: %w", err)
+	}
+	if reserv != nil && reserv.Enabled {
 		targetIP = reserv.IPAddress
 		reservID = reserv.ID
 		slog.Debug("DHCP: found reservation for DISCOVER", "mac", mac, "ip", targetIP)
@@ -478,7 +478,10 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 	// Check for reservation.
 	var reservID string
 	reserv, err := s.findScopedReservation(sc, msg, mac)
-	if err == nil && reserv != nil && reserv.Enabled {
+	if err != nil {
+		return nil, fmt.Errorf("resolve scoped reservation: %w", err)
+	}
+	if reserv != nil && reserv.Enabled {
 		reservID = reserv.ID
 		// If reservation IP doesn't match requested IP, NAK.
 		if reserv.IPAddress != requestedIP.String() {
@@ -532,7 +535,8 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 	if err != nil {
 		return nil, fmt.Errorf("failed to query lease for IP %s: %w", requestedIP, err)
 	}
-	if held != nil && held.MACAddress != mac {
+	clientID := releaseClientKey(msg)
+	if held != nil && (held.MACAddress != mac || (held.ClientID != "" && held.ClientID != clientID)) {
 		return s.buildNAKWithMsg(msg, serverIP,
 			fmt.Sprintf("IP %s is held by another client", requestedIP)), nil
 	}
@@ -565,7 +569,7 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 		if err != nil {
 			return nil, fmt.Errorf("failed to query reservation for IP %s: %w", requestedIP, err)
 		}
-		if reserved != nil && !strings.EqualFold(reserved.MACAddress, mac) {
+		if reserved != nil && (reserved.ID != reservID || !strings.EqualFold(reserved.MACAddress, mac)) {
 			return s.buildNAKWithMsg(msg, serverIP,
 				fmt.Sprintf("IP %s is reserved for another client", requestedIP)), nil
 		}
@@ -677,7 +681,7 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 	switch {
 	case held == nil:
 		if useFacts {
-			bound, err = factsCfg.Caller.BindLease(context.Background(), "", factsCfg.Source, spaceID,
+			bound, err = factsCfg.Caller.BindLease(lease.WithBindingClient(context.Background(), clientID), "", factsCfg.Source, spaceID,
 				sc.ID, requestedIP.String(), mac, hostname, leaseDuration)
 			factsMutationCommitted = err == nil
 		} else {
@@ -689,7 +693,7 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 	case held.Status == lease.LeaseStatusOffered:
 		// Promote the reservation made by the matching DISCOVER.
 		if useFacts {
-			bound, err = factsCfg.Caller.ActivateLease(context.Background(), "", factsCfg.Source, spaceID, held.ID, leaseDuration)
+			bound, err = factsCfg.Caller.ActivateLease(lease.WithBindingClient(context.Background(), clientID), "", factsCfg.Source, spaceID, held.ID, leaseDuration)
 			factsMutationCommitted = err == nil
 		} else {
 			bound, err = s.leaseMgr.ActivateLease(held.ID, leaseDuration)
@@ -699,7 +703,7 @@ func (s *Server) HandleRequest(msg *dhcpv4.DHCPv4, ifaceName string, serverIP ne
 		}
 	default:
 		if useFacts {
-			bound, err = factsCfg.Caller.RenewLease(context.Background(), "", factsCfg.Source, spaceID, held.ID, leaseDuration)
+			bound, err = factsCfg.Caller.RenewLease(lease.WithBindingClient(context.Background(), clientID), "", factsCfg.Source, spaceID, held.ID, leaseDuration)
 			factsMutationCommitted = err == nil
 		} else {
 			bound, err = s.leaseMgr.RenewLease(held.ID, leaseDuration)

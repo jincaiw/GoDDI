@@ -1013,7 +1013,12 @@ func runServer(configPath string) error {
 			slog.Info("DHCP console: lease view is a replica; lease changes are refused here",
 				"reason", "lease state is owned by the data plane, which runs in another process")
 		}
+		var activeLeaseDB *sql.DB
+		if !leaseViewIsReplica && walLeaseStore == nil {
+			activeLeaseDB = leaseMgrDB
+		}
 		handler.InitDHCPServices(&handler.DHCPServiceContainer{
+			ActiveLeaseDB:    activeLeaseDB,
 			DB:               db.DB,
 			LogDB:            logDB,
 			ScopeMgr:         scope.NewManager(db.DB),
