@@ -131,7 +131,6 @@ defineExpose({ reload });
           :data="rows"
           :columns="tableColumns"
           :loading="loading"
-          :empty="emptyText || undefined"
           :row-key="rowKey"
           :row-class-name="rowClassName"
           :selected-row-keys="selectable ? selectedKeys : undefined"
@@ -146,7 +145,11 @@ defineExpose({ reload });
           } : undefined"
           @select-change="(keys: Array<string | number>) => (selectedKeys = keys)"
           @page-change="onPageChange"
-        />
+        >
+          <template v-if="emptyText" #empty>
+            <TEmpty size="small" :description="emptyText" />
+          </template>
+        </TTable>
       </div>
     </TCard>
   </div>

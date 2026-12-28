@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScopeImpacts from '@/components/ScopeImpacts.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Link as TLink, MessagePlugin, Tag as TTag } from 'tdesign-vue-next';
@@ -24,7 +25,7 @@ import {
 defineOptions({ name: 'ConfigVersionsPage' });
 
 const { t } = useI18n();
-const { canWrite } = usePermission();
+const { canWrite,canRead } = usePermission();
 const writeAllowed = computed(() => canWrite('settings'));
 
 function errorMessage(err: unknown): string {
@@ -573,6 +574,10 @@ onMounted(() => { void refreshAll(); });
         <TButton theme="primary" @click="handleFilterChange">{{ t('common.search') }}</TButton>
       </TSpace>
 
+      <details v-if="filterType==='dhcp_scope' && filterId.trim() && canRead('dhcp') && canRead('ipam')" class="cv-alert">
+        <summary>{{ t('ddi.impactScope') }}</summary>
+        <ScopeImpacts :scope="filterId.trim()" />
+      </details>
       <TAlert v-if="revisionsError" theme="error" :message="revisionsError" class="cv-alert" />
       <RemoteTable
         ref="revisionTable"

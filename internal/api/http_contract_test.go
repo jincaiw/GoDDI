@@ -51,6 +51,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
+	"github.com/jincaiw/GoDDI/internal/dataplane"
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
@@ -1181,6 +1182,7 @@ func TestRealHTTPM6EvidenceRollback(t *testing.T) {
 // scope draft, written in the v2 shape, must be publishable.
 func TestRealHTTPM6EvidencePublish(t *testing.T) {
 	srv, db, token := integrationServer(t)
+	installLiveImpactStore(t, db)
 	spaceID, subnetID := uuid.New().String(), uuid.New().String()
 	scopeID := uuid.New().String()
 	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'pub-space')`,
@@ -2502,6 +2504,7 @@ func TestRealHTTPM6EvidencePublishAndDDINegatives(t *testing.T) {
 // job without repeating the side effect.
 func TestRealHTTPM6EvidencePublishNegative(t *testing.T) {
 	srv, db, token := integrationServer(t)
+	installLiveImpactStore(t, db)
 	spaceID, subnetID, scopeID := uuid.New().String(), uuid.New().String(), uuid.New().String()
 	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'pubneg-space')`,
 		spaceID); err != nil {
@@ -5273,6 +5276,7 @@ func TestRealHTTPM6EvidenceOverview(t *testing.T) {
 // retry of the same key replays the same job instead of minting a revision.
 func TestRealHTTPM6EvidencePublishV2Draft(t *testing.T) {
 	srv, db, token := integrationServer(t)
+	installLiveImpactStore(t, db)
 	scopeID, subnetID, spaceID := uuid.New().String(), uuid.New().String(), uuid.New().String()
 	if _, err := db.Exec(`INSERT INTO ipam_spaces (id, name) VALUES (?, 'pub-space')`,
 		spaceID); err != nil {
@@ -11876,4 +11880,17 @@ func TestControlRequiresRecentSession(t *testing.T) {
 			t.Errorf("%s status %d", path, resp.StatusCode)
 		}
 	}
+}
+
+// Scope publication must check the actual lease and hold tables. A control
+// database alone can no longer establish that no other client is affected.
+func installLiveImpactStore(t *testing.T, control *sql.DB) {
+	t.Helper()
+	live, err := dataplane.Open(config.DataPlaneLease, filepath.Join(t.TempDir(), "impact.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := handler.DHCPServices
+	handler.DHCPServices = &handler.DHCPServiceContainer{DB: control, ActiveLeaseDB: live.DB}
+	t.Cleanup(func() { handler.DHCPServices = prev; _ = live.Close() })
 }

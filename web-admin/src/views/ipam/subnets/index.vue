@@ -5,6 +5,7 @@ import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTa
 import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import ImportAddressesDialog from '@/components/ipam/ImportAddressesDialog.vue';
+import BranchPlan from '@/components/ipam/BranchPlan.vue';
 import PoolWizardDialog from '@/components/ipam/PoolWizardDialog.vue';
 import ReverseZoneDialog from '@/components/ipam/ReverseZoneDialog.vue';
 import { usePermission } from '@/composables/usePermission';
@@ -23,6 +24,7 @@ defineOptions({ name: 'IPAMSubnetsPage' });
 
 const { t } = useI18n();
 const perm = usePermission();
+const branch=ref(false);
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
 const lifecycleFilter = ref('active');
@@ -218,6 +220,7 @@ function confirmDelete(id: string) {
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('ipam.subnets.title') }}</h2>
       <TSpace size="small">
+        <TButton v-if="perm.canRead('dns')&&perm.canRead('dhcp')" variant="outline" @click="branch=true">{{t('ddi.branch')}}</TButton>
         <TButton v-if="perm.canWrite('ipam')" theme="primary" @click="openCreate">
           <template #icon><TIcon name="add" /></template>
           {{ t('ipam.subnets.createSubnet') }}
@@ -274,6 +277,7 @@ function confirmDelete(id: string) {
       :subnet-label="importSubnetLabel"
       @imported="tableRef?.reload()"
     />
+    <BranchPlan v-model:visible="branch" />
     <PoolWizardDialog
       v-model:show="showPool"
       :subnet-id="poolSubnetId"

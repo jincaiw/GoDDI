@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScopeImpacts from '@/components/ScopeImpacts.vue';
 import {formatAPITime} from '@/utils/datetime';
 import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
@@ -24,6 +25,7 @@ const perm = usePermission();
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
 const formRef = ref<FormInstanceFunctions | null>(null);
+const impactScope=ref('');
 const showDialog = ref(false);
 const submitting = ref(false);
 const editing = ref<DHCPScope | null>(null);
@@ -84,12 +86,13 @@ const columns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'op',
     title: t('common.actions'),
-    width: 150,
+    width: 225,
     cell: (h, { row }) => {
       const r = row as DHCPScope;
       return h(TSpace, { size: 'small' }, () => [
-        h(TLink, { theme: 'primary', disabled: !perm.canWrite('dhcp'), onClick: () => openEdit(r) }, () => t('common.edit')),
-        h(TLink, { theme: 'danger', disabled: !perm.canDelete('dhcp'), onClick: () => confirmDelete(r.id, r.name) }, () => t('common.delete'))
+        perm.canRead('settings') && perm.canRead('ipam') ? h(TLink,{theme:'primary',onClick:()=>{impactScope.value=r.id;}},()=>t('ddi.impact')) : null,
+        perm.canWrite('dhcp') ? h(TLink, { theme: 'primary', onClick: () => openEdit(r) }, () => t('common.edit')) : null,
+        perm.canDelete('dhcp') ? h(TLink, { theme: 'danger', onClick: () => confirmDelete(r.id, r.name) }, () => t('common.delete')) : null
       ]);
     }
   }
@@ -199,6 +202,9 @@ function confirmDelete(id: string, label?: string) {
 
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listDHCPScopes" />
 
+    <TDrawer :visible="Boolean(impactScope)" :header="t('ddi.impactScope')" size="min(660px,100vw)" :footer="false" @close="impactScope=''">
+      <ScopeImpacts v-if="impactScope" :scope="impactScope" />
+    </TDrawer>
     <TDialog
       v-model:visible="showDialog"
       :header="editing ? t('dhcp.scopes.editScope') : t('dhcp.scopes.createScope')"

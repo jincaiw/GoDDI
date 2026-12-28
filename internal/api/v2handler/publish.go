@@ -158,6 +158,19 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The validation identifies the reviewed content. Lease and hold state
+	// can change without moving the draft version, so check it again at publish.
+	if d.ResourceType == "dhcp_scope" {
+		impact, err := ds.ScopeImpactFor(r.Context(), liveLeaseDB(), d)
+		if err != nil {
+			writeV2Error(w, http.StatusServiceUnavailable, "scope impact unknown; verify the active lease store and address space")
+			return
+		}
+		if impact.Blocked {
+			writeV2Error(w, http.StatusConflict, "affected bindings, holds or reservations require review before publication")
+			return
+		}
+	}
 	// configver.Publish is keyed by the same idempotency key, so a retry cannot
 	// produce a second revision.
 	res, err := vs.Publish(configver.PublishRequest{

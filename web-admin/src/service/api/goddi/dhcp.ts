@@ -218,6 +218,6 @@ export interface LeasePromotion {
   domain?: string
 }
 export function leasePromotion(id: string, digest?: string) {
-  const path = '/dhcp/leases/' + encodeURIComponent(id) + '/reservation'
+  const path = `/dhcp/leases/${encodeURIComponent(id)}/reservation`
   return digest ? post<LeasePromotion>(path, { digest }) : get<LeasePromotion>(path)
 }

@@ -419,6 +419,9 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				})
 			})
 
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/ddi/draft-impact", handler.DraftScopeImpacts)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/ddi/branch-options", handler.BranchOptions)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read")).Post("/ddi/branch-plan", handler.PreviewBranch)
 			// DHCP Leases.
 			r.Route("/dhcp/leases", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/", handler.ListDHCPLeases)
@@ -694,13 +697,14 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// The draft impact view must not invent data-plane counts. Install the
 	// real lease store when this process owns one; otherwise the endpoint
 	// answers 503 instead of claiming there are no leases.
-	if handler.DNSServices != nil && handler.DNSServices.DB != nil {
+	v2handler.SetImpactProvider(nil)
+	if svc := handler.DHCPServices; svc != nil && !svc.LeasesAreReplica && svc.ActiveLeaseDB != nil {
 		v2handler.SetImpactProvider(func() (v2handler.ImpactCounts, error) {
 			var counts v2handler.ImpactCounts
-			err := handler.DNSServices.DB.QueryRow(`SELECT
-				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'),
+			err := svc.ActiveLeaseDB.QueryRow(`SELECT
+        (SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active' AND julianday(lease_end)>julianday('now')),
 				(SELECT COUNT(*) FROM resource_hold),
-				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict')`).
+				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict' AND julianday(lease_end)>julianday('now'))`).
 				Scan(&counts.ActiveLeases, &counts.Held, &counts.Quarantined)
 			return counts, err
 		})
@@ -993,10 +997,10 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/publish", v2handler.PublishDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/drafts", v2handler.CreateDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts", v2handler.ListDrafts)
-				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}/impact", v2handler.GetConfigDraftImpact)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/drafts/{id}/impact", v2handler.GetConfigDraftImpact)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}", v2handler.GetDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Delete("/drafts/{id}", v2handler.DeleteDraft)
-				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions/{id}/impact", v2handler.GetConfigRevisionImpact)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/revisions/{id}/impact", v2handler.GetConfigRevisionImpact)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions", v2handler.ListRevisions)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions/{id}", v2handler.GetRevision)
 			})

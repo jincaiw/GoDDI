@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import ReservationDialog from './ReservationDialog.vue';
+import ReservationDialog from '@/components/LeaseReservationDialog.vue';
 import {useRoute} from 'vue-router';
 import { namedDeleteBody } from '@/utils/confirm';
 import { computed, ref } from 'vue';

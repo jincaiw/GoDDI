@@ -229,6 +229,7 @@ var documentedQueryParams = map[string][]apiQueryParam{
 		{Name: "space_id", Type: "string", Required: true},
 		{Name: "ip", Type: "string", Required: true},
 	},
+	"GET /ddi/draft-impact": {{Name: "scope_id", Type: "string", Required: true}},
 	"GET /ipam/addresses/history": {
 		{Name: "space_id", Type: "string", Required: true}, {Name: "ip", Type: "string", Required: true}, {Name: "at", Type: "string", Required: true, Description: "RFC 3339"},
 	},
@@ -404,6 +405,9 @@ var routeDocs = []apiRouteDoc{
 
 	// IPAM Addresses.
 	{"/ipam/addresses", "GET", "IPAM", "地址列表", true, nil},
+	{"/ddi/branch-options", "GET", "DDI", "列出开通模板可选的站点、空间、VLAN 和视图", true, nil},
+	{"/ddi/branch-plan", "POST", "DDI", "只读预览分支模板并核对摘要", true, nil},
+	{"/ddi/draft-impact", "GET", "DDI", "查看指定作用域的待发布草案影响", true, nil},
 	{"/ipam/addresses/history", "GET", "IPAM", "按时间读取地址规划、租约事件和已授权的 DNS 变更", true, nil},
 	{"/ipam/addresses/view", "GET", "IPAM", "统一 IP 详情（地址 + DNS + DHCP + 占位）", true, nil},
 	{"/ipam/addresses/{id}", "GET", "IPAM", "地址详情", true, []string{"id"}},

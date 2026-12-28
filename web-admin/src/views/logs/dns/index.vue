@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
 import { formatAPITime } from '@/utils/datetime';
-import LogTable from '../LogTable.vue';
+import LogTable from '@/components/LogTable.vue';
 import type { DNSQueryLog } from '@/service/api/goddi/dns';
 
 defineOptions({ name: 'DNSQueryLogsPage' });

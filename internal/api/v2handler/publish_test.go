@@ -3,8 +3,12 @@ package v2handler_test
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/config"
+	"github.com/jincaiw/GoDDI/internal/dataplane"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,6 +21,17 @@ import (
 // commit state is unknown: the revision was recorded, not applied.
 func TestPublishReturns202PendingJob(t *testing.T) {
 	db := newControlServices(t)
+	live, err := dataplane.Open(config.DataPlaneLease, filepath.Join(t.TempDir(), "impact.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := handler.DHCPServices
+	handler.DHCPServices = &handler.DHCPServiceContainer{DB: db, ActiveLeaseDB: live.DB}
+	t.Cleanup(func() { handler.DHCPServices = prev; _ = live.Close() })
+	if _, err := db.Exec(`INSERT INTO ipam_spaces(id,name) VALUES('s','impact');
+ INSERT INTO ipam_subnets(id,space_id,name,cidr,kind) VALUES('net','s','test','192.0.2.0/24','SUBNET')`); err != nil {
+		t.Fatal(err)
+	}
 	ds := configdraft.New(db)
 	vs := configver.NewService(db)
 	if err := vs.Register(configver.NewDHCPScopeAdapter()); err != nil {
