@@ -77,6 +77,7 @@ async function inspect(){
   }finally{if(seq===request)work.value=false;}
 }
 </script>
+
 <template>
   <TDrawer v-model:visible="visible" size="min(850px,100vw)" :header="t('ddi.branch')">
     <p>{{ t('ddi.readOnlyPlan') }}</p>
@@ -90,9 +91,9 @@ async function inspect(){
       <TFormItem class="wide" :label="t('ddi.pickSteps')">
         <TSpace break-line>
           <TCheckbox v-model="form.ipam">IPAM</TCheckbox>
-          <TCheckbox v-model="form.pool">{{t('ddi.pool')}}</TCheckbox>
-          <TCheckbox v-model="form.options" :disabled="!form.pool">{{t('ddi.option')}}</TCheckbox>
-          <TCheckbox v-model="form.reverse">{{t('ddi.reverse')}}</TCheckbox>
+          <TCheckbox v-model="form.pool">{{ t('ddi.pool') }}</TCheckbox>
+          <TCheckbox v-model="form.options" :disabled="!form.pool">{{ t('ddi.option') }}</TCheckbox>
+          <TCheckbox v-model="form.reverse">{{ t('ddi.reverse') }}</TCheckbox>
         </TSpace>
       </TFormItem>
       <template v-if="form.pool">
@@ -110,23 +111,24 @@ async function inspect(){
     <TAlert v-if="error" theme="error" :message="error" />
     <section v-if="plan" aria-live="polite">
       <TDescriptions :column="1" bordered size="small">
-        <TDescriptionsItem label="IPAM">{{t(statuses[plan.subnet])}} · {{form.cidr}}</TDescriptionsItem>
-        <TDescriptionsItem :label="t('ddi.pool')">{{t(statuses[plan.pool])}} <span v-if="plan.start_ip">{{plan.start_ip}} – {{plan.end_ip}}</span></TDescriptionsItem>
+        <TDescriptionsItem label="IPAM">{{ t(statuses[plan.subnet]) }} · {{ form.cidr }}</TDescriptionsItem>
+        <TDescriptionsItem :label="t('ddi.pool')">{{ t(statuses[plan.pool]) }} <span v-if="plan.start_ip">{{ plan.start_ip }} – {{ plan.end_ip }}</span></TDescriptionsItem>
         <TDescriptionsItem v-if="form.pool && form.options" :label="t('ddi.option')">
-          {{t('ddi.leaseSeconds')}} {{form.lease_seconds}} · {{t('ddi.gateway')}} {{form.gateway || '—'}} · DNS {{form.dns || '—'}} {{form.domain}}
+          {{ t('ddi.leaseSeconds') }} {{ form.lease_seconds }} · {{ t('ddi.gateway') }} {{ form.gateway || '—' }} · DNS {{ form.dns || '—' }} {{ form.domain }}
         </TDescriptionsItem>
-        <TDescriptionsItem :label="t('ddi.reverse')">{{t(statuses[plan.reverse])}} {{plan.zone}}</TDescriptionsItem>
-        <TDescriptionsItem :label="t('ddi.fingerprint')"><code>{{plan.digest}}</code></TDescriptionsItem>
+        <TDescriptionsItem :label="t('ddi.reverse')">{{ t(statuses[plan.reverse]) }} {{ plan.zone }}</TDescriptionsItem>
+        <TDescriptionsItem :label="t('ddi.fingerprint')"><code>{{ plan.digest }}</code></TDescriptionsItem>
       </TDescriptions>
       <TAlert v-for="reason of plan.conflicts" :key="reason" theme="warning" :message="t(reasons[reason])" />
       <TAlert v-if="checked" theme="info" :message="t('ddi.same')" />
     </section>
     <template #footer>
-      <TButton variant="text" @click="visible=false">{{t('common.close')}}</TButton>
-      <TButton :loading="work" :disabled="!form.space_id||!form.cidr||!form.name" @click="inspect">{{t(plan?'ddi.recheck':'ddi.preview')}}</TButton>
+      <TButton variant="text" @click="visible=false">{{ t('common.close') }}</TButton>
+      <TButton :loading="work" :disabled="!form.space_id||!form.cidr||!form.name" @click="inspect">{{ t(plan?'ddi.recheck':'ddi.preview') }}</TButton>
     </template>
   </TDrawer>
 </template>
+
 <style scoped>
 .branch-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:14px;margin:16px 0; }
 .branch-grid :deep(.t-form__item){margin:0;min-width:0}

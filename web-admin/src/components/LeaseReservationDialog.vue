@@ -57,41 +57,47 @@ watch(item, value => {
   if (value) void check();
 });
 </script>
+
 <template>
-  <TDialog :visible="Boolean(item)" :header="t('ddi.planLease')" width="min(560px, 96vw)" :close-on-overlay-click="!loading"
-    @close="item = null">
+  <TDialog
+    :visible="Boolean(item)" :header="t('ddi.planLease')" width="min(560px, 96vw)" :close-on-overlay-click="!loading"
+    @close="item = null"
+  >
     <TLoading :loading="loading">
       <TAlert v-if="failure" theme="error" :message="failure" />
       <template v-if="preview && lease">
         <TDescriptions :column="1" size="small" bordered>
-          <TDescriptionsItem :label="t('dhcp.leases.scope')">{{lease.scope_name}} · {{lease.scope_id}}</TDescriptionsItem>
-          <TDescriptionsItem :label="t('dhcp.leases.ip')">{{lease.ip_address}}</TDescriptionsItem>
-          <TDescriptionsItem :label="t('dhcp.leases.mac')">{{lease.mac_address}}</TDescriptionsItem>
-          <TDescriptionsItem :label="t('ddi.clientId')">{{lease.client_id || '—'}}</TDescriptionsItem>
-          <TDescriptionsItem :label="t('dhcp.leases.endTime')">{{formatAPITime(lease.lease_end)}}</TDescriptionsItem>
+          <TDescriptionsItem :label="t('dhcp.leases.scope')">{{ lease.scope_name }} · {{ lease.scope_id }}</TDescriptionsItem>
+          <TDescriptionsItem :label="t('dhcp.leases.ip')">{{ lease.ip_address }}</TDescriptionsItem>
+          <TDescriptionsItem :label="t('dhcp.leases.mac')">{{ lease.mac_address }}</TDescriptionsItem>
+          <TDescriptionsItem :label="t('ddi.clientId')">{{ lease.client_id || '—' }}</TDescriptionsItem>
+          <TDescriptionsItem :label="t('dhcp.leases.endTime')">{{ formatAPITime(lease.lease_end) }}</TDescriptionsItem>
         </TDescriptions>
         <TAlert v-if="preview.state === 'conflict'" theme="warning" :message="t('ddi.bindingConflict')" />
-        <TAlert v-else-if="preview.state !== 'ready'" :theme="preview.state === 'applied' ? 'success' : 'info'"
-          :message="t(preview.state === 'applied' ? 'ddi.applied' : 'ddi.submitted') + ' · ' + preview.reservation_id" />
-        <p v-else>{{t('ddi.keepLease')}}</p>
+        <TAlert
+          v-else-if="preview.state !== 'ready'" :theme="preview.state === 'applied' ? 'success' : 'info'"
+          :message="t(preview.state === 'applied' ? 'ddi.applied' : 'ddi.submitted') + ' · ' + preview.reservation_id"
+        />
+        <p v-else>{{ t('ddi.keepLease') }}</p>
         <template v-if="host && perm.canRead('dns')">
           <TCheckbox v-model="showDNS">{{ t('ddi.dnsPreview') }}</TCheckbox>
           <div v-if="showDNS" class="dns">
-            <code>{{host}}. A {{lease.ip_address}}</code>
-            <code>{{ptr}} PTR {{host}}.</code>
+            <code>{{ host }}. A {{ lease.ip_address }}</code>
+            <code>{{ ptr }} PTR {{ host }}.</code>
             {{ t('ddi.dnsSeparate') }}
           </div>
         </template>
-        <p v-else>{{t('ddi.noDnsAction')}}</p>
+        <p v-else>{{ t('ddi.noDnsAction') }}</p>
       </template>
     </TLoading>
     <template #footer>
-      <TButton variant="text" @click="item = null">{{t('common.close')}}</TButton>
-      <TButton v-if="preview?.state === 'ready'" :loading="loading" @click="check(true)">{{t('ddi.reservationOnly')}}</TButton>
-      <TButton v-else-if="preview?.state !== 'applied'" :loading="loading" @click="check()">{{t('ddi.recheck')}}</TButton>
+      <TButton variant="text" @click="item = null">{{ t('common.close') }}</TButton>
+      <TButton v-if="preview?.state === 'ready'" :loading="loading" @click="check(true)">{{ t('ddi.reservationOnly') }}</TButton>
+      <TButton v-else-if="preview?.state !== 'applied'" :loading="loading" @click="check()">{{ t('ddi.recheck') }}</TButton>
     </template>
   </TDialog>
 </template>
+
 <style scoped>
 .dns { display: grid; gap: 6px; margin-top: 12px; overflow-wrap: anywhere; }
 :deep(.t-alert) { margin: 12px 0; }

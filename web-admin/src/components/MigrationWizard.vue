@@ -61,8 +61,8 @@ function close(){
 function change(field:string,type:'mapping'|'defaults'){
   review.value=undefined;
   error.value='';
-  if(type==='defaults')delete mapping.value[field];
-  else delete defaults.value[field];
+  const target = type === 'defaults' ? mapping : defaults;
+  target.value = Object.fromEntries(Object.entries(target.value).filter(([key]) => key !== field));
   if(field==='space_id')delete defaults.value.subnet_id;
 }
 async function open(next:ImportKind){
@@ -137,54 +137,56 @@ function download(content:string,suffix:string){
 </script>
 
 <template>
-  <TButton v-if="kinds.includes(initial)" variant="outline" @click="open(initial)">{{t('ddi.importCSV')}}</TButton>
+  <TButton v-if="kinds.includes(initial)" variant="outline" @click="open(initial)">{{ t('ddi.importCSV') }}</TButton>
   <TDrawer :visible="visible" :header="t('ddi.importCSV')" size="min(800px,100vw)" :footer="false" @close="close">
     <section class="wizard">
       <div class="controls">
         <TSelect :value="kind" :disabled="busy" :options="kinds.map(k=>({label:text(k),value:k}))" :aria-label="t('ddi.impKind')" style="width:215px" @change="(v: unknown)=>open(v as ImportKind)" />
-        <label class="picker">{{t('ddi.impFile')}}<input type="file" accept=".csv,text/csv" :disabled="busy" @change="choose" /></label>
-        <TButton v-if="fields.length" variant="text" @click="download(fields.join(',')+'\n','template')">{{t('ddi.impTemplate')}}</TButton>
+        <label class="picker">{{ t('ddi.impFile') }}<input type="file" accept=".csv,text/csv" :disabled="busy" @change="choose" /></label>
+        <TButton v-if="fields.length" variant="text" @click="download(fields.join(',')+'\n','template')">{{ t('ddi.impTemplate') }}</TButton>
       </div>
-      <p>{{t('ddi.impHelp')}} {{t(`ddi.${hints[kind]}`)}}</p>
-      <div v-if="busy" role="status">{{t('common.loading')}}</div>
+      <p>{{ t('ddi.impHelp') }} {{ t(`ddi.${hints[kind]}`) }}</p>
+      <div v-if="busy" role="status">{{ t('common.loading') }}</div>
       <details v-if="columns.length" :open="!review">
-        <summary>{{t('ddi.impMap')}} · {{name}}</summary>
-        <p>{{t('ddi.impMapHint')}}</p>
+        <summary>{{ t('ddi.impMap') }} · {{ name }}</summary>
+        <p>{{ t('ddi.impMapHint') }}</p>
         <div v-for="field in fields" :key="field" class="field">
-          <span>{{text(field)}}{{required[kind].includes(field)?' *':''}}</span>
+          <span>{{ text(field) }}{{ required[kind].includes(field)?' *':'' }}</span>
           <TSelect v-model="mapping[field]" clearable filterable :aria-label="text(field)" :disabled="busy" :placeholder="t('ddi.impColumn')" :options="columns.map(c=>({label:c,value:c,disabled:Object.values(mapping).includes(c)&&mapping[field]!==c}))" @change="change(field,'mapping')" />
           <TSelect v-if="field.endsWith('_id')" v-model="defaults[field]" clearable filterable :disabled="busy" :aria-label="text(field)+' '+t('ddi.impTarget')" :placeholder="t('ddi.impTarget')" :options="selectOptions(field)" @change="change(field,'defaults')" />
         </div>
       </details>
-      <div v-if="error" role="alert">{{error}}</div>
+      <div v-if="error" role="alert">{{ error }}</div>
       <div v-if="columns.length" class="controls">
-        <TButton :theme="review?'default':'primary'" :disabled="!isMapped||busy" @click="submit(false)">{{t('ddi.impReview')}}</TButton>
-        <TButton v-if="review?.created&&!review.conflicts&&!review.applied" theme="primary" :loading="busy" @click="submit(true)">{{t('ddi.impCommit')}} · {{review.created}}</TButton>
-        <TButton v-if="review?.errors_csv" variant="outline" @click="download(review.errors_csv,'errors')">{{t('ddi.impDownload')}}</TButton>
+        <TButton :theme="review?'default':'primary'" :disabled="!isMapped||busy" @click="submit(false)">{{ t('ddi.impReview') }}</TButton>
+        <TButton v-if="review?.created&&!review.conflicts&&!review.applied" theme="primary" :loading="busy" @click="submit(true)">{{ t('ddi.impCommit') }} · {{ review.created }}</TButton>
+        <TButton v-if="review?.errors_csv" variant="outline" @click="download(review.errors_csv,'errors')">{{ t('ddi.impDownload') }}</TButton>
       </div>
       <template v-if="review">
-        <div v-if="review.applied" role="status">{{t(review.replayed?'ddi.impReplay':'ddi.impApplied')}} · {{review.receipt?.id}}</div>
+        <div v-if="review.applied" role="status">{{ t(review.replayed?'ddi.impReplay':'ddi.impApplied') }} · {{ review.receipt?.id }}</div>
         <div class="controls">
           <TButton v-for="action in actions" :key="action" size="small" :variant="view===action?'base':'outline'" :theme="view===action?'primary':'default'" @click="view=action">
-            {{t(`ddi.${actionLabels[action]}`)}} · {{action==='create'?review.created:action==='conflict'?review.conflicts:review.unchanged}}
+            {{ t(`ddi.${actionLabels[action]}`) }} · {{ action==='create'?review.created:action==='conflict'?review.conflicts:review.unchanged }}
           </TButton>
         </div>
         <div v-if="rows.length" class="list">
           <table>
-            <thead><tr><th>{{t('ddi.impLine')}}</th><th>{{t('ddi.impObject')}}</th><th>{{t('ddi.impTarget')}}</th><th>{{t('ddi.impResult')}}</th></tr></thead>
-            <tbody><tr v-for="row in rows" :key="row.line">
-              <td>{{row.line}}</td><td>{{row.label}}</td><td>{{row.target}}</td>
-              <td>{{row.issue?text(row.field||'csv')+' · '+text(row.issue):t(`ddi.${actionLabels[row.action]}`)}}</td>
-            </tr></tbody>
+            <thead><tr><th>{{ t('ddi.impLine') }}</th><th>{{ t('ddi.impObject') }}</th><th>{{ t('ddi.impTarget') }}</th><th>{{ t('ddi.impResult') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.line">
+                <td>{{ row.line }}</td><td>{{ row.label }}</td><td>{{ row.target }}</td>
+                <td>{{ row.issue?text(row.field||'csv')+' · '+text(row.issue):t(`ddi.${actionLabels[row.action]}`) }}</td>
+              </tr>
+            </tbody>
           </table>
         </div>
       </template>
       <section v-if="history.length">
-        <h3>{{t('ddi.impRecent')}}</h3>
+        <h3>{{ t('ddi.impRecent') }}</h3>
         <details v-for="item in history" :key="item.id">
-          <summary>{{formatAPITime(new Date(item.committed_at).toISOString())}} · {{t('ddi.impCreated')}} {{item.created}} · {{item.id.slice(0,8)}}</summary>
-          <p>{{t('ddi.impUndo')}}</p>
-          <div v-for="step in item.steps" :key="step.line">{{step.line}} · {{text(step.undo)}} · <code>{{step.resource}}</code></div>
+          <summary>{{ formatAPITime(new Date(item.committed_at).toISOString()) }} · {{ t('ddi.impCreated') }} {{ item.created }} · {{ item.id.slice(0,8) }}</summary>
+          <p>{{ t('ddi.impUndo') }}</p>
+          <div v-for="step in item.steps" :key="step.line">{{ step.line }} · {{ text(step.undo) }} · <code>{{ step.resource }}</code></div>
         </details>
       </section>
     </section>

@@ -45,7 +45,7 @@ onMounted(load);
     <TCard :bordered="false" class="td-page-header">
       <div>
         <h2>{{ t('dns.resolver.title') }}</h2>
-        <p class="td-page-desc">{{t('ddi.validationHelp')}}</p>
+        <p class="td-page-desc">{{ t('ddi.validationHelp') }}</p>
       </div>
       <TButton variant="outline" :loading="loading" @click="load">{{ t('common.refresh') }}</TButton>
     </TCard>
@@ -80,7 +80,7 @@ onMounted(load);
         <TDescriptionsItem :label="t('ddi.anchors')" :span="2">
           {{ settings.anchors ?? '—' }}
         </TDescriptionsItem>
-        <TDescriptionsItem v-if="settings.revision && settings.revision!=='0'" :label="t('dns.resolver.revision')">{{settings.revision}}</TDescriptionsItem>
+        <TDescriptionsItem v-if="settings.revision && settings.revision!=='0'" :label="t('dns.resolver.revision')">{{ settings.revision }}</TDescriptionsItem>
       </TDescriptions>
       <TEmpty v-else-if="!loading && !error" :description="t('common.noData')" />
     </TCard>

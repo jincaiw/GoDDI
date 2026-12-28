@@ -333,11 +333,11 @@ async function handleBatchDeleteConfirm() {
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('dns.zones.title') }}</h2>
       <TSpace size="small">
-      <TButton v-if="perm.canWrite('dns')" theme="primary" @click="openCreate">
-        <template #icon><TIcon name="add" /></template>
-        {{ t('dns.zones.createZone') }}
-      </TButton>
-      <MigrationWizard initial="records" @applied="tableRef?.reload()" />
+        <TButton v-if="perm.canWrite('dns')" theme="primary" @click="openCreate">
+          <template #icon><TIcon name="add" /></template>
+          {{ t('dns.zones.createZone') }}
+        </TButton>
+        <MigrationWizard initial="records" @applied="tableRef?.reload()" />
       </TSpace>
     </TCard>
 

@@ -173,11 +173,13 @@ function confirmDelete(row: IPAMSpace) {
         style="width: 140px"
         @change="handleLifecycleChange"
       />
-      <TSpace size="small"><InventoryPanel />
-      <TButton v-if="perm.canWrite('ipam')" theme="primary" @click="openCreate">
-        <template #icon><TIcon name="add" /></template>
-        {{ t('ipam.spaces.createSpace') }}
-      </TButton></TSpace>
+      <TSpace size="small">
+        <InventoryPanel />
+        <TButton v-if="perm.canWrite('ipam')" theme="primary" @click="openCreate">
+          <template #icon><TIcon name="add" /></template>
+          {{ t('ipam.spaces.createSpace') }}
+        </TButton>
+      </TSpace>
     </TCard>
 
     <RemoteTable

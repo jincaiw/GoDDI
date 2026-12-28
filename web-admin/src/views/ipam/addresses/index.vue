@@ -215,7 +215,7 @@ function confirmRelease(id: string) {
 
     <TCard :bordered="false" class="filter-bar">
       <TSpace size="small">
-        <TButton v-if="spaceFilter" variant="outline" @click="clearSpace">{{t('ddi.allSpaces')}}</TButton>
+        <TButton v-if="spaceFilter" variant="outline" @click="clearSpace">{{ t('ddi.allSpaces') }}</TButton>
         <TInput
           v-model="searchQuery"
           clearable

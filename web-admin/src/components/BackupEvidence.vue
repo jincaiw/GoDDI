@@ -73,50 +73,50 @@ onMounted(refresh);
 
 <template>
   <TCard v-if="perm.canRead('settings') && perm.canRead('backup')" :title="t('ddi.hostReadiness')" :bordered="false">
-    <template #actions><TButton variant="text" size="small" :loading="refreshing" @click="refresh">{{t('common.refresh')}}</TButton></template>
-    <p class="hint">{{t('ddi.hostReadinessHint')}}</p>
+    <template #actions><TButton variant="text" size="small" :loading="refreshing" @click="refresh">{{ t('common.refresh') }}</TButton></template>
+    <p class="hint">{{ t('ddi.hostReadinessHint') }}</p>
     <div v-if="operations" class="checks">
       <article v-for="item of operations" :key="item.operation">
         <strong>{{ t(`ddi.host_${item.operation}`) }}</strong>
         <span>{{ item.missing.length ? t('ddi.hostMissing')+' · '+item.missing.map(k=>t(`ddi.host_${k}`)).join(' · ') : t('ddi.hostCheck') }}</span>
-        <span class="hint">{{t(`ddi.${guidance[item.operation]}`)}}</span>
+        <span class="hint">{{ t(`ddi.${guidance[item.operation]}`) }}</span>
         <span v-if="!item.last" class="hint">{{ t('ddi.hostNone') }}</span>
         <div v-else>
-          <span>{{t('ddi.hostLast')}} · {{t(`ddi.host_${item.last.stage}`)}} · {{formatAPITime(item.last.at)}}</span>
-          <div>{{ t(`ddi.host_${item.last.status}`) }} <span v-if="item.last.http">(HTTP {{item.last.http}})</span></div>
-          <code>{{t('ddi.hostReference')}} {{item.last.reference}}</code>
-          <div v-if="item.last.job"><code>{{item.last.job}}</code></div>
+          <span>{{ t('ddi.hostLast') }} · {{ t(`ddi.host_${item.last.stage}`) }} · {{ formatAPITime(item.last.at) }}</span>
+          <div>{{ t(`ddi.host_${item.last.status}`) }} <span v-if="item.last.http">(HTTP {{ item.last.http }})</span></div>
+          <code>{{ t('ddi.hostReference') }} {{ item.last.reference }}</code>
+          <div v-if="item.last.job"><code>{{ item.last.job }}</code></div>
         </div>
       </article>
     </div>
-    <span v-else>{{refreshing?t('common.loading'):t('ddi.unknown')}}</span>
+    <span v-else>{{ refreshing?t('common.loading'):t('ddi.unknown') }}</span>
   </TCard>
 
   <TDrawer :visible="!!selection" size="min(540px,100vw)" :header="t('ddi.backupScope')" :footer="false" @close="selection=null">
-    <p v-if="selection">{{selection.description || selection.id}}</p>
-    <p class="hint">{{t('ddi.backupScopeHint')}}</p>
-    <div v-if="loading">{{t('common.loading')}}</div>
-    <div v-if="failed" role="alert">{{t('common.failed')}} <TButton variant="text" @click="load">{{t('common.retry')}}</TButton></div>
+    <p v-if="selection">{{ selection.description || selection.id }}</p>
+    <p class="hint">{{ t('ddi.backupScopeHint') }}</p>
+    <div v-if="loading">{{ t('common.loading') }}</div>
+    <div v-if="failed" role="alert">{{ t('common.failed') }} <TButton variant="text" @click="load">{{ t('common.retry') }}</TButton></div>
     <section v-if="coverage" class="details">
       <div>
-        <strong>{{t('ddi.backupProof')}}</strong>
+        <strong>{{ t('ddi.backupProof') }}</strong>
         <TTag variant="light" :theme="coverage.checksum==='verified'?'success':coverage.checksum==='unknown'?'warning':'danger'">
-          {{label(coverage.checksum)}}
+          {{ label(coverage.checksum) }}
         </TTag>
       </div>
-      <code v-if="coverage.digest">SHA-256 {{coverage.digest}}</code>
+      <code v-if="coverage.digest">SHA-256 {{ coverage.digest }}</code>
       <template v-if="coverage.checksum!=='mismatch'">
-        <div>{{t('ddi.backupVersion')}} · {{coverage.version || t('ddi.unknown')}}</div>
-        <div><strong>{{ t('ddi.backupIncluded') }}</strong><p>{{coverage.included.map(label).join(' · ') || t('ddi.backup_empty')}}</p></div>
-        <div><strong>{{ t('ddi.backupExcluded') }}</strong><p>{{coverage.excluded.map(label).join(' · ')}}</p></div>
-        <strong>{{t('ddi.backupLast')}}</strong>
+        <div>{{ t('ddi.backupVersion') }} · {{ coverage.version || t('ddi.unknown') }}</div>
+        <div><strong>{{ t('ddi.backupIncluded') }}</strong><p>{{ coverage.included.map(label).join(' · ') || t('ddi.backup_empty') }}</p></div>
+        <div><strong>{{ t('ddi.backupExcluded') }}</strong><p>{{ coverage.excluded.map(label).join(' · ') }}</p></div>
+        <strong>{{ t('ddi.backupLast') }}</strong>
         <div v-if="coverage.last" role="status">
-          <span>{{label(coverage.last.status)}} · {{formatAPITime(coverage.last.started)}} · {{coverage.last.duration_ms}} ms</span>
-          <p v-if="coverage.last.gaps.length">{{t('ddi.backupGaps')}} · {{coverage.last.gaps.map(label).join(' · ')}}</p>
-          <code>{{coverage.last.id}}</code>
+          <span>{{ label(coverage.last.status) }} · {{ formatAPITime(coverage.last.started) }} · {{ coverage.last.duration_ms }} ms</span>
+          <p v-if="coverage.last.gaps.length">{{ t('ddi.backupGaps') }} · {{ coverage.last.gaps.map(label).join(' · ') }}</p>
+          <code>{{ coverage.last.id }}</code>
         </div>
-        <span v-else>{{t('ddi.backupNone')}}</span>
-        <TButton v-if="perm.canWrite('backup')" theme="primary" :loading="running" @click="rehearse">{{t('ddi.backupRehearse')}}</TButton>
+        <span v-else>{{ t('ddi.backupNone') }}</span>
+        <TButton v-if="perm.canWrite('backup')" theme="primary" :loading="running" @click="rehearse">{{ t('ddi.backupRehearse') }}</TButton>
       </template>
     </section>
   </TDrawer>

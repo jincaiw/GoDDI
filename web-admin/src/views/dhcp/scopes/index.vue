@@ -197,12 +197,12 @@ function confirmDelete(id: string, label?: string) {
         <h2>{{ t('dhcp.scopes.title') }}</h2>
       </div>
       <TSpace break-line>
-      <TButton variant="outline" @click="showAlerts=true">{{t('ddi.poolAlerts')}}</TButton>
-      <TButton v-if="perm.canWrite('dhcp')" theme="primary" @click="openCreateScope">
-        <template #icon><TIcon name="add" /></template>
-        {{ t('dhcp.scopes.createScope') }}
-      </TButton>
-    </TSpace>
+        <TButton variant="outline" @click="showAlerts=true">{{ t('ddi.poolAlerts') }}</TButton>
+        <TButton v-if="perm.canWrite('dhcp')" theme="primary" @click="openCreateScope">
+          <template #icon><TIcon name="add" /></template>
+          {{ t('dhcp.scopes.createScope') }}
+        </TButton>
+      </TSpace>
     </TCard>
     <PoolIncidents v-model:visible="showAlerts" />
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listDHCPScopes" />

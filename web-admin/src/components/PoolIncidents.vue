@@ -33,30 +33,32 @@ async function load(){
 }
 watch(visible,value=>{if(value)void load();});
 </script>
+
 <template>
   <TDrawer v-model:visible="visible" :footer="false" :header="t('ddi.poolAlerts')" size="min(620px,100vw)">
-    <TButton :loading="loading" variant="outline" @click="load">{{t('common.refresh')}}</TButton>
+    <TButton :loading="loading" variant="outline" @click="load">{{ t('common.refresh') }}</TButton>
     <TAlert v-if="error" theme="error" :message="t('common.failed')" />
     <template v-if="report">
       <TAlert v-if="!report.limits" theme="info" :message="t('ddi.notMonitoring')" />
       <template v-else>
         <h4>{{ t('ddi.incidentThreshold',report.limits) }}</h4>
-        <p>{{t('ddi.observed')}} · {{formatAPITime(report.observed)}}</p>
+        <p>{{ t('ddi.observed') }} · {{ formatAPITime(report.observed) }}</p>
         <TAlert v-if="report.stale" theme="warning" :message="t('ddi.sampleStale')" />
-        <p>{{t('ddi.alertWindow')}}</p>
+        <p>{{ t('ddi.alertWindow') }}</p>
         <TEmpty v-if="!report.incidents.length&&!report.stale" :description="t('ddi.noIncident')" />
         <article v-for="item in report.incidents" :key="item.id">
-          <h4>{{item.name}} · {{item.scope_id}}</h4>
-          <p>{{t('ddi.triggered')}} {{formatAPITime(item.fired)}} · {{t('ddi.available')}} {{item.at_start}}</p>
-          <p v-if="item.recovered">{{t('ddi.recovered')}} {{formatAPITime(item.recovered)}} · {{t('ddi.available')}} {{item.at_end}}</p>
-          <TTag v-else theme="warning">{{t(item.stale?'ddi.sampleStale':'ddi.ongoing')}}</TTag>
+          <h4>{{ item.name }} · {{ item.scope_id }}</h4>
+          <p>{{ t('ddi.triggered') }} {{ formatAPITime(item.fired) }} · {{ t('ddi.available') }} {{ item.at_start }}</p>
+          <p v-if="item.recovered">{{ t('ddi.recovered') }} {{ formatAPITime(item.recovered) }} · {{ t('ddi.available') }} {{ item.at_end }}</p>
+          <TTag v-else theme="warning">{{ t(item.stale?'ddi.sampleStale':'ddi.ongoing') }}</TTag>
           <RouterLink :to="{path:'/logs/dhcp',query:{scope_id:item.scope_id}}">{{ t('logs.dhcp.title') }}</RouterLink>
         </article>
-        <p>{{t('ddi.deliveryState')}} · {{t('ddi.deliveryUnavailable')}}</p>
+        <p>{{ t('ddi.deliveryState') }} · {{ t('ddi.deliveryUnavailable') }}</p>
       </template>
     </template>
   </TDrawer>
 </template>
+
 <style scoped>
 article { border-block-start: 1px solid var(--td-component-border);padding-bottom:10px;overflow-wrap:anywhere; }
 p { color:var(--td-text-color-secondary); }

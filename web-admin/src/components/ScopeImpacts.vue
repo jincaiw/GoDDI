@@ -47,6 +47,7 @@ async function load() {
 }
 watch(() => props.scope, load, { immediate:true });
 </script>
+
 <template>
   <div class="drafts">
     <div class="intro">
@@ -56,25 +57,26 @@ watch(() => props.scope, load, { immediate:true });
     <TAlert v-if="failed" theme="error" :message="t('ddi.impactUnknown')" />
     <TEmpty v-else-if="!busy && !cuts.length" size="small" :description="t('ddi.noDraft')" />
     <article v-for="cut of cuts" :key="cut.id">
-      <h4>{{cut.id}} · v{{cut.version}}</h4>
-      <code>{{cut.digest}}</code>
+      <h4>{{ cut.id }} · v{{ cut.version }}</h4>
+      <code>{{ cut.digest }}</code>
       <TAlert v-if="!cut.report" theme="warning" :message="t('ddi.impactUnknown')" />
       <template v-else>
-        <p>{{cut.report.before}} → {{cut.report.after}}</p>
-        <p>{{t('ipam.detail.space')}} {{cut.report.space_id}} · {{formatAPITime(cut.report.at)}}</p>
+        <p>{{ cut.report.before }} → {{ cut.report.after }}</p>
+        <p>{{ t('ipam.detail.space') }} {{ cut.report.space_id }} · {{ formatAPITime(cut.report.at) }}</p>
         <TAlert :theme="cut.report.blocked ? 'warning' : 'success'" :message="t(cut.report.blocked ? 'ddi.impactStop' : 'ddi.impactClear')" />
-        <p>{{t('ddi.active')}} {{cut.report.active}} · {{t('ddi.offered')}} {{cut.report.offers}} · {{t('ddi.hold')}} {{cut.report.held}} · {{t('ipam.addresses.statusConflict')}} {{cut.report.quarantined}} · {{t('ipam.addresses.statusReserved')}} {{cut.report.reservations}}</p>
-        <p v-if="cut.report.truncated">{{t('ddi.impactMax')}}</p>
+        <p>{{ t('ddi.active') }} {{ cut.report.active }} · {{ t('ddi.offered') }} {{ cut.report.offers }} · {{ t('ddi.hold') }} {{ cut.report.held }} · {{ t('ipam.addresses.statusConflict') }} {{ cut.report.quarantined }} · {{ t('ipam.addresses.statusReserved') }} {{ cut.report.reservations }}</p>
+        <p v-if="cut.report.truncated">{{ t('ddi.impactMax') }}</p>
         <ul>
           <li v-for="obj in cut.report.objects" :key="obj.kind+obj.id">
-            <strong>{{obj.ip}}</strong> · {{t(kinds[obj.kind])}} · {{t(reasons[obj.reason])}}
-            <div>{{obj.id}}</div>
+            <strong>{{ obj.ip }}</strong> · {{ t(kinds[obj.kind]) }} · {{ t(reasons[obj.reason]) }}
+            <div>{{ obj.id }}</div>
           </li>
         </ul>
       </template>
     </article>
   </div>
 </template>
+
 <style scoped>
 .drafts { overflow-wrap: anywhere; }
 .intro { display:flex; align-items:center; justify-content:space-between; gap:16px; }

@@ -167,11 +167,11 @@ onMounted(loadScopes);
         <h2>{{ t('dhcp.reservations.title') }}</h2>
       </div>
       <TSpace size="small">
-      <TButton v-if="perm.canWrite('dhcp')" theme="primary" @click="openCreate">
-        <template #icon><TIcon name="add" /></template>
-        {{ t('dhcp.reservations.createReservation') }}
-      </TButton>
-      <MigrationWizard initial="reservations" @applied="tableRef?.reload()" />
+        <TButton v-if="perm.canWrite('dhcp')" theme="primary" @click="openCreate">
+          <template #icon><TIcon name="add" /></template>
+          {{ t('dhcp.reservations.createReservation') }}
+        </TButton>
+        <MigrationWizard initial="reservations" @applied="tableRef?.reload()" />
       </TSpace>
     </TCard>
 
