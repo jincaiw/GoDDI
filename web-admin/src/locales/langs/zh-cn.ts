@@ -1,5 +1,16 @@
 const local: App.I18n.Schema = {
   ddi: {
+    poolAlerts: "地址池告警",
+    incidentThreshold: "剩余少于 {free} 个地址并持续 {seconds} 秒时触发",
+    triggered: "触发时间",
+    recovered: "恢复时间",
+    ongoing: "持续中",
+    sampleStale: "采样已中断，请核实当前状态。",
+    notMonitoring: "本机没有运行地址池监控。",
+    noIncident: "没有低余量告警记录",
+    deliveryState: "通知回执",
+    deliveryUnavailable: "未验证。请在 Alertmanager 中核对每条告警的投递回执。",
+    alertWindow: "显示全部未恢复告警和最近 50 条已恢复告警。",
     branch: "分支网段预览",
     readOnlyPlan: "此预览不会创建资源。核对各项后，可继续使用各模块的独立操作。",
     site: "站点",

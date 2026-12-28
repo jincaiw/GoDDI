@@ -7,7 +7,7 @@ GoDDI 存在多个**相互独立**的迁移集合，分属不同 SQLite 数据�
 | 目录 | 目标库 | 驱动/机制 | 编号范围 | 说明 |
 |---|---|---|---|---|
 | `migrations/` | 控制面主库（`goddi.db`） | goose（`assets.go` 嵌入 `migrations/*.sql`，`DB.RunMigrationsFS`） | 001–071（连续） | 权威业务库：auth/dns/dhcp/ipam/system/facts/config-repl |
-| `internal/dataplane/migrations/` | 数据面库（`dnsdata.db`） | 独立 `//go:embed migrations/*.sql`（`internal/dataplane/store.go`） | 001–030（连续） | 只读数据面/复制消费侧所用表 |
+| `internal/dataplane/migrations/` | 数据面库（`dnsdata.db`） | 独立 `//go:embed migrations/*.sql`（`internal/dataplane/store.go`） | 001–031（连续） | 只读数据面/复制消费侧所用表 |
 | `internal/enterprise/ipamstore/migrations/` | 企业 IPAM 参考库 | 独立 embed + 摘要校验（`internal/enterprise/ipamstore/store.go`） | 001–002 | **参考/候选**，非生产 DDL，不得直接应用于生产库 |
 
 ## 已移除

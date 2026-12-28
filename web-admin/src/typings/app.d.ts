@@ -357,6 +357,17 @@ declare namespace App {
       };
     };
     ddi: {
+      poolAlerts: string;
+      incidentThreshold: string;
+      triggered: string;
+      recovered: string;
+      ongoing: string;
+      sampleStale: string;
+      notMonitoring: string;
+      noIncident: string;
+      deliveryState: string;
+      deliveryUnavailable: string;
+      alertWindow: string;
       branch: string;
       readOnlyPlan: string;
       site: string;

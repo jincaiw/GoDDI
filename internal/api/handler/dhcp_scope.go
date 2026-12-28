@@ -14,6 +14,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/configver"
 	dhcpinternal "github.com/jincaiw/GoDDI/internal/dhcp"
+	"github.com/jincaiw/GoDDI/internal/dhcp/capacity"
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dhcp/option"
 	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
@@ -30,7 +31,8 @@ var dhcpInitOnce sync.Once
 
 // DHCPServiceContainer holds references to all DHCP service components.
 type DHCPServiceContainer struct {
-	DB *sql.DB
+	PoolMonitor *capacity.Monitor
+	DB          *sql.DB
 	// LogDB is the database the DHCP event logger writes to. It is the data
 	// plane's lease store, not the control plane: the request path logs there,
 	// so a query against the control database reads a table that was never
@@ -64,6 +66,20 @@ func InitDHCPServices(svc *DHCPServiceContainer) {
 }
 
 // --- Scope Handlers ---
+
+func PoolIncidents(w http.ResponseWriter, r *http.Request) {
+	if DHCPServices == nil || DHCPServices.PoolMonitor == nil {
+		response.OK(w, map[string]any{"stale": true, "incidents": []capacity.Incident{}})
+		return
+	}
+	out, err := DHCPServices.PoolMonitor.Read(r.Context())
+	if err != nil {
+		response.InternalErrorWithLog(w, "cannot read pool incidents", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	response.OK(w, out)
+}
 
 // ListDHCPScopes lists DHCP scopes with pagination.
 func ListDHCPScopes(w http.ResponseWriter, r *http.Request) {

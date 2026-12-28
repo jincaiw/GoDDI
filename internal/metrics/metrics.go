@@ -133,6 +133,9 @@ var (
 		Name: "goddi_dhcp_available_addresses", Help: "Remaining addresses in the dynamic allocation range.",
 	}, []string{"scope"})
 
+	DHCPPoolIncident = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "goddi_dhcp_pool_incident", Help: "Low-free-address incident confirmed by the serving plane. Remains 1 through failed samples.",
+	}, []string{"scope"})
 	DHCPScopeUsageRatio = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "goddi_dhcp_scope_usage_ratio",
 		Help: "DHCP scope address usage ratio (0.0-1.0).",
@@ -897,6 +900,7 @@ func InitMetrics() {
 			DHCPLeasesActive,
 			DHCPScopeUsageRatio,
 			DHCPAvailableAddresses,
+			DHCPPoolIncident,
 			DHCPActiveBindings,
 			DHCPScopeUtilizationScrapeError,
 			DHCPScopeUtilizationLastSuccessTimestampSeconds,

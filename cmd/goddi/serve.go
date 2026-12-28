@@ -31,6 +31,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/dataplane"
 	dhcpinternal "github.com/jincaiw/GoDDI/internal/dhcp"
+	"github.com/jincaiw/GoDDI/internal/dhcp/capacity"
 	"github.com/jincaiw/GoDDI/internal/dhcp/ha"
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dhcp/option"
@@ -1004,6 +1005,14 @@ func runServer(configPath string) error {
 	//
 	// When this process is the data plane too, the console is given the
 	// authoritative store and nothing changes for the operator.
+	var poolMonitor *capacity.Monitor
+	if dhcpStore != nil && dhcpSrv != nil {
+		limits, err := capacity.ParseLimits(os.Getenv("GODDI_DHCP_LOW_FREE"), os.Getenv("GODDI_DHCP_LOW_SECONDS"))
+		if err != nil {
+			return err
+		}
+		poolMonitor = capacity.New(dhcpStore.DB, limits)
+	}
 	if controlPlane {
 		leaseMgrDB, logDB, leaseViewIsReplica := db.DB, db.DB, true
 		if dhcpStore != nil && dhcpStore.DB != nil {
@@ -1019,6 +1028,7 @@ func runServer(configPath string) error {
 		}
 		handler.InitDHCPServices(&handler.DHCPServiceContainer{
 			ActiveLeaseDB:    activeLeaseDB,
+			PoolMonitor:      poolMonitor,
 			DB:               db.DB,
 			LogDB:            logDB,
 			ScopeMgr:         scope.NewManager(db.DB),
@@ -1976,6 +1986,11 @@ func runServer(configPath string) error {
 		}
 	}
 
+	if poolMonitor != nil && dhcpStartErr == nil {
+		done := make(chan struct{})
+		go func() { defer close(done); poolMonitor.Run(backgroundCtx) }()
+		defer func() { backgroundCancel(); <-done }()
+	}
 	// Start DHCPv6 lab listener if enabled. It binds the standard port 547 on
 	// the explicit interfaces; no host network or production v6 is touched.
 	if dhcp6Srv != nil {

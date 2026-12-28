@@ -407,6 +407,7 @@ var routeDocs = []apiRouteDoc{
 	{"/ipam/addresses", "GET", "IPAM", "地址列表", true, nil},
 	{"/ddi/branch-options", "GET", "DDI", "列出开通模板可选的站点、空间、VLAN 和视图", true, nil},
 	{"/ddi/branch-plan", "POST", "DDI", "只读预览分支模板并核对摘要", true, nil},
+	{"/dhcp/pool-incidents", "GET", "DDI", "查询运行节点的低余量告警与恢复时间", true, nil},
 	{"/ddi/draft-impact", "GET", "DDI", "查看指定作用域的待发布草案影响", true, nil},
 	{"/ipam/addresses/history", "GET", "IPAM", "按时间读取地址规划、租约事件和已授权的 DNS 变更", true, nil},
 	{"/ipam/addresses/view", "GET", "IPAM", "统一 IP 详情（地址 + DNS + DHCP + 占位）", true, nil},

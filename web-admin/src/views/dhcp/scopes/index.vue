@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PoolIncidents from '@/components/PoolIncidents.vue';
 import ScopeImpacts from '@/components/ScopeImpacts.vue';
 import {formatAPITime} from '@/utils/datetime';
 import { namedDeleteBody } from '@/utils/confirm';
@@ -25,6 +26,7 @@ const perm = usePermission();
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
 const formRef = ref<FormInstanceFunctions | null>(null);
+const showAlerts=ref(false);
 const impactScope=ref('');
 const showDialog = ref(false);
 const submitting = ref(false);
@@ -194,12 +196,15 @@ function confirmDelete(id: string, label?: string) {
       <div class="td-page-title">
         <h2>{{ t('dhcp.scopes.title') }}</h2>
       </div>
+      <TSpace break-line>
+      <TButton variant="outline" @click="showAlerts=true">{{t('ddi.poolAlerts')}}</TButton>
       <TButton v-if="perm.canWrite('dhcp')" theme="primary" @click="openCreateScope">
         <template #icon><TIcon name="add" /></template>
         {{ t('dhcp.scopes.createScope') }}
       </TButton>
+    </TSpace>
     </TCard>
-
+    <PoolIncidents v-model:visible="showAlerts" />
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listDHCPScopes" />
 
     <TDrawer :visible="Boolean(impactScope)" :header="t('ddi.impactScope')" size="min(660px,100vw)" :footer="false" @close="impactScope=''">

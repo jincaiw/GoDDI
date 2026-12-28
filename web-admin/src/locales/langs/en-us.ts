@@ -1,5 +1,16 @@
 const local: App.I18n.Schema = {
   ddi: {
+    poolAlerts: "Pool alerts",
+    incidentThreshold: "Fires below {free} free addresses for {seconds} seconds",
+    triggered: "Fired",
+    recovered: "Recovered",
+    ongoing: "Open",
+    sampleStale: "Sampling interrupted. Verify the current state.",
+    notMonitoring: "Pool monitoring is unavailable on this node.",
+    noIncident: "No low-capacity incidents",
+    deliveryState: "Delivery receipt",
+    deliveryUnavailable: "Unverified. Check Alertmanager for delivery receipts.",
+    alertWindow: "Showing all open incidents and the latest 50 resolved incidents.",
     branch: "Branch subnet preview",
     readOnlyPlan: "This preview creates no resources. Review each step before using the individual module actions.",
     site: "Site",
