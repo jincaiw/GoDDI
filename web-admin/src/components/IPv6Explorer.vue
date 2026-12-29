@@ -33,6 +33,9 @@ const bits = computed(() => {
 function number(value?: string) {
   return value === undefined ? '—' : BigInt(value).toLocaleString(locale.value);
 }
+function timestamp(value?: string) {
+  return formatAPITimeWithUTC(value, '—', true);
+}
 function label(value: string) {
   if (value === 'reserved') return t('ddi.v6Reserved');
   return ['active', 'offered', 'expired', 'released', 'conflict'].includes(value) ? dhcpLeaseStatusLabel(t, value) : t('ddi.unknown');
@@ -144,9 +147,18 @@ function close() {
         </div>
         <template v-if="bindings && ['lab', 'stopped'].includes(bindings.source)">
           <form class="query" @submit.prevent="load()">
-            <TInput v-model="filters.resource" :placeholder="t('ddi.v6Resource')" clearable />
-            <TInput v-model="filters.duid" :placeholder="t('ddi.v6DUID')" clearable />
-            <TInput v-model="filters.iaid" :placeholder="t('ddi.v6IAID')" clearable />
+            <label>
+              <span>{{ t('ddi.v6Resource') }}</span>
+              <TInput v-model="filters.resource" placeholder="2001:db8::/56" clearable />
+            </label>
+            <label>
+              <span>{{ t('ddi.v6DUID') }}</span>
+              <TInput v-model="filters.duid" placeholder="00:03:00:01:…" clearable />
+            </label>
+            <label>
+              <span>{{ t('ddi.v6IAID') }}</span>
+              <TInput v-model="filters.iaid" placeholder="0 – 4294967295" clearable />
+            </label>
             <TButton type="submit" :loading="busy">{{ t('common.search') }}</TButton>
           </form>
           <template v-if="!failed && !busy">
@@ -165,9 +177,9 @@ function close() {
               <dl>
                 <dt>DUID</dt><dd><code>{{ item.duid }}</code></dd>
                 <dt>{{ t('ddi.v6Pool') }}</dt><dd>{{ item.pool_id ? item.scope_id + ' / ' + item.pool_id : t('ddi.v6Legacy') }}</dd>
-                <dt>{{ t('ddi.v6Grant') }}</dt><dd>{{ formatAPITimeWithUTC(item.since) }}</dd>
-                <dt>{{ t('ddi.v6Valid') }}</dt><dd>{{ formatAPITimeWithUTC(item.valid_end) }}</dd>
-                <dt>{{ t('ddi.v6Updated') }}</dt><dd>{{ formatAPITimeWithUTC(item.changed) }} · {{ t('ddi.v6Generation', { number: item.generation }) }}</dd>
+                <dt>{{ t('ddi.v6Grant') }}</dt><dd>{{ timestamp(item.since) }}</dd>
+                <dt>{{ t('ddi.v6Valid') }}</dt><dd>{{ timestamp(item.valid_end) }}</dd>
+                <dt>{{ t('ddi.v6Updated') }}</dt><dd>{{ timestamp(item.changed) }} · {{ t('ddi.v6Generation', { number: item.generation }) }}</dd>
               </dl>
             </details>
             <TPagination
@@ -210,9 +222,13 @@ h4 { font-size: 14px; }
 .metrics strong { display: block; font-size: 21px; line-height: 1.45; font-variant-numeric: tabular-nums; color: var(--td-text-color-primary); }
 .metrics div:first-child strong { color: var(--td-brand-color); }
 .query, .entry summary { display: grid; grid-template-columns: 2fr 1.8fr 1.2fr auto; gap: 10px; align-items: center; }
+.query { align-items: end; }
+.query label { min-width: 0; }
+.query label span { display: block; margin-bottom: 5px; color: var(--td-text-color-secondary); font-size: 13px; }
 .entry summary { grid-template-columns: auto 2fr 1fr auto; }
+.entry summary :deep(.t-tag) { justify-self: start; }
 .entry { border-bottom: 1px solid var(--td-component-stroke); padding-bottom: 12px; }
-dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 22px; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 22px; margin: 10px 0 0; }
 .support { padding-top: 12px; border-top: 1px solid var(--td-component-stroke); }
 .support summary { font-weight: 600; margin-bottom: 10px; }
 .support p + p { margin-top: 6px; }
