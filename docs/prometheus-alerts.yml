@@ -114,6 +114,8 @@ groups:
       # and scope; receive resolved notifications with send_resolved: true.
       - alert: GoDDIDHCPScopeLowFree
         expr: goddi_dhcp_pool_incident == 1
+        # Confirm the durable incident across evaluations before notifying.
+        for: 1m
         labels:
           severity: warning
         annotations:
