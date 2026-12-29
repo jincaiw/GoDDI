@@ -178,3 +178,50 @@ func TestRecordBatchRechecksACLAndSerial(t *testing.T) {
 		t.Fatal(hist, err)
 	}
 }
+
+func TestMappedImportClaimsOnlyUnmodifiedEmptySlots(t *testing.T) {
+	m := importer(t)
+	ctx := t.Context()
+	if _, err := m.DB.Exec(`INSERT INTO ipam_addresses(id,subnet_id,space_id,ip_address,status) VALUES('slot','n1','a','192.0.2.31','available')`); err != nil {
+		t.Fatal(err)
+	}
+	in := ImportInput{Action: "review", Defaults: map[string]string{"space_id": "a", "subnet_id": "n1"}, Mapping: map[string]string{"ip_address": "IP", "hostname": "Name"}, CSV: "IP,Name\n192.0.2.31,printer-33\n"}
+	preview, err := m.Run(ctx, "addresses", in)
+	if err != nil || preview.Created != 1 || preview.Conflicts != 0 {
+		t.Fatal(preview, err)
+	}
+	check := func(status, name string) {
+		t.Helper()
+		var actual, host string
+		if err := m.DB.QueryRow("SELECT status,coalesce(hostname,'') FROM ipam_addresses WHERE id='slot'").Scan(&actual, &host); err != nil || actual != status || host != name {
+			t.Fatal(actual, host, err)
+		}
+	}
+	check("available", "")
+	for _, change := range []string{"owner='ops'", "observed_state='up'", "mac_address='02:00:00:00:00:01'", "dhcp_lease_id='lease'", "last_seen=datetime('now')", "description='keep'"} {
+		if _, err = m.DB.Exec("UPDATE ipam_addresses SET " + change + " WHERE id='slot'"); err != nil {
+			t.Fatal(change, err)
+		}
+		review, err := m.Run(ctx, "addresses", in)
+		if err != nil || review.Conflicts != 1 || review.Created != 0 {
+			t.Fatal(change, review, err)
+		}
+		stale := in
+		stale.Action, stale.Digest = "commit", preview.Digest
+		if _, err = m.Run(ctx, "addresses", stale); !errors.Is(err, ErrStale) {
+			t.Fatal("modified placeholder accepted", change, err)
+		}
+		check("available", "")
+		if _, err = m.DB.Exec("UPDATE ipam_addresses SET owner=null,observed_state='unknown',mac_address=null,dhcp_lease_id=null,last_seen=null,description=null WHERE id='slot'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in.Action, in.Digest = "commit", preview.Digest
+	got, err := m.Run(ctx, "addresses", in)
+	if err != nil || !got.Applied || got.Receipt.Steps[0].Resource != "slot" {
+		t.Fatal(got, err)
+	}
+	check("used", "printer-33")
+	importCount(t, m, "ipam_addresses", 1)
+	importCount(t, m, "ipam_history", 1)
+}

@@ -107,20 +107,21 @@ func (b *batch) address(v values, r *ImportRow, s *UndoStep) error {
  coalesce(hostname,'')=? AND coalesce(owner,'')=? AND coalesce(device,'')=? AND coalesce(location,'')=? AND coalesce(description,'')=?
  FROM ipam_addresses WHERE space_id=? AND ip_address=?`, sub, status, v["hostname"], v["owner"], v["device"], v["location"], v["description"], space, ip).Scan(&id, &existingMAC, &same)
 	if err == nil {
-		if !same || existingMAC != mac && (mac == "" || canonicalMAC(existingMAC) != mac) {
-			return r.reject("ip_address", "exists")
-		}
 		b.stamps = append(b.stamps, id)
-		r.Action = "unchanged"
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+		if same && (existingMAC == mac || mac != "" && canonicalMAC(existingMAC) == mac) {
+			r.Action = "unchanged"
+			return nil
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	s.Parent, s.Undo = sub, "release"
 	s.Resource, err = address.NewManager(b.DB).ImportNewTx(b.tx, space, address.AllocateRequest{
 		Actor: b.User, Reason: "CSV " + b.id, SubnetID: sub, IPAddress: ip, MACAddress: mac, Status: status, Hostname: v["hostname"], Owner: v["owner"], Device: v["device"], Location: v["location"], Description: v["description"],
 	})
+	if errors.Is(err, address.ErrAddressTaken) {
+		return r.reject("ip_address", "exists")
+	}
 	return err
 }
 
