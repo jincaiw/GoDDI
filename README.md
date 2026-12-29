@@ -10,7 +10,7 @@ GoDDI is a compact, self-hosted DDI management platform that combines authoritat
 - DHCP scopes, reservations, options, leases, and activity logs
 - IPAM spaces, subnets, addresses, allocation status, and import/export
 - Users, roles, groups, permissions, API tokens, TOTP, sessions, and audit logs
-- DNS/DHCP/IPAM and policy backup and restore, system settings, health checks, and Prometheus metrics
+- Configuration snapshots with coverage checks and isolated recovery rehearsals, health checks and Prometheus metrics
 - Responsive Vue 3 console with English and Simplified Chinese
 - SQLite with WAL mode for a low-operations single-node deployment
 
@@ -22,14 +22,24 @@ GoDDI is a compact, self-hosted DDI management platform that combines authoritat
 
 ![Backup management](docs/images/backup.png)
 
-## Version 0.25.1 Scope
+## Release and source scope
 
-GoDDI v0.25.1 is a self-hosted DDI platform backed by SQLite/WAL. Its admin console has been rebuilt on the TDesign Vue Next Starter theme, replacing the earlier Naive UI frontend while keeping every route, API call and business flow available; it also keeps the v0.24.x security and quality updates and the supported Alpine runtime base for Docker deployments. Its production boundaries remain explicit:
+The download below is **v0.28.0**. The following changes are in the source tree after that release.
 
-- **Implemented:** authoritative and recursive DNS, DHCP processing, IPAM, configuration revisions, backup/restore, metrics, the web console, and DoT/DoH/DoQ listener configuration. Real DoT/DoH/DoQ client handshakes still require deployment validation.
-- **Experimental/incomplete:** DHCP HA is not certified as GA. DNSSEC signing (RRSIG/DNSKEY) and NSEC/NSEC3 denial-of-existence are implemented and tested; serving a complete public chain and DS management still require deployment validation.
-- **Reserved APIs (`501 Not Implemented`):** SSO, general multi-node cluster coordination, and the application extension runtime.
-- **external-validation-required:** real-secondary IXFR interoperability, multi-host fencing and network partitions, prolonged control database outage recovery, key and power-loss recovery, Prometheus alert delivery, and capacity/stability on target hardware. No RPO, RTO, or capacity target is claimed without those measurements.
+- Find an address by IP, name, MAC or lease ID. Pick its address space to open the right device. Inspect ownership at a point in time and follow links to permitted DNS and DHCP evidence.
+- Check allocatable IPAM capacity, active leases and occupied pool addresses separately. Review a lease before making a reservation. Inspect the affected ranges of a draft and preview a branch subnet without deploying it.
+- Map CSV columns, review conflicts, and confirm a batch of addresses, reservations or DNS records. Reconcile authorized inventory observations separately from address assignments.
+- See signing and local resolver validation separately. Review effective permissions, including zone access. Local accounts remain the default. Optional OIDC requires explicit identities and live group membership.
+- Inspect snapshot coverage and verify isolated restores. A configuration snapshot excludes live leases, host secrets and other runtime state. Check host prerequisites before attempting a managed operation.
+
+See [configuration](docs/CONFIG-REFERENCE.md), [current status](docs/STATUS.md) and [verification evidence](docs/audit/IMPLEMENTATION-STATUS.md).
+
+### Deployment limits
+
+- DHCPv6 IA_NA and IA_PD are for isolated lab use. Relay, dynamic DNS and failover require separate validation. DHCP HA and cross-host fencing still require target deployment testing.
+- The legacy SSO administration endpoints, general cluster management and the application extension runtime retain their reserved API responses. Optional OIDC sign-in uses a separate endpoint.
+- Pairing, takeover, recovery, restore, upgrade and delivery require a trusted host service. An accepted request alone does not establish completion. Verify real notification receipts, upstream identity services, secondary DNS interoperability, DNSSEC delegation and encrypted DNS handshakes in your deployment.
+- Size your installation on target hardware. Recovery time, recovery point and sustained capacity depend on deployment evidence.
 
 The built-in management TLS listener is available but disabled by default. Enable it or place GoDDI behind an HTTPS reverse proxy before sending credentials over a shared network.
 
@@ -41,7 +51,7 @@ Download the release binary:
 
 ```bash
 curl -fL -o goddi \
-  https://github.com/jincaiw/GoDDI/releases/download/v0.25.1/goddi-v0.25.1-linux-amd64
+  https://github.com/jincaiw/GoDDI/releases/download/v0.28.0/goddi-v0.28.0-linux-amd64
 chmod +x goddi
 sudo install -m 0755 goddi /usr/local/bin/goddi
 ```

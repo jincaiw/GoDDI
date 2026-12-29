@@ -23,4 +23,3 @@ ALTER TABLE ipam_history DROP COLUMN plan_owner;
 DROP INDEX IF EXISTS idx_ddi_mac_search;
 DROP INDEX IF EXISTS idx_ddi_address_changes;
 DROP INDEX IF EXISTS idx_ddi_address_events;
-
