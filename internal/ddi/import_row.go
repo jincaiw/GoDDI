@@ -133,18 +133,9 @@ func (b *batch) bindOwner(commit bool) (func(), error) {
 		b.owner = b.tx
 		return func() {}, nil
 	}
-	live, err := b.Live.BeginTx(b.ctx, nil)
+	live, release, err := reservation.OpenLeaseSnapshot(b.ctx, b.Live, commit)
 	if err != nil {
 		return nil, ErrOwner
-	}
-	release := func() { _ = live.Rollback() }
-	if commit {
-		// SQLite obtains a write reservation even with a false predicate. No
-		// lease is mutated. The control transaction must commit before release.
-		if _, err = live.ExecContext(b.ctx, "UPDATE dhcp_leases SET id=id WHERE 0"); err != nil {
-			release()
-			return nil, ErrOwner
-		}
 	}
 	b.owner = live
 	return release, nil

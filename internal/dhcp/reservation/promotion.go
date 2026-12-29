@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,32 @@ func holdWriter(ctx context.Context, conn *sql.Conn) (func(), error) {
 	return func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }, nil
 }
 
+// OpenLeaseSnapshot pins a consistent lease view until the control decision
+// finishes. A commit also reserves the writer without executing any lease DML.
+// Take the control transaction first and release this view after its commit.
+// The lease transaction is always rolled back, including on HTTP cancellation.
+func OpenLeaseSnapshot(ctx context.Context, db *sql.DB, commit bool) (*sql.Conn, func(), error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	begin := "BEGIN"
+	if commit {
+		begin = "BEGIN IMMEDIATE"
+	}
+	if _, err = conn.ExecContext(ctx, begin); err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
+	return conn, func() {
+		if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+			// Never return a connection with uncertain transaction state to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		_ = conn.Close()
+	}, nil
+}
+
 func (m *Manager) Promote(ctx context.Context, live *sql.DB, id, reviewed string) (*Promotion, error) {
 	if live == nil || id == "" {
 		return nil, ErrBindingChanged
@@ -69,18 +96,12 @@ func (m *Manager) Promote(ctx context.Context, live *sql.DB, id, reviewed string
 	}
 	current := control
 	if live != m.db {
-		current, err = live.Conn(ctx)
+		var release func()
+		current, release, err = OpenLeaseSnapshot(ctx, live, reviewed != "")
 		if err != nil {
 			return nil, err
 		}
-		defer current.Close()
-		if reviewed != "" {
-			unlock, err := holdWriter(ctx, current)
-			if err != nil {
-				return nil, err
-			}
-			defer unlock()
-		}
+		defer release()
 	}
 	p := &Promotion{State: "ready"}
 	l := &p.Lease

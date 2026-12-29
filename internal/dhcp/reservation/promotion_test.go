@@ -1,7 +1,9 @@
 package reservation
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -84,5 +86,52 @@ func TestPromoteLeasePinsIdentityAndIsIdempotent(t *testing.T) {
 	}
 	if _, err := m.Promote(t.Context(), live, "l", next.Digest); !errors.Is(err, ErrBindingChanged) {
 		t.Fatal(err)
+	}
+}
+
+func TestLeaseSnapshotReservesOnlyWhileCommitting(t *testing.T) {
+	db := identityTestDB(t)
+	db.SetMaxOpenConns(2)
+	ctx := t.Context()
+	other, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err = other.ExecContext(ctx, "PRAGMA busy_timeout=1"); err != nil {
+		t.Fatal(err)
+	}
+	canWrite := func(want bool) {
+		t.Helper()
+		_, err := other.ExecContext(ctx, "BEGIN IMMEDIATE")
+		if err == nil {
+			if _, err := other.ExecContext(ctx, "ROLLBACK"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if (err == nil) != want || err != nil && !strings.Contains(err.Error(), "locked") {
+			t.Fatalf("expected writer available=%v, got %v", want, err)
+		}
+	}
+	for _, commit := range []bool{false, true} {
+		func() {
+			request, cancel := context.WithCancel(ctx)
+			defer cancel()
+			view, release, err := OpenLeaseSnapshot(request, db, commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			var rows int
+			if err := view.QueryRowContext(request, "SELECT count(*) FROM dhcp_leases").Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			canWrite(!commit)
+			cancel()
+		}()
+		canWrite(true)
+		if inUse := db.Stats().InUse; inUse != 1 {
+			t.Fatalf("unreleased owner connection: %d in use", inUse)
+		}
 	}
 }
