@@ -524,6 +524,31 @@ func (m *Manager) GetHeldLeaseByIP(ip string) (*Lease, error) {
 	return l, nil
 }
 
+// CountActive counts current IPv4 bindings. It does not fetch a page of lease
+// details just to compute a dashboard or diagnostic number.
+func (m *Manager) CountActive(scopeID string) (int64, error) {
+	where := "WHERE status = 'active'"
+	var args []any
+	if scopeID != "" {
+		where += " AND scope_id = ?"
+		args = append(args, scopeID)
+	}
+	return m.countLive(where, args)
+}
+
+func (m *Manager) countLive(where string, args []any) (int64, error) {
+	q := `SELECT COUNT(*) FILTER(WHERE live), COUNT(*)-COUNT(live)
+ FROM (SELECT ` + leasepolicy.LiveSQL + ` AS live FROM dhcp_leases ` + where + ")"
+	var total, unknown int64
+	if err := m.db.QueryRow(q, args...).Scan(&total, &unknown); err != nil {
+		return 0, err
+	}
+	if unknown != 0 {
+		return 0, leasepolicy.ErrInvalidLeaseTime
+	}
+	return total, nil
+}
+
 // ListLeases lists leases with filtering and pagination.
 func (m *Manager) ListLeases(filter LeaseFilter) ([]Lease, int64, error) {
 	var conditions []string
@@ -569,9 +594,19 @@ func (m *Manager) ListLeases(filter LeaseFilter) ([]Lease, int64, error) {
 	}
 
 	var total int64
-	countSQL := "SELECT COUNT(*) FROM dhcp_leases " + whereClause
-	if err := m.db.QueryRow(countSQL, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	if filter.Status == LeaseStatusActive {
+		// The active drill-down must agree with CountActive even between sweeps.
+		var err error
+		total, err = m.countLive(whereClause, args)
+		if err != nil {
+			return nil, 0, err
+		}
+		whereClause += " AND " + leasepolicy.LiveSQL
+	} else {
+		countSQL := "SELECT COUNT(*) FROM dhcp_leases " + whereClause
+		if err := m.db.QueryRow(countSQL, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	page := filter.Page

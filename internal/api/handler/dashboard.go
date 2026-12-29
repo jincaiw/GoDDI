@@ -3,7 +3,6 @@ package handler
 import (
 	"database/sql"
 	"github.com/jincaiw/GoDDI/internal/auth"
-	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/rbac"
 	"net/http"
 	"sync"
@@ -65,8 +64,7 @@ func GetDashboard(mgr *rbac.RBACManager) http.HandlerFunc {
 				return low, nil
 			}
 			access.CountActive = func() (int64, error) {
-				_, count, err := DHCPServices.LeaseMgr.ListLeases(lease.LeaseFilter{Status: lease.LeaseStatusActive, PageSize: 1})
-				return count, err
+				return DHCPServices.LeaseMgr.CountActive("")
 			}
 		}
 		metrics.DashboardDataHandler(SystemServices.DB, SystemServices.Version, access)(w, r)

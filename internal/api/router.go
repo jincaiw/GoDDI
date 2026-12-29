@@ -20,7 +20,6 @@ import (
 	"github.com/jincaiw/GoDDI/internal/configdraft"
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
-	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 	"github.com/jincaiw/GoDDI/internal/federation"
 	"github.com/jincaiw/GoDDI/internal/license"
 	"github.com/jincaiw/GoDDI/internal/metrics"
@@ -729,13 +728,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	v2handler.SetImpactProvider(nil)
 	if svc := handler.DHCPServices; svc != nil && !svc.LeasesAreReplica && svc.ActiveLeaseDB != nil {
 		v2handler.SetImpactProvider(func() (v2handler.ImpactCounts, error) {
-			var counts v2handler.ImpactCounts
-			err := svc.ActiveLeaseDB.QueryRow(`SELECT
-        (SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active' AND `+leasepolicy.PossiblyLiveSQL+`),
-				(SELECT COUNT(*) FROM resource_hold),
-				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict' AND `+leasepolicy.PossiblyLiveSQL+`)`).
-				Scan(&counts.ActiveLeases, &counts.Held, &counts.Quarantined)
-			return counts, err
+			return v2handler.LeaseImpact(svc.ActiveLeaseDB)
 		})
 	}
 	v2handler.SetSessionDeps(jwtMgr.CSRFKey(), sessMgr)
@@ -963,7 +956,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/system/notification-test", v2handler.ControlOperation("system/notification-test", "routeId", cfg.ClusterCoord.Enabled, clusterCoordinator))
 			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/fence-evidence", v2handler.ControlOperation("cluster/fence-evidence", "expectedEpoch nodeId kind artifactRef", cfg.ClusterCoord.Enabled, clusterCoordinator))
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/license/status", v2handler.GetLicenseStatus)
-			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/overview", v2handler.GetOverview)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/overview", v2handler.GetOverview(rbacMgr))
 			r.Route("/security", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
 					v2handler.RecentMFA(db.DB, 5*time.Minute)).Post("/users", v2handler.CreateSecurityUser)

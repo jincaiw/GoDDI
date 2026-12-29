@@ -193,12 +193,21 @@ func TestScopeUsageDistinguishesExpiredButNotYetSweptBindings(t *testing.T) {
 		if _, err := store.Exec("UPDATE dhcp_leases SET lease_end=? WHERE id='a'", end); err != nil {
 			t.Fatal(err)
 		}
-		got, err := NewManager(store.DB).ScopeUtilization()
+		m := NewManager(store.DB)
+		got, err := m.ScopeUtilization()
+		total, countErr := m.CountActive("")
+		list, n, filterErr := m.ListLeases(LeaseFilter{Status: LeaseStatusActive, ScopeID: "s"})
 		if active < 0 {
+			if countErr == nil || filterErr == nil {
+				t.Fatalf("unreadable expiry returned active count or filtered rows: %v %v", countErr, filterErr)
+			}
 			if err == nil {
 				t.Fatalf("unreadable lease must not report zero: %+v", got)
 			}
 			return
+		}
+		if countErr != nil || filterErr != nil || int(total) != active || int(n) != active || len(list) != active {
+			t.Fatalf("end %q total %d %v filter %d rows=%d %v", end, total, countErr, n, len(list), filterErr)
 		}
 		if err != nil || len(got) != 1 || got[0].Active != active || got[0].Held != 1 {
 			t.Fatalf("end %q got %+v %v", end, got, err)

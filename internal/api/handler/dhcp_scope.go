@@ -42,6 +42,8 @@ type DHCPServiceContainer struct {
 	// ActiveLeaseDB is present only for the local SQLite mutation owner.
 	// WAL projections and control-plane replicas cannot establish ownership.
 	ActiveLeaseDB *sql.DB
+	// IPv4Listening is set only after successful socket startup on the owner.
+	IPv4Listening *atomic.Bool
 	// nil when this process does not own an enabled DHCPv6 lab socket.
 	IPv6Listening *atomic.Bool
 	ScopeMgr      *scope.Manager

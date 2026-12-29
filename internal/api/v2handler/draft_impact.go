@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 )
 
 // DraftImpact is the v2 DraftImpact object. Every count is a canonical decimal
@@ -36,6 +37,25 @@ var (
 	impactMu       sync.RWMutex
 	impactProvider func() (ImpactCounts, error)
 )
+
+// LeaseImpact samples only the lease owner. An indeterminate expiry makes
+// this global context unknown, even if other rows have valid timestamps.
+func LeaseImpact(db *sql.DB) (ImpactCounts, error) {
+	var c ImpactCounts
+	var unknown int
+	err := db.QueryRow(`SELECT COUNT(*) FILTER(WHERE status='active' AND live),
+	  (SELECT COUNT(*) FROM resource_hold),
+	  COUNT(*) FILTER(WHERE status='conflict' AND live),COUNT(*)-COUNT(live)
+	  FROM (SELECT status,`+leasepolicy.LiveSQL+` AS live FROM dhcp_leases
+	    WHERE status IN ('active','conflict'))`).Scan(&c.ActiveLeases, &c.Held, &c.Quarantined, &unknown)
+	if err != nil {
+		return ImpactCounts{}, err
+	}
+	if unknown > 0 {
+		return ImpactCounts{}, leasepolicy.ErrInvalidLeaseTime
+	}
+	return c, nil
+}
 
 // SetImpactProvider installs the data-plane count source. A process without a
 // lease store leaves it nil, and the endpoint then refuses with 503 rather

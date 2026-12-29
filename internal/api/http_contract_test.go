@@ -35,6 +35,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -5193,6 +5194,8 @@ func countRows(t *testing.T, db *sql.DB, table string) (int, error) {
 // rather than a fabricated zero; diskFreeBytes is a real statfs reading.
 func TestRealHTTPM6EvidenceOverview(t *testing.T) {
 	srv, db, token := integrationServer(t)
+	installLiveImpactStore(t, db)
+	handler.DHCPServices.LeaseMgr = lease.NewManager(handler.DHCPServices.ActiveLeaseDB)
 	status, body := integrationGet(t, srv, token, "/api/v2/overview")
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", status, body)
@@ -5253,7 +5256,7 @@ func TestRealHTTPM6EvidenceOverview(t *testing.T) {
 	// An empty build reports zero active leases, not null: the store exists
 	// and holds no active lease, which is a different statement from "no store".
 	var active int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'`).
+	if err := handler.DHCPServices.ActiveLeaseDB.QueryRow(`SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'`).
 		Scan(&active); err != nil {
 		t.Fatal(err)
 	}
@@ -11880,6 +11883,58 @@ func TestControlRequiresRecentSession(t *testing.T) {
 			t.Errorf("%s status %d", path, resp.StatusCode)
 		}
 	}
+}
+
+func TestOverviewReadsCurrentLeaseOwnerAndPermissions(t *testing.T) {
+	srv, control, token := integrationServer(t)
+	installLiveImpactStore(t, control)
+	svc := handler.DHCPServices
+	svc.LeaseMgr = lease.NewManager(svc.ActiveLeaseDB)
+	svc.IPv4Listening = new(atomic.Bool)
+	check := func(want string, canBind bool) {
+		t.Helper()
+		status, body := integrationGet(t, srv, token, "/api/v2/overview")
+		var ov v2handler.Overview
+		if status != http.StatusOK || json.Unmarshal(body, &ov) != nil || ov.DNSReady || ov.DHCPCanBind != canBind || ov.HA.CanBind != canBind {
+			t.Fatalf("unexpected overview %d %s", status, body)
+		}
+		if want == "" && ov.ActiveLeases != nil || want != "" && (ov.ActiveLeases == nil || *ov.ActiveLeases != want) {
+			t.Fatalf("want active count %q (empty means unknown), got %s", want, body)
+		}
+	}
+	check("0", false)
+	_, err := svc.ActiveLeaseDB.Exec(`INSERT INTO dhcp_leases
+	(id,scope_id,ip_address,mac_address,lease_start,lease_end,status,last_seen) VALUES
+	('old','one','192.0.2.10','02:00:00:00:01:10',datetime('now','-2 hours'),datetime('now','-1 hour'),'active',datetime('now')),
+	('current','one','192.0.2.11','02:00:00:00:01:11',datetime('now'),datetime('now','+1 hour')||' +0000 UTC','active',datetime('now')),
+	('declined','one','192.0.2.12','02:00:00:00:01:12',datetime('now'),datetime('now','+1 hour'),'conflict',datetime('now'))`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.IPv4Listening.Store(true)
+	check("1", true)
+	c, err := v2handler.LeaseImpact(svc.ActiveLeaseDB)
+	if err != nil || c.ActiveLeases != 1 || c.Quarantined != 1 || c.Held != 0 {
+		t.Fatal(c, err)
+	}
+	if _, err = svc.ActiveLeaseDB.Exec("UPDATE dhcp_leases SET lease_end='unknown' WHERE id='old'"); err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
+	if _, err = v2handler.LeaseImpact(svc.ActiveLeaseDB); err == nil {
+		t.Fatal("reported impact despite unreadable lease")
+	}
+	if _, err = svc.ActiveLeaseDB.Exec("UPDATE dhcp_leases SET lease_end='0xffffffff' WHERE id='old'"); err != nil {
+		t.Fatal(err)
+	}
+	check("2", true)
+	svc.LeasesAreReplica = true
+	check("", false)
+	svc.LeasesAreReplica = false
+	if _, err = control.Exec("DELETE FROM role_permissions WHERE permission_id IN (SELECT id FROM permissions WHERE resource='dhcp' AND action='read')"); err != nil {
+		t.Fatal(err)
+	}
+	check("", true)
 }
 
 // Scope publication must check the actual lease and hold tables. A control

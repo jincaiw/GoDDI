@@ -892,6 +892,7 @@ func runServer(configPath string) error {
 	// before the client is told it may use the address. A DHCP-only process
 	// therefore holds no handle to a zone table it must not write to.
 	var dhcpSrv *dhcpserver.Server
+	var dhcpListening atomic.Bool
 	var walLeaseStore *lease.WALLeaseStore
 	if servesDHCP && !standsAside {
 		if cfg.DHCP.LeaseStore == "wal" {
@@ -1031,6 +1032,7 @@ func runServer(configPath string) error {
 		}
 		handler.InitDHCPServices(&handler.DHCPServiceContainer{
 			ActiveLeaseDB:    activeLeaseDB,
+			IPv4Listening:    &dhcpListening,
 			IPv6Listening:    dhcp6Listening,
 			PoolMonitor:      poolMonitor,
 			DB:               db.DB,
@@ -1990,6 +1992,9 @@ func runServer(configPath string) error {
 		if err := dhcpSrv.Start(context.Background()); err != nil {
 			dhcpStartFailed.Store(true)
 			slog.Error("failed to start DHCP server, running in degraded mode", "error", err)
+		} else {
+			dhcpListening.Store(true)
+			defer dhcpListening.Store(false)
 		}
 	}
 
@@ -2060,6 +2065,7 @@ func runServer(configPath string) error {
 	if dhcpSrv != nil {
 		slog.Info("shutting down DHCP server...")
 		ctx, cancel := newCtx()
+		dhcpListening.Store(false)
 		if err := dhcpSrv.Shutdown(ctx); err != nil {
 			slog.Error("DHCP server shutdown error", "error", err)
 		}
