@@ -15,18 +15,19 @@ import (
 
 // QueryLogEntry represents a DNS query log entry.
 type QueryLogEntry struct {
-	ID             string  `json:"id"`
-	ClientIP       string  `json:"client_ip"`
-	ClientPort     int     `json:"client_port"`
-	Protocol       string  `json:"protocol"`
-	QueryName      string  `json:"query_name"`
-	QueryType      string  `json:"query_type"`
-	ResponseCode   string  `json:"response_code"`
-	ResponseTimeMs float64 `json:"response_time_ms"`
-	Upstream       string  `json:"upstream"`
-	Cached         bool    `json:"cached"`
-	Blocked        bool    `json:"blocked"`
-	CreatedAt      string  `json:"created_at"`
+	ID                string  `json:"id"`
+	ClientIP          string  `json:"client_ip"`
+	ClientPort        int     `json:"client_port"`
+	Protocol          string  `json:"protocol"`
+	QueryName         string  `json:"query_name"`
+	QueryType         string  `json:"query_type"`
+	ResponseCode      string  `json:"response_code"`
+	ResponseTimeMs    float64 `json:"response_time_ms"`
+	ResponseTimeKnown bool    `json:"response_time_known"`
+	Upstream          string  `json:"upstream"`
+	Cached            bool    `json:"cached"`
+	Blocked           bool    `json:"blocked"`
+	CreatedAt         string  `json:"created_at"`
 }
 
 // QueryLogger handles async DNS query logging.
@@ -458,6 +459,12 @@ func queryLogRows(ctx context.Context, db *sql.DB, whereClause string, args []in
 			&e.CreatedAt); err != nil {
 			return nil, err
 		}
+		e.ClientPort = int(clientPort.Int64)
+		e.Protocol = protocol.String
+		e.ResponseCode = responseCode.String
+		e.ResponseTimeMs = responseTime.Float64
+		e.ResponseTimeKnown = responseTime.Valid
+		e.Upstream = upstream.String
 		if consumer != nil {
 			if err := consumer(e); err != nil {
 				return nil, err

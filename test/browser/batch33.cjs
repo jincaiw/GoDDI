@@ -57,6 +57,13 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
       });
       const [, response] = await Promise.all([action(), request]);
       assert.equal(response.status(), 200);
+      const { data } = await response.json();
+      assert(Array.isArray(data));
+      for (const row of data) {
+        if (filters.response_code) assert.equal(row.response_code, filters.response_code);
+        if (filters.blocked) assert.equal(row.blocked, true);
+        if (filters.event_type) assert.equal(row.event_type, filters.event_type);
+      }
       const url = new URL(response.url());
       const route = new URL(p.url());
       for (const field of [...Object.keys(filters), 'start_time', 'end_time']) {

@@ -158,3 +158,47 @@ func TestQueryLogsContextHonorsCanceledContext(t *testing.T) {
 		t.Fatal("expected canceled context error")
 	}
 }
+
+func TestLogPageAndStreamPreserveNullableDetails(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE dns_query_logs (
+		id TEXT, client_ip TEXT, client_port INTEGER, protocol TEXT, query_name TEXT,
+		query_type TEXT, response_code TEXT, response_time_ms REAL, upstream TEXT,
+		cached BOOLEAN, blocked BOOLEAN, created_at TEXT);
+		INSERT INTO dns_query_logs VALUES
+		('full','192.0.2.1',5353,'tcp','edge.example.test','A','SERVFAIL',3.14,'192.0.2.3:53',0,0,'2026-12-29 00:00:03'),
+		('partial','192.0.2.1',NULL,NULL,'edge.example.test','A',NULL,NULL,NULL,0,1,'2026-12-29 00:00:02'),
+		('local','192.0.2.1',1234,'udp','edge.example.test','A','NOERROR',0,NULL,1,0,'2026-12-29 00:00:01')`); err != nil {
+		t.Fatal(err)
+	}
+	page, more, err := QueryLogPageContext(t.Context(), db, QueryLogFilters{}, 1, 10)
+	if err != nil || more || len(page) != 3 {
+		t.Fatalf("log page: %+v, more=%t err=%v", page, more, err)
+	}
+	full, partial, local := page[0], page[1], page[2]
+	if full.ClientPort != 5353 || full.Protocol != "tcp" || full.ResponseCode != "SERVFAIL" ||
+		!full.ResponseTimeKnown || full.ResponseTimeMs != 3.14 || full.Upstream != "192.0.2.3:53" {
+		t.Fatalf("lost response details: %+v", full)
+	}
+	if partial.ResponseTimeKnown || partial.ClientPort != 0 || partial.Protocol != "" || partial.ResponseCode != "" || partial.Upstream != "" || !partial.Blocked {
+		t.Fatalf("unexpected values for missing details: %+v", partial)
+	}
+	if !local.ResponseTimeKnown || local.ResponseCode != "NOERROR" || local.ResponseTimeMs != 0 || !local.Cached || local.Upstream != "" {
+		t.Fatalf("local answer: %+v", local)
+	}
+	i := 0
+	err = StreamQueryLogsContext(t.Context(), db, QueryLogFilters{}, 10, func(entry QueryLogEntry) error {
+		if i >= len(page) || entry != page[i] {
+			t.Fatalf("stream disagrees with page at %d: %+v", i, entry)
+		}
+		i++
+		return nil
+	})
+	if err != nil || i != len(page) {
+		t.Fatalf("streamed %d rows: %v", i, err)
+	}
+}

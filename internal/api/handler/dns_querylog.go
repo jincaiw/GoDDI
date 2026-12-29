@@ -119,11 +119,14 @@ func ExportDNSQueryLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	err := dnsquerylog.StreamQueryLogsContext(ctx, DNSServices.DB, filters, maxExportRows, func(e dnsquerylog.QueryLogEntry) error {
 		clientIP, clientPort, queryName := policy.Redact(e.ClientIP, e.ClientPort, e.QueryName)
+		var elapsed string
+		if e.ResponseTimeKnown {
+			elapsed = strconv.FormatFloat(e.ResponseTimeMs, 'f', -1, 64)
+		}
 		if err := cw.Write(csvsafe.Fields([]string{
 			e.CreatedAt, clientIP, strconv.Itoa(clientPort), e.Protocol,
 			queryName, e.QueryType, e.ResponseCode,
-			strconv.FormatFloat(e.ResponseTimeMs, 'f', -1, 64),
-			e.Upstream,
+			elapsed, e.Upstream,
 			strconv.FormatBool(e.Cached),
 			strconv.FormatBool(e.Blocked),
 		})); err != nil {

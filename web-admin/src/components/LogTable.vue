@@ -109,17 +109,27 @@ async function fetcher(query: Record<string, unknown>) {
 </template>
 
 <style scoped>
+form { container-type: inline-size; }
 .fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px 16px;
 }
-label, .actions span {
+@container (min-width: 490px) {
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 740px) {
+  .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 1180px) {
+  .fields { grid-template-columns: repeat(4, minmax(0, 1fr)) repeat(2, minmax(230px, 1.3fr)); }
+}
+.fields > label, .actions > span {
   color: var(--td-text-color-secondary);
   font-size: 13px;
 }
-label { display: grid; min-width: 0; gap: 4px; }
-input {
+.fields > label { display: grid; min-width: 0; gap: 4px; }
+.fields input[type="datetime-local"] {
   min-width: 0;
   box-sizing: border-box;
   height: 32px;
@@ -130,6 +140,6 @@ input {
   padding: 0 8px;
 }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
-.actions span { margin-inline-start: auto; }
+.actions > span { margin-inline-start: auto; }
 .filters :deep(.t-alert) { margin-top: 12px; }
 </style>

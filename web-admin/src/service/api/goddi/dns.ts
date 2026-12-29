@@ -566,6 +566,7 @@ export interface DNSQueryLog {
   client_ip: string
   response_code: string
   response_time_ms: number
+  response_time_known?: boolean
   cached: boolean
   blocked: boolean
   upstream: string
