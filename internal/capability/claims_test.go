@@ -3,6 +3,7 @@ package capability
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -14,6 +15,16 @@ func TestReadmeCapabilityClaimsMatchReleaseBoundary(t *testing.T) {
 		t.Fatal("runtime.Caller failed")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../.."))
+	changes, err := os.ReadFile(filepath.Join(root, "CHANGELOG.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep both download links pinned to the most recent stable release.
+	match := regexp.MustCompile(`(?m)^## (v[0-9]+\.[0-9]+\.[0-9]+)(?:[ \t]|$)`).FindSubmatch(changes)
+	if len(match) != 2 {
+		t.Fatal("no versioned release in CHANGELOG.md")
+	}
+	release := string(match[1])
 	for _, name := range []string{"README.md", "README.zh-CN.md"} {
 		data, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
@@ -26,8 +37,8 @@ func TestReadmeCapabilityClaimsMatchReleaseBoundary(t *testing.T) {
 			}
 		}
 		for _, required := range []string{
-			"v0.25.1",
-			"releases/download/v0.25.1",
+			"**" + release + "**",
+			"https://github.com/jincaiw/GoDDI/releases/download/" + release + "/goddi-" + release + "-linux-amd64",
 			"DoT/DoH/DoQ",
 			"DNSSEC",
 			"501 Not Implemented",

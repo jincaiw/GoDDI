@@ -19,7 +19,7 @@
 | `server.tls.client_ca_file` | string / 空 | — | 开启 mTLS：要求客户端证书由该 CA 签发；浏览器部署无客户端证书时启用会锁死所有运维，默认关闭。设置时要求 `server.tls.enabled=true` |
 | `dns.listeners.*.address` / `enabled` / `cert_file` / `key_file` | — | — | DoT/DoH/DoQ 监听器配置，样例中已有部分；省略时使用默认值 |
 | `dataplane.lease_dsn` / `zone_dsn` | string / 空 | — | 空时落在 `<server.data_dir>/leases.db` 与 `dnsdata.db` |
-| `dhcp.lease_store` | `sqlite`/`wal`，默认 **`wal`** | `GODDI_DHCP_LEASE_STORE` | DHCP 租约热路径存储：`wal`（默认）用事件溯源 `WALLeaseStore`（WAL 持久 + 异步 SQLite 投影 + facts 由 WAL 派生）；设 `sqlite` 回退同步 `*lease.Manager`。HA 下应保持 primary=wal、standby 随 `standsAside` 不装配 |
+| `dhcp.lease_store` | `sqlite`/`wal`，示例选用 `wal`，未配置时为 `sqlite` | `GODDI_DHCP_LEASE_STORE` | DHCP 租约热路径存储：`wal` 用事件溯源 `WALLeaseStore`（WAL 持久 + 异步 SQLite 投影 + facts 由 WAL 派生）；设 `sqlite` 回退同步 `*lease.Manager`。HA 下应保持 primary=wal、standby 随 `standsAside` 不装配 |
 | `dhcp.lease_wal_path` | string / 空（=`<server.data_dir>/leases.wal`） | `GODDI_DHCP_LEASE_WAL_PATH` | `lease_store=wal` 时的 WAL 文件路径 |
 | `dhcp.require_ipam_projection` | bool / `false` | `GODDI_DHCP_REQUIRE_IPAM_PROJECTION` | D-09：为 true 时 DHCP 分配前要求 scope 子网在本地 `ipam_subnets` 投影中存在，否则拒绝（fail-closed）；默认 false 仅以缺口检测/就绪信号提示 |
 | `dhcp.facts_hash_chain_enabled` | bool / `false` | `GODDI_DHCP_FACTS_HASH_CHAIN_ENABLED` | D-03：为 true 时 DHCP 事实 outbox 在生产侧打哈希链戳（epoch/prev/payload/tip）；默认 false（写入不带链字段，行为不变） |
@@ -38,6 +38,12 @@
 | `cluster_coord.peers` | 字符串，默认空 | `GODDI_CLUSTER_COORD_PEERS` | 多成员时指定各对端的节点 ID 和基础 URL，使用逗号分隔 `id=URL` 对。 |
 | `cluster_coord.peer_token` | 字符串，默认空 | `GODDI_CLUSTER_COORD_PEER_TOKEN` | 对端验证共享密钥，仅通过受保护环境注入。 |
 
+### 地址池和租约归属
+
+有效租约只包含当前仍在有效期的活跃绑定。到期尚未清理的绑定仍占用池容量，直至地址分配器释放。无法解析到期时间时，相关地址继续受保护，统计标为未知。旧库中带数字时区的 Go 时间字符串按其偏移量读取，新复制的数据使用 RFC 3339 UTC 时间。
+
+租约转保留、CSV 导入保留和作用域草案直接影响核对要求本机拥有同步 SQLite 租约库。控制面副本和 WAL 异步投影只提供观察数据。导入要求同一作用域在控制面和租约服务都已启用，且网段和起止地址一致。切换存储方式前应先核对现有租约、持久化和复制状态。
+
 ### 本地地址池告警
 
 提供 DHCPv4 服务的节点每 30 秒采样一次。以下两项由 `serve` 直接读取，独立于第 6 节的 YAML 覆盖表。
@@ -50,6 +56,8 @@
 ### IPv6 实验环境
 
 `dhcp_v6.enabled` 默认关闭。仅在隔离网络使用，角色须为 `all` 或 `dhcp`，指定 `dhcp.lease_store: sqlite`、`dhcp_v6.lab_only: true` 和非空 `dhcp_v6.interfaces`。配置 WAL 时会拒绝启动该监听器。直连请求需要可唯一确定的作用域和不重叠的池。`dhcp_v6.trusted_relay_link_cidrs` 仅声明中继链路范围，当前启动路径不据此信任中继来源。中继部署、自动 AAAA 更新、RA、路由发布和 HA 需另行验证。
+
+每个租约库首次启动实验监听器时生成独立的 DUID-UUID，保存在 `dataplane_meta` 的 `dhcpv6_server_uuid`。同库重启沿用原标识。已存标识损坏时启动失败。恢复现有服务需保留这个标识，独立部署应使用独立租约库。
 
 即使不启用监听器，也可从 IPAM 的子网页查看前缀树。控制台明确区分仅扣除 IPAM 占用、另扣配置池、再扣本机在线绑定三种口径。候选子前缀只读，未采集到的绑定不能按零计算。
 

@@ -37,8 +37,10 @@ See [configuration](docs/CONFIG-REFERENCE.md), [current status](docs/STATUS.md) 
 ### Deployment limits
 
 - DHCPv6 IA_NA and IA_PD are for isolated lab use. Relay, dynamic DNS and failover require separate validation. DHCP HA and cross-host fencing still require target deployment testing.
-- The legacy SSO administration endpoints, general cluster management and the application extension runtime retain their reserved API responses. Optional OIDC sign-in uses a separate endpoint.
+- The legacy SSO administration endpoints, general cluster management and the application extension runtime return `501 Not Implemented`. Optional OIDC sign-in uses a separate endpoint.
 - Pairing, takeover, recovery, restore, upgrade and delivery require a trusted host service. An accepted request alone does not establish completion. Verify real notification receipts, upstream identity services, secondary DNS interoperability, DNSSEC delegation and encrypted DNS handshakes in your deployment.
+- The DoT/DoH/DoQ listeners support encrypted DNS. Their deployment status is `external-validation-required` until real clients have completed handshakes using the target certificates.
+- Converting an IPv4 lease to a reservation, importing reservations and checking the direct impact of a scope draft require the local SQLite lease owner. A replica or a WAL projection cannot confirm ownership.
 - Size your installation on target hardware. Recovery time, recovery point and sustained capacity depend on deployment evidence.
 
 The built-in management TLS listener is available but disabled by default. Enable it or place GoDDI behind an HTTPS reverse proxy before sending credentials over a shared network.
