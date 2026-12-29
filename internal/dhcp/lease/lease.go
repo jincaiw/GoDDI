@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/jincaiw/GoDDI/internal/sqlitepolicy"
 	"log/slog"
 	"net"
 	"sort"
@@ -12,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
+	"github.com/jincaiw/GoDDI/internal/sqlitepolicy"
 )
 
 // LeaseStatus represents the status of a DHCP lease.
@@ -931,6 +932,13 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Use one cutoff for both statements. A deadline crossed while reading
+	// rows belongs to the next sweep, including its audit and DNS teardown.
+	var cutoff float64
+	if err := tx.QueryRow("SELECT julianday('now')").Scan(&cutoff); err != nil {
+		return nil, fmt.Errorf("reading expiry cutoff: %w", err)
+	}
+	statusArgs = append(statusArgs, cutoff)
 	// Materialize the candidates first: the cursor must be fully drained and
 	// closed before the UPDATE runs. With SetMaxOpenConns(1) a query issued
 	// while a cursor is still open waits forever on the connection that cursor
@@ -938,8 +946,7 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 	selectSQL := `SELECT id, scope_id, ip_address, mac_address, hostname, client_id,
 		lease_start, lease_end, status, last_seen, generation
 		FROM dhcp_leases
-		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')
-		  AND lease_end NOT IN ('0xffffffff','0xFFFFFFFF','4294967295')`
+		WHERE status IN (` + placeholder + `) AND ` + leasepolicy.ExpiredAtSQL
 	rows, err := tx.Query(selectSQL, statusArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("selecting expired leases: %w", err)
@@ -963,13 +970,8 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 		return nil, fmt.Errorf("iterating expired leases: %w", err)
 	}
 
-	// An unbounded historical expiry must never be swept. julianday() already
-	// yields NULL for a non-timestamp, which compares false, but the sentinel is
-	// spelled several ways in old data and a future reader must not have to
-	// rediscover that the exclusion is load-bearing.
 	updateSQL := `UPDATE dhcp_leases SET status=?
-		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')
-		  AND lease_end NOT IN ('0xffffffff','0xFFFFFFFF','4294967295')`
+		WHERE status IN (` + placeholder + `) AND ` + leasepolicy.ExpiredAtSQL
 	args := append([]interface{}{string(LeaseStatusExpired)}, statusArgs...)
 	if _, err := tx.Exec(updateSQL, args...); err != nil {
 		return nil, fmt.Errorf("failed to expire leases: %w", err)

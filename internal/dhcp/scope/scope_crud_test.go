@@ -416,11 +416,17 @@ func TestDeletingIsNotBlockedByABindingThatAlreadyRanOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateScope: %v", err)
 	}
-	// Still marked active, but its end passed an hour ago: exactly the row the
-	// cleanup below intends to remove.
+	// Only the final, proven expiry may lift the guard on this active row.
 	exec(t, db, `INSERT INTO dhcp_leases (id, scope_id, ip_address, mac_address, status, lease_end)
 		VALUES ('l1', ?, '192.0.2.100', 'aa:bb:cc:dd:ee:01', 'active', ?)`,
-		created.ID, "2000-01-01T00:00:00Z")
+		created.ID, "unknown")
+	for _, end := range []string{"unknown", "0xffffffff", "2199-01-01 00:00:00 +0000 UTC"} {
+		exec(t, db, "UPDATE dhcp_leases SET lease_end=? WHERE id='l1'", end)
+		if err := m.DeleteScope(created.ID); err == nil {
+			t.Fatalf("deleted protected lease ending %q", end)
+		}
+	}
+	exec(t, db, "UPDATE dhcp_leases SET lease_end='2000-01-01T00:00:00Z' WHERE id='l1'")
 
 	if err := m.DeleteScope(created.ID); err != nil {
 		t.Fatalf("a scope whose only binding ran out in 2000 could not be deleted: %v", err)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
 )
 
@@ -106,7 +107,7 @@ func (m *Manager) Promote(ctx context.Context, live *sql.DB, id, reviewed string
 	p := &Promotion{State: "ready"}
 	l := &p.Lease
 	err = current.QueryRowContext(ctx, `SELECT id,scope_id,ip_address,mac_address,COALESCE(hostname,''),COALESCE(client_id,''),lease_start,lease_end,status,generation
- FROM dhcp_leases WHERE id=? AND status='active' AND julianday(lease_end)>julianday('now')`, id).Scan(&l.ID, &l.ScopeID, &l.IPAddress, &l.MACAddress, &l.Hostname, &l.ClientID, &l.LeaseStart, &l.LeaseEnd, &l.Status, &l.Generation)
+ FROM dhcp_leases WHERE id=? AND status='active' AND `+leasepolicy.LiveSQL, id).Scan(&l.ID, &l.ScopeID, &l.IPAddress, &l.MACAddress, &l.Hostname, &l.ClientID, &l.LeaseStart, &l.LeaseEnd, &l.Status, &l.Generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrBindingChanged
 	}
@@ -157,7 +158,7 @@ func (m *Manager) Promote(ctx context.Context, live *sql.DB, id, reviewed string
 	}
 	var other bool
 	err = current.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dhcp_leases WHERE id<>? AND scope_id=? AND status IN ('active','offered','conflict')
- AND julianday(lease_end)>julianday('now') AND (ip_address=? OR lower(mac_address)=? OR (?<>'' AND lower(client_id)=?)))`, id, l.ScopeID, l.IPAddress, mac.String(), clientKey, clientKey).Scan(&other)
+ AND `+leasepolicy.PossiblyLiveSQL+` AND (ip_address=? OR lower(mac_address)=? OR (?<>'' AND lower(client_id)=?)))`, id, l.ScopeID, l.IPAddress, mac.String(), clientKey, clientKey).Scan(&other)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +245,7 @@ func (m *Manager) Promote(ctx context.Context, live *sql.DB, id, reviewed string
 	}
 	// The lock makes mutation impossible, but a short lease can expire during review.
 	var valid bool
-	if err := current.QueryRowContext(ctx, "SELECT julianday(lease_end)>julianday('now') FROM dhcp_leases WHERE id=?", id).Scan(&valid); err != nil {
+	if err := current.QueryRowContext(ctx, "SELECT "+leasepolicy.LiveSQL+" FROM dhcp_leases WHERE id=?", id).Scan(&valid); err != nil {
 		return nil, err
 	}
 	if !valid {

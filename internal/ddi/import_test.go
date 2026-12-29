@@ -103,6 +103,32 @@ func TestReservationBatchChecksLiveOwnerAndStalePlan(t *testing.T) {
 	}
 	defer d.Close()
 	m.Live = d.DB
+	assertBlocked := func() {
+		t.Helper()
+		p, err := m.Run(ctx, "reservations", in)
+		if err != nil || p.Conflicts != 1 || p.Created != 0 {
+			t.Fatalf("missing, disabled or divergent live scope: report=%+v err=%v", p, err)
+		}
+	}
+	assertBlocked()
+	if _, err = m.Live.Exec(`INSERT INTO dhcp_scopes(id,name,subnet,start_ip,end_ip,enabled) VALUES('s','Lab','198.51.100.0/24','198.51.100.10','198.51.100.90',0)`); err != nil {
+		t.Fatal(err)
+	}
+	assertBlocked()
+	if _, err = m.Live.Exec(`UPDATE dhcp_scopes SET enabled=1,end_ip='198.51.100.89'`); err != nil {
+		t.Fatal(err)
+	}
+	assertBlocked()
+	if _, err = m.Live.Exec(`UPDATE dhcp_scopes SET end_ip='198.51.100.90'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.DB.Exec("UPDATE dhcp_scopes SET enabled=0"); err != nil {
+		t.Fatal(err)
+	}
+	assertBlocked()
+	if _, err = m.DB.Exec("UPDATE dhcp_scopes SET enabled=1"); err != nil {
+		t.Fatal(err)
+	}
 	dup := in
 	dup.CSV += "198.51.100.12,02-00-00-00-00-01\n"
 	p, err := m.Run(ctx, "reservations", dup)
@@ -128,7 +154,7 @@ func TestReservationBatchChecksLiveOwnerAndStalePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	importCount(t, m, "dhcp_reservations", 0)
-	if _, err = m.Live.Exec("UPDATE dhcp_leases SET lease_end=datetime('now','-1 hour')"); err != nil {
+	if _, err = m.Live.Exec("UPDATE dhcp_leases SET lease_end=datetime('now','-1 hour')||' +0000 UTC'"); err != nil {
 		t.Fatal(err)
 	}
 	res, err := m.Run(ctx, "reservations", in)

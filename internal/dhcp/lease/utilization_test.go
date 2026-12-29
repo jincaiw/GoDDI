@@ -183,3 +183,30 @@ func TestScopeUsageDistinguishesBindingsExclusionsAndOverlap(t *testing.T) {
 	}
 	check(1, 3)
 }
+
+func TestScopeUsageDistinguishesExpiredButNotYetSweptBindings(t *testing.T) {
+	store := newLeaseStore(t)
+	seedScope(t, store.DB, "s", "Office", "192.0.2.0/24", "192.0.2.10", "192.0.2.19")
+	seedLease(t, store.DB, "a", "s", "192.0.2.10", "active")
+	check := func(end string, active int) {
+		t.Helper()
+		if _, err := store.Exec("UPDATE dhcp_leases SET lease_end=? WHERE id='a'", end); err != nil {
+			t.Fatal(err)
+		}
+		got, err := NewManager(store.DB).ScopeUtilization()
+		if active < 0 {
+			if err == nil {
+				t.Fatalf("unreadable lease must not report zero: %+v", got)
+			}
+			return
+		}
+		if err != nil || len(got) != 1 || got[0].Active != active || got[0].Held != 1 {
+			t.Fatalf("end %q got %+v %v", end, got, err)
+		}
+	}
+	check("2001-01-01T12:30:00Z", 0)
+	check("2001-01-01 12:30:00 +0000 UTC", 0)
+	check("2199-01-01 12:30:00 +0000 UTC", 1)
+	check("0xffffffff", 1)
+	check("not known", -1)
+}

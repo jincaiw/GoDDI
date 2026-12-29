@@ -20,6 +20,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/configdraft"
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 	"github.com/jincaiw/GoDDI/internal/federation"
 	"github.com/jincaiw/GoDDI/internal/license"
 	"github.com/jincaiw/GoDDI/internal/metrics"
@@ -730,9 +731,9 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		v2handler.SetImpactProvider(func() (v2handler.ImpactCounts, error) {
 			var counts v2handler.ImpactCounts
 			err := svc.ActiveLeaseDB.QueryRow(`SELECT
-        (SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active' AND julianday(lease_end)>julianday('now')),
+        (SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active' AND `+leasepolicy.PossiblyLiveSQL+`),
 				(SELECT COUNT(*) FROM resource_hold),
-				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict' AND julianday(lease_end)>julianday('now'))`).
+				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict' AND `+leasepolicy.PossiblyLiveSQL+`)`).
 				Scan(&counts.ActiveLeases, &counts.Held, &counts.Quarantined)
 			return counts, err
 		})

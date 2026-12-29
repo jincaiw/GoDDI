@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 )
 
@@ -228,7 +229,7 @@ func (s *Service) ScopeImpactFor(ctx context.Context, live *sql.DB, d *Draft) (*
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id,ip_address,status,julianday(lease_end)>julianday('now')
+	rows, err := tx.QueryContext(ctx, `SELECT id,ip_address,status,`+leasepolicy.LiveSQL+`
  FROM dhcp_leases WHERE scope_id=? AND status IN ('active','offered','conflict') ORDER BY ip_address,id`, d.ResourceID)
 	if err != nil {
 		return nil, err

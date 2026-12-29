@@ -6,6 +6,8 @@ import (
 	"net"
 	"slices"
 	"sort"
+
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 )
 
 // ScopeUsage is one DHCP scope's address utilisation.
@@ -26,7 +28,7 @@ type ScopeUsage struct {
 	Active int
 	// Reserved is the number of enabled in-pool reservations (may overlap a binding).
 	Reserved int
-	// Held is the number of addresses held in the pool.
+	// Held includes elapsed bindings until the allocator's sweep frees them.
 	Held int
 	// Pool is the number of addresses the pool spans.
 	Pool int
@@ -82,7 +84,7 @@ func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
         LEFT JOIN (
             SELECT scope_id,ip_address,MAX(active) active,MAX(reserved) reserved
             FROM (
-                SELECT scope_id,ip_address,status='active' active,0 reserved FROM dhcp_leases
+                SELECT scope_id,ip_address,CASE WHEN status='active' THEN COALESCE(`+leasepolicy.LiveSQL+`,2) ELSE 0 END active,0 reserved FROM dhcp_leases
                 WHERE status IN (`+placeholders+`)
                 UNION ALL
                 SELECT scope_id,ip_address,0,1 FROM dhcp_reservations WHERE enabled=1
@@ -99,6 +101,10 @@ func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
 		var active, reserved int
 		if err := rows.Scan(&id, &name, &first, &last, &raw, &active, &reserved); err != nil {
 			return nil, err
+		}
+		// MAX preserves the unknown marker even if another binding overlaps.
+		if active == 2 {
+			return nil, fmt.Errorf("scope %s has an unreadable active lease expiry: %w", id, leasepolicy.ErrInvalidLeaseTime)
 		}
 		if len(out) == 0 || out[len(out)-1].Scope != id {
 			u := ScopeUsage{Scope: id, Name: name, Pool: poolSize(first, last)}

@@ -649,3 +649,33 @@ func TestSyncScopedReservationClientID(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLeaseTransferPreservesTimeInstants(t *testing.T) {
+	control, store, rep := newPair(t)
+	ctx := t.Context()
+	insertControlScope(t, control, "s1", "lan", "10.0.0.0/24", "10.0.0.10", "10.0.0.20")
+	controlLease(t, control, "transfer", "s1", "10.0.0.10")
+	if _, err := control.Exec(`UPDATE dhcp_leases SET lease_start='2026-10-05 10:00:00',lease_end='2026-10-05T20:00:00+08:00',last_seen='2026-10-05T10:12:13.250Z' WHERE id='transfer'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.TakeOverLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check := func(db *sql.DB, want string) {
+		t.Helper()
+		var ok bool
+		if err := db.QueryRow(`SELECT COALESCE(julianday(lease_start)=julianday('2026-10-05T10:00:00Z')
+			AND julianday(lease_end)=julianday(?) AND julianday(last_seen)=julianday('2026-10-05T10:12:13.250Z'),0)
+			FROM dhcp_leases WHERE id='transfer'`, want).Scan(&ok); err != nil || !ok {
+			t.Fatalf("lease timestamps not preserved, end=%s err=%v", want, err)
+		}
+	}
+	check(store.DB, "2026-10-05T12:00:00Z")
+	if _, err := store.Exec(`UPDATE dhcp_leases SET lease_end='2026-10-05T21:00:00+08:00',generation=generation+1 WHERE id='transfer'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.Push(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	check(control, "2026-10-05T13:00:00Z")
+}

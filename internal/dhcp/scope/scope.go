@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 )
 
 // Scope represents a DHCP scope (subnet).
@@ -386,12 +387,8 @@ func (m *Manager) DeleteScope(id string) error {
 	}
 	defer tx.Rollback()
 
-	// julianday() because lease_end is stored as RFC3339 with a "T", which is
-	// not lexicographically comparable to datetime('now') output ("byte 'T' >
-	// ' '" would make a lease expiring today look live until tomorrow). An
-	// unparseable lease_end yields NULL and so is not counted as live, which is
-	// the same fail-safe reading the sweep takes.
-	const liveBinding = `scope_id = ? AND status = 'active' AND julianday(lease_end) > julianday('now')`
+	// Unreadable historical expiries must not allow a scope to be deleted.
+	const liveBinding = `scope_id = ? AND status = 'active' AND ` + leasepolicy.PossiblyLiveSQL
 
 	// Check for live leases inside the transaction to avoid a TOCTOU race.
 	var leaseCount int64

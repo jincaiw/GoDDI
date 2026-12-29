@@ -14,7 +14,7 @@ func TestPromoteLeasePinsIdentityAndIsIdempotent(t *testing.T) {
 	control.SetMaxOpenConns(1)
 	live.SetMaxOpenConns(1)
 	_, err := live.Exec(`INSERT INTO dhcp_leases(id,scope_id,ip_address,mac_address,hostname,client_id,lease_start,lease_end,status,last_seen,generation)
- VALUES('l','s1','192.0.2.11','02:00:00:00:00:01','host','0102',datetime('now'),datetime('now','+1 hour'),'active',datetime('now'),1)`)
+ VALUES('l','s1','192.0.2.11','02:00:00:00:00:01','host','0102',datetime('now'),datetime('now','+1 hour')||' +0000 UTC','active',datetime('now'),1)`)
 	if err != nil {
 		t.Fatal(err)
 	}

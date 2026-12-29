@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 	"github.com/jincaiw/GoDDI/internal/dhcp/reservation"
 	"github.com/jincaiw/GoDDI/internal/dns/zone"
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
@@ -165,7 +166,7 @@ func (b *batch) reservation(v values, r *ImportRow, s *UndoStep) error {
 	err = b.tx.QueryRowContext(b.ctx, `SELECT d.subnet,d.start_ip,d.end_ip,count(n.id),coalesce(min(n.space_id),'') FROM dhcp_scopes d
  LEFT JOIN ipam_subnets n ON d.subnet=n.cidr AND n.kind='SUBNET' AND n.lifecycle_state='active'
  AND EXISTS(SELECT 1 FROM ipam_spaces sp WHERE sp.id=n.space_id AND sp.lifecycle_state='active')
- WHERE d.id=? GROUP BY d.id`, scope).Scan(&network, &start, &end, &matches, &matched)
+ WHERE d.id=? AND d.enabled=1 GROUP BY d.id`, scope).Scan(&network, &start, &end, &matches, &matched)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r.reject("scope_id", "parent")
 	}
@@ -209,8 +210,8 @@ func (b *batch) reservation(v values, r *ImportRow, s *UndoStep) error {
 		return r.reject("ip_address", "held")
 	}
 	if err = b.owner.QueryRowContext(b.ctx, `SELECT
- EXISTS(SELECT 1 FROM dhcp_scopes WHERE id=? AND (subnet<>? OR start_ip<>? OR end_ip<>?))
- OR EXISTS(SELECT 1 FROM dhcp_leases WHERE scope_id=? AND status IN ('active','offered','conflict') AND (julianday(lease_end)>julianday('now') OR julianday(lease_end) IS NULL)
+ NOT EXISTS(SELECT 1 FROM dhcp_scopes WHERE id=? AND enabled=1 AND subnet=? AND start_ip=? AND end_ip=?)
+ OR EXISTS(SELECT 1 FROM dhcp_leases WHERE scope_id=? AND status IN ('active','offered','conflict') AND `+leasepolicy.PossiblyLiveSQL+`
  AND (ip_address=? OR `+macKeySQL+`=?))
  OR EXISTS(SELECT 1 FROM dhcp_reservations WHERE enabled=1 AND (scope_id=? AND ip_address=? OR `+macKeySQL+`=?))
  OR EXISTS(SELECT 1 FROM ipam_fenced_addresses WHERE ip_address=?)
