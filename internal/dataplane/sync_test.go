@@ -704,3 +704,59 @@ func TestDNSViewProjectionTracksSourceOnlyChanges(t *testing.T) {
 	apply(`DELETE FROM dns_views WHERE id='office'`, "missing")
 	apply(`INSERT INTO dns_views(id,name,source_cidrs) VALUES ('office','Inside','["198.51.100.0/24"]')`, `["198.51.100.0/24"]`)
 }
+
+// A pre-033 replica can have the same revision as the control database but
+// no view selectors. It must be rebuilt before it is safe to serve offline.
+func TestDNSUpgradeRequiresFullProjectionBeforeOfflineStartup(t *testing.T) {
+	control, store, rep := newZonePair(t)
+	insertControlZone(t, control, "z", "inside.example.")
+	if _, err := control.Exec(`INSERT INTO dns_views(id,name,source_cidrs) VALUES ('office','Inside','["192.0.2.0/24"]');
+ UPDATE dns_zones SET view_id='office' WHERE id='z'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	first, err := rep.Sync(ctx, DomainDNS)
+	if err != nil || !first.Applied {
+		t.Fatalf("initial sync: %+v, %v", first, err)
+	}
+
+	// Restore the pre-upgrade data shape without changing either revision.
+	if _, err := store.Exec(`UPDATE dns_zones SET view_id=NULL WHERE id='z';
+ DELETE FROM dns_views;
+ UPDATE dataplane_sync_state SET projection_version=0 WHERE domain='dns';
+ CREATE TRIGGER fail_view_copy BEFORE INSERT ON dns_views
+ BEGIN SELECT RAISE(ABORT, 'simulated failed projection'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	cfg := RunnerConfig{Domains: []Domain{DomainDNS, DomainDHCP}}
+	offline := NewRunner(NewReplicator(nil, store), cfg)
+	if err := offline.Prime(ctx); !errors.Is(err, ErrControlUnavailable) {
+		t.Fatalf("offline start accepted a replica without selectors: %v", err)
+	}
+	if err := NewRunner(rep, cfg).Prime(ctx); err == nil {
+		t.Fatal("failed view copy fell back to serving the pre-upgrade replica")
+	}
+	if state, err := store.State(DomainDNS); err != nil || !state.Behind || state.SourceRevision != first.Revision {
+		t.Fatalf("a failed upgrade changed the recorded revision or claimed readiness: %+v, %v", state, err)
+	}
+	if _, err := store.Exec("DROP TRIGGER fail_view_copy"); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := rep.Sync(ctx, DomainDNS)
+	if err != nil || !upgraded.Applied || upgraded.Revision != first.Revision {
+		t.Fatalf("unchanged control revision was not re-projected: %+v, %v", upgraded, err)
+	}
+	if countLocal(t, store, `SELECT COUNT(*) FROM dns_zones z JOIN dns_views v ON z.view_id=v.id
+ WHERE z.id='z' AND v.source_cidrs='["192.0.2.0/24"]'`) != 1 {
+		t.Fatal("upgrade failed to install zone binding and source selectors together")
+	}
+	if state, err := store.State(DomainDNS); err != nil || state.Behind {
+		t.Fatalf("complete projection is still marked behind: %+v, %v", state, err)
+	}
+	if unchanged, err := rep.Sync(ctx, DomainDNS); err != nil || unchanged.Applied || unchanged.Rows != 0 {
+		t.Fatalf("a current projection must not be rewritten: %+v, %v", unchanged, err)
+	}
+	if err := offline.Prime(ctx); err != nil {
+		t.Fatalf("offline startup rejected a fully projected replica: %v", err)
+	}
+}
