@@ -1,12 +1,13 @@
 package lease
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -1066,11 +1067,12 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 // REQUEST path needs the same answer for an address a client names directly,
 // which never goes through the allocator.
 func (m *Manager) FencedStatusOf(ip string) (string, error) {
-	if !m.hasFencedProjection() {
-		return "", nil
+	present, err := hasFencedProjection(context.Background(), m.db)
+	if err != nil || !present {
+		return "", err
 	}
 	var status string
-	err := m.db.QueryRow(`SELECT status FROM ipam_fenced_addresses WHERE ip_address = ?`, ip).Scan(&status)
+	err = m.db.QueryRow(`SELECT status FROM ipam_fenced_addresses WHERE ip_address = ?`, ip).Scan(&status)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1087,10 +1089,15 @@ func (m *Manager) FencedStatusOf(ip string) (string, error) {
 // them always has it. A store without it is one where IPAM is not linked, and the
 // allocator must behave exactly as it did before the projection existed rather
 // than fail every allocation.
-func (m *Manager) hasFencedProjection() bool {
-	var one int
-	err := m.db.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses'`).Scan(&one)
-	return err == nil && one == 1
+func hasFencedProjection(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (bool, error) {
+	var present bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses')`).Scan(&present)
+	if err != nil {
+		return false, fmt.Errorf("reading IPAM projection metadata: %w", err)
+	}
+	return present, nil
 }
 
 func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
@@ -1129,15 +1136,21 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	// IPAM is not a candidate, even though no lease holds it. It is read only if
 	// the projection exists, because a deployment without IPAM linked has no such
 	// table and the absence means "nothing fenced", not "an error".
+	// Duplicates are harmless in the numeric gap walk. UNION ALL avoids
+	// first building a second, lexicographically sorted set in SQLite.
+	present, err := hasFencedProjection(context.Background(), m.db)
+	if err != nil {
+		return "", err
+	}
 	fencedArm := ""
-	if m.hasFencedProjection() {
+	if present {
 		fencedArm = `
-		UNION
+		UNION ALL
 		SELECT ip_address FROM ipam_fenced_addresses`
 	}
 	heldQuery := `SELECT ip_address FROM dhcp_leases
 			WHERE scope_id = ? AND status IN (` + statusPlaceholders + `)
-		UNION
+		UNION ALL
 		SELECT ip_address FROM dhcp_reservations
 			WHERE scope_id = ? AND enabled = 1` + fencedArm
 
@@ -1152,7 +1165,12 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	// so issuing a query while this cursor is open would block forever rather
 	// than fail. Nothing else is queried on this path, and closing here keeps
 	// it that way.
+	// Treat subnet edges like any other exclusion. Skipping an edge
+	// after the walk could return a host already held by another client.
 	taken := make([]uint64, 0, 256)
+	for _, edge := range poolEdges(subnet, uint32(from), uint32(to)) {
+		taken = append(taken, uint64(edge))
+	}
 	for rows.Next() {
 		var ip string
 		if err := rows.Scan(&ip); err != nil {
@@ -1163,7 +1181,7 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 		// matching the old per-candidate query: such a row could never have
 		// matched a candidate either, so treating it as held would refuse
 		// addresses the previous behaviour handed out.
-		if v, ok := ipv4ToUint64(ip); ok {
+		if v, ok := ipv4ToUint64(ip); ok && v >= from && v <= to {
 			taken = append(taken, v)
 		}
 	}
@@ -1173,14 +1191,14 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	}
 	rows.Close()
 
-	sort.Slice(taken, func(i, j int) bool { return taken[i] < taken[j] })
+	slices.Sort(taken)
 
 	// Walk the held set looking for the first gap. `next` only ever moves
 	// forward, so the walk is one pass and the answer is the same address the
 	// per-candidate probe would have returned.
 	next := from
 	for _, v := range taken {
-		if v < next || v > to {
+		if v < next {
 			continue
 		}
 		if v > next {
@@ -1188,25 +1206,27 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 		}
 		next = v + 1
 	}
-	// Never offer the subnet's network or broadcast address. The REQUEST path
-	// refuses them, so offering one buys an offer, a NAK and a fresh DISCOVER --
-	// churn on every new client -- and in a pool whose last free address is the
-	// broadcast it is also the reason the pool looks exhausted. RFC 3021 /31 and a
-	// /32 have neither address.
-	if network, broadcast, ok := subnetEdges(subnet); ok {
-		skip := map[uint64]bool{network: true, broadcast: true}
-		for skip[next] && next <= to {
-			next++
-		}
-		if next > to {
-			return "", fmt.Errorf("no available IP addresses in scope")
-		}
-	}
 
 	if next > to {
 		return "", fmt.Errorf("no available IP addresses in scope")
 	}
 	return uint64ToIPv4(next), nil
+}
+
+// poolEdges restricts the network and broadcast exclusions to this pool.
+// /31 point-to-point links and /32 host ranges do not exclude either end.
+func poolEdges(cidr string, lo, hi uint32) []uint32 {
+	network, broadcast, ok := subnetEdges(cidr)
+	if !ok {
+		return nil
+	}
+	var edges []uint32
+	for _, ip := range [...]uint32{uint32(network), uint32(broadcast)} {
+		if ip >= lo && ip <= hi {
+			edges = append(edges, ip)
+		}
+	}
+	return edges
 }
 
 // subnetEdges returns the network and broadcast addresses of an IPv4 CIDR, or

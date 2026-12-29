@@ -52,10 +52,12 @@ func fillCeilingHole(t *testing.T, db *sql.DB, scopeID, first string, n, hole in
 	now := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 	end := time.Now().UTC().Add(time.Hour).Format("2006-01-02T15:04:05Z")
 	for i := 0; i < n; i++ {
-		if i == hole {
-			continue
+		// Shift past the hole without dropping a lease from this fixture.
+		offset := i
+		if hole >= 0 && i >= hole {
+			offset++
 		}
-		ip := uint32ToNet4(base + uint32(i))
+		ip := uint32ToNet4(base + uint32(offset))
 		if _, err := stmt.Exec(fmt.Sprintf("ceiling-%d", i), scopeID, ip, ceilingMAC(i),
 			now, end, now); err != nil {
 			t.Fatalf("inserting fixture lease %d: %v", i, err)
@@ -295,6 +297,10 @@ func TestTheCostOfAllocatingDoesNotDependOnWhereTheGapIs(t *testing.T) {
 		store := newLeaseStore(t)
 		seedScope(t, store.DB, "scope-1", "shape", ceilingSubnet, ceilingFrom, ceilingTo)
 		fillCeilingHole(t, store.DB, "scope-1", ceilingFrom, ceilingLeases, hole)
+		var seeded int
+		if err := store.QueryRow("SELECT COUNT(*) FROM dhcp_leases").Scan(&seeded); err != nil || seeded != ceilingLeases {
+			t.Fatalf("gap fixture contains %d leases, want %d: %v", seeded, ceilingLeases, err)
+		}
 		m := NewManager(store.DB)
 
 		started := time.Now()

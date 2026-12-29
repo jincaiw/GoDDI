@@ -1,6 +1,8 @@
 package lease
 
 import (
+	"context"
+	"database/sql"
 	"encoding/binary"
 	"fmt"
 	"net"
@@ -14,6 +16,7 @@ import (
 //
 // Held is the number of distinct addresses the pool cannot hand out: active
 // bindings, outstanding offers, conflict quarantines and enabled reservations.
+// Subnet edges and IPAM fences in the pool are unavailable as well.
 // The lease status list comes from heldStatuses, while the reservation clause
 // mirrors FindAvailableIP. Counting distinct IPs keeps a historical conflict
 // row from inflating capacity when another held row already occupies the same
@@ -50,36 +53,13 @@ func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var hasFence bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses')").Scan(&hasFence); err != nil {
+	fenced, err := readFencedIPv4(context.Background(), tx)
+	if err != nil {
 		return nil, err
-	}
-	var fenced []uint32
-	if hasFence {
-		rows, err := tx.Query("SELECT ip_address FROM ipam_fenced_addresses")
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var raw string
-			if err := rows.Scan(&raw); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			if ip := net.ParseIP(raw).To4(); ip != nil {
-				fenced = append(fenced, binary.BigEndian.Uint32(ip))
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		slices.Sort(fenced)
-		fenced = slices.Compact(fenced)
 	}
 	placeholders, args := heldStatusPlaceholders()
 	rows, err := tx.Query(`
-        SELECT s.id,s.name,s.start_ip,s.end_ip,COALESCE(f.ip_address,''),COALESCE(f.active,0),COALESCE(f.reserved,0)
+        SELECT s.id,s.name,s.start_ip,s.end_ip,COALESCE(s.subnet,''),COALESCE(f.ip_address,''),COALESCE(f.active,0),COALESCE(f.reserved,0)
         FROM dhcp_scopes s
         LEFT JOIN (
             SELECT scope_id,ip_address,MAX(active) active,MAX(reserved) reserved
@@ -96,10 +76,11 @@ func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
 	defer rows.Close()
 	var out []ScopeUsage
 	var lo, hi uint32
+	var edges, localFences []uint32
 	for rows.Next() {
-		var id, name, first, last, raw string
+		var id, name, first, last, subnet, raw string
 		var active, reserved int
-		if err := rows.Scan(&id, &name, &first, &last, &raw, &active, &reserved); err != nil {
+		if err := rows.Scan(&id, &name, &first, &last, &subnet, &raw, &active, &reserved); err != nil {
 			return nil, err
 		}
 		// MAX preserves the unknown marker even if another binding overlaps.
@@ -110,9 +91,14 @@ func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
 			u := ScopeUsage{Scope: id, Name: name, Pool: poolSize(first, last)}
 			if u.Pool > 0 {
 				lo, hi, _ = ipv4Range(first, last)
-				start, _ := slices.BinarySearch(fenced, lo)
-				end := sort.Search(len(fenced), func(i int) bool { return fenced[i] > hi })
-				u.Held = end - start
+				localFences = fenced.within(lo, hi)
+				u.Held = len(localFences)
+				edges = poolEdges(subnet, lo, hi)
+				for _, edge := range edges {
+					if _, found := slices.BinarySearch(localFences, edge); !found {
+						u.Held++
+					}
+				}
 			}
 			out = append(out, u)
 		}
@@ -127,7 +113,7 @@ func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
 			continue
 		}
 		u.Reserved += reserved
-		if _, found := slices.BinarySearch(fenced, n); !found {
+		if _, found := slices.BinarySearch(localFences, n); !found && !slices.Contains(edges, n) {
 			u.Held++
 		}
 	}
@@ -140,6 +126,43 @@ func (m *Manager) ScopeUtilization() ([]ScopeUsage, error) {
 		}
 	}
 	return out, nil
+}
+
+// fencedIPv4 is sorted and unique. The projection is global, but a WAL
+// pool must only contain exclusions that are inside its own address span.
+type fencedIPv4 []uint32
+
+func (f fencedIPv4) within(lo, hi uint32) []uint32 {
+	start, _ := slices.BinarySearch(f, lo)
+	end := sort.Search(len(f), func(i int) bool { return f[i] > hi })
+	return f[start:end]
+}
+
+func readFencedIPv4(ctx context.Context, tx *sql.Tx) (fencedIPv4, error) {
+	present, err := hasFencedProjection(ctx, tx)
+	if err != nil || !present {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT ip_address FROM ipam_fenced_addresses")
+	if err != nil {
+		return nil, fmt.Errorf("reading fenced addresses: %w", err)
+	}
+	defer rows.Close()
+	var fenced fencedIPv4
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if ip := net.ParseIP(raw).To4(); ip != nil {
+			fenced = append(fenced, binary.BigEndian.Uint32(ip))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Sort(fenced)
+	return slices.Compact(fenced), nil
 }
 
 // poolSize counts the addresses from start to end inclusive.

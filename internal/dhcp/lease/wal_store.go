@@ -518,8 +518,15 @@ func loadLeaseSnapshot(ctx context.Context, db *sql.DB) ([]Lease, []AddressPool,
 }
 
 func loadAddressPools(ctx context.Context, db *sql.DB) ([]AddressPool, error) {
+	// A refreshed pool must reflect one committed view of reservations,
+	// IPAM fences and scope bounds.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
 	reserved := map[string]map[string]bool{}
-	rrows, err := db.QueryContext(ctx, `SELECT scope_id, ip_address FROM dhcp_reservations WHERE enabled = 1`)
+	rrows, err := tx.QueryContext(ctx, `SELECT scope_id, ip_address FROM dhcp_reservations WHERE enabled = 1`)
 	if err != nil {
 		return nil, fmt.Errorf("lease wal store: read reservations: %w", err)
 	}
@@ -542,59 +549,35 @@ func loadAddressPools(ctx context.Context, db *sql.DB) ([]AddressPool, error) {
 	}
 	rrows.Close()
 
-	// The addresses IPAM has fenced off join the same exclusion set. The in-memory
-	// allocator never reads a table -- it works from the index -- so without this
-	// the fence was absent for every deployment that chose the event-sourced
-	// store: DISCOVER offered a fenced address and REQUEST then NAKed it, which is
-	// churn rather than correctness, and the exclusion the operator wrote never
-	// took effect at all.
-	//
-	// An absent projection means "nothing is fenced", which is the truth for a
-	// deployment without IPAM linked.
-	if frows, ferr := db.QueryContext(ctx, `
-		SELECT ip_address FROM ipam_fenced_addresses`); ferr == nil {
-		for frows.Next() {
-			var ip string
-			if err := frows.Scan(&ip); err != nil {
-				frows.Close()
-				return nil, err
-			}
-			v4 := net.ParseIP(ip).To4()
-			if v4 == nil {
-				continue
-			}
-			// Fenced addresses are excluded from every scope: the projection does
-			// not carry a scope, and an address fenced in IPAM is fenced wherever
-			// it appears.
-			if reserved["*"] == nil {
-				reserved["*"] = map[string]bool{}
-			}
-			reserved["*"][v4.String()] = true
-		}
-		if err := frows.Err(); err != nil {
-			frows.Close()
-			return nil, err
-		}
-		frows.Close()
+	fenced, err := readFencedIPv4(ctx, tx)
+	if err != nil {
+		return nil, err
 	}
 
-	srows, err := db.QueryContext(ctx, `SELECT id, start_ip, end_ip FROM dhcp_scopes WHERE enabled = 1`)
+	srows, err := tx.QueryContext(ctx, `SELECT id, start_ip, end_ip, COALESCE(subnet,'') FROM dhcp_scopes WHERE enabled = 1`)
 	if err != nil {
 		return nil, fmt.Errorf("lease wal store: read scopes: %w", err)
 	}
 	defer srows.Close()
 	var pools []AddressPool
 	for srows.Next() {
-		var id, start, end string
-		if err := srows.Scan(&id, &start, &end); err != nil {
+		var id, start, end, subnet string
+		if err := srows.Scan(&id, &start, &end, &subnet); err != nil {
 			return nil, err
 		}
-		excluded := map[string]bool{}
-		for ip := range reserved[id] {
-			excluded[ip] = true
+		lo, hi, err := ipv4Range(start, end)
+		if err != nil {
+			return nil, fmt.Errorf("lease wal store: invalid pool %s: %w", id, err)
 		}
-		for ip := range reserved["*"] {
-			excluded[ip] = true
+		excluded := reserved[id]
+		if excluded == nil {
+			excluded = make(map[string]bool)
+		}
+		for _, ip := range fenced.within(lo, hi) {
+			excluded[uint32IP(ip)] = true
+		}
+		for _, ip := range poolEdges(subnet, lo, hi) {
+			excluded[uint32IP(ip)] = true
 		}
 		pools = append(pools, AddressPool{ScopeID: id, StartIP: start, EndIP: end, Reservations: excluded})
 	}
