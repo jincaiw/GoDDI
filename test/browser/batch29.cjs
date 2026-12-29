@@ -4,7 +4,7 @@
 // reason, refuses to render an unknown enum as a raw i18n key, survives empty
 // and error reads, fits 1024px and translates on a language switch.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -13,11 +13,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   p.on('pageerror', (e) => errs.push('PAGEERROR: ' + e.message));
   const step = (n, ok, x = '') => console.log(`${ok ? 'PASS' : 'FAIL'} | ${n}${x ? ' | ' + x : ''}`);
 
-  await p.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-  await p.locator('input').nth(0).fill(USER);
-  await p.locator('input').nth(1).fill(PASS);
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await loginSeeded(p);
   step('logged in', !p.url().includes('/login'));
   const token = await p.evaluate(() => sessionStorage.getItem('token'));
   const csrf = await p.evaluate(() => sessionStorage.getItem('csrf_token') || '');

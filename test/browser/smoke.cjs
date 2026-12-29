@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, USER, PASS, shot, launchOpts, submitLogin } = require('./common.cjs');
 
 (async () => {
   const browser = await chromium.launch({
@@ -30,8 +30,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   const inputs = page.locator('input');
   await inputs.nth(0).fill(USER);
   await inputs.nth(1).fill(PASS);
-  await page.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await page.waitForTimeout(2500);
+  await submitLogin(page);
   const urlAfter = page.url();
   step('login succeeds (redirect away from /login)', !urlAfter.includes('/login'), `url=${urlAfter}`);
   step('session token stored', await page.evaluate(() => !!sessionStorage.getItem('token')), '');

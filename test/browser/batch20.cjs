@@ -3,7 +3,7 @@
 // starts from the active default and does not inherit the first account's
 // language choice.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, USER, PASS, shot, launchOpts, submitLogin } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -21,8 +21,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('input').nth(0).fill(name);
     await p.locator('input').nth(1).fill(pass);
-    await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-    await p.waitForTimeout(1600);
+    await submitLogin(p);
     return !p.url().includes('/login');
   };
   const keys = async () => p.evaluate(() => Object.keys(localStorage));

@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, launchOpts, loginSeeded } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -13,9 +13,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
    step(path+' (blank layout) renders', body.includes('返回首页')||body.trim().length>20, `text=${body.trim().slice(0,20)}`);
  }
  // login still functional
- await p.goto(BASE+'/login',{waitUntil:'networkidle'}); await p.waitForTimeout(500);
- await p.locator('input').nth(0).fill(USER); await p.locator('input').nth(1).fill(PASS);
- await p.locator('button[type="submit"], .t-button--theme-primary').first().click(); await p.waitForTimeout(1600);
+ await loginSeeded(p);
  step('login works after cleanup', !p.url().includes('/login'), `url=${p.url()}`);
  // 2 remaining Naive views still work with AppProvider
  for(const path of ['/dns/zone-detail/fake-id','/settings/config-versions']){

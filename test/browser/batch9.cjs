@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -14,9 +14,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
    return {status:r.status, data:await r.json().catch(()=>null)};
  },{method,path,body});
 
- await p.goto(`${BASE}/login`,{waitUntil:'networkidle'});
- await p.locator('input').nth(0).fill(USER); await p.locator('input').nth(1).fill(PASS);
- await p.locator('button[type="submit"], .t-button--theme-primary').first().click(); await p.waitForTimeout(1800);
+ await loginSeeded(p);
  step('logged in', !p.url().includes('/login'));
 
  // seed space + subnet + address

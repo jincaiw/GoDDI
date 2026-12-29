@@ -70,6 +70,25 @@ function launchOpts() {
   return opts;
 }
 
+// On a loaded runner the login request may finish after a fixed delay.
+// Require a real response, the SPA redirect and a mounted application shell.
+async function submitLogin(page) {
+  const [reply] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/auth/login'),
+    page.locator('button[type="submit"], .t-button--theme-primary').first().click()
+  ]);
+  if (!reply.ok()) throw new Error('Sign-in failed with HTTP ' + reply.status());
+  await page.waitForURL(url => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/login'));
+  await page.locator('.td-shell').first().waitFor({ state: 'visible' });
+}
+
+async function loginSeeded(page) {
+  await page.goto(BASE + '/login', { waitUntil: 'networkidle' });
+  await page.locator('input').nth(0).fill(USER);
+  await page.locator('input').nth(1).fill(PASS);
+  await submitLogin(page);
+}
+
 // --- Harness correctness helpers -------------------------------------------
 //
 // Four rounds of this project produced FALSE DEFECTS because the probe was
@@ -147,6 +166,8 @@ module.exports = {
   EXEC: chromiumPath(),
   shot,
   launchOpts,
+  submitLogin,
+  loginSeeded,
   assertAuthenticated,
   failOnly,
   visibleDialog,
