@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IPv6Explorer from '@/components/IPv6Explorer.vue';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTag } from 'tdesign-vue-next';
@@ -220,6 +221,7 @@ function confirmDelete(id: string) {
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('ipam.subnets.title') }}</h2>
       <TSpace size="small">
+        <IPv6Explorer initial="tree" />
         <TButton v-if="perm.canRead('dns')&&perm.canRead('dhcp')&&perm.canWrite('ipam')" variant="outline" @click="branch=true">{{ t('ddi.branch') }}</TButton>
         <TButton v-if="perm.canWrite('ipam')" theme="primary" @click="openCreate">
           <template #icon><TIcon name="add" /></template>

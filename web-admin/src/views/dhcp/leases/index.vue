@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IPv6Explorer from '@/components/IPv6Explorer.vue';
 import ReservationDialog from '@/components/LeaseReservationDialog.vue';
 import {useRoute} from 'vue-router';
 import { namedDeleteBody } from '@/utils/confirm';
@@ -105,6 +106,7 @@ function confirmRelease(id: string) {
       <div class="td-page-title">
         <h2>{{ t('dhcp.leases.title') }}</h2>
       </div>
+      <IPv6Explorer initial="bindings" />
       <TButton variant="outline" @click="tableRef?.reload()">
         <template #icon><TIcon name="refresh" /></template>
         {{ t('common.refresh') }}

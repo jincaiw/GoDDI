@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ApiError, get, post } from '@/service/api/goddi/client';
@@ -79,7 +80,7 @@ async function inspect(){
 </script>
 
 <template>
-  <TDrawer v-model:visible="visible" size="min(850px,100vw)" :header="t('ddi.branch')">
+  <ToolDrawer v-model:visible="visible" size="min(850px,100vw)" :header="t('ddi.branch')">
     <p>{{ t('ddi.readOnlyPlan') }}</p>
     <TForm label-align="top" class="branch-grid" @submit.prevent>
       <TFormItem :label="t('ipam.detail.space')"><TSelect v-model="form.space_id" :options="options('space')" filterable /></TFormItem>
@@ -126,7 +127,7 @@ async function inspect(){
       <TButton variant="text" @click="visible=false">{{ t('common.close') }}</TButton>
       <TButton :loading="work" :disabled="!form.space_id||!form.cidr||!form.name" @click="inspect">{{ t(plan?'ddi.recheck':'ddi.preview') }}</TButton>
     </template>
-  </TDrawer>
+  </ToolDrawer>
 </template>
 
 <style scoped>

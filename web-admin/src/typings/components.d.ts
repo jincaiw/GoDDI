@@ -26,6 +26,7 @@ declare module 'vue' {
     ImportAddressesDialog: typeof import('./../components/ipam/ImportAddressesDialog.vue')['default']
     ImportReportSummary: typeof import('./../components/ipam/ImportReportSummary.vue')['default']
     InventoryPanel: typeof import('./../components/ipam/InventoryPanel.vue')['default']
+    IPv6Explorer: typeof import('./../components/IPv6Explorer.vue')['default']
     LanguageSwitcher: typeof import('./../components/starter/LanguageSwitcher.vue')['default']
     LeaseReservationDialog: typeof import('./../components/LeaseReservationDialog.vue')['default']
     LogTable: typeof import('./../components/LogTable.vue')['default']
@@ -44,6 +45,7 @@ declare module 'vue' {
     StatsTrendChart: typeof import('./../components/StatsTrendChart.vue')['default']
     SvgIcon: typeof import('./../components/custom/svg-icon.vue')['default']
     TabBar: typeof import('./../components/starter/TabBar.vue')['default']
+    ToolDrawer: typeof import('./../components/ToolDrawer.vue')['default']
   }
 }
 
@@ -63,6 +65,7 @@ declare global {
   const ImportAddressesDialog: typeof import('./../components/ipam/ImportAddressesDialog.vue')['default']
   const ImportReportSummary: typeof import('./../components/ipam/ImportReportSummary.vue')['default']
   const InventoryPanel: typeof import('./../components/ipam/InventoryPanel.vue')['default']
+  const IPv6Explorer: typeof import('./../components/IPv6Explorer.vue')['default']
   const LanguageSwitcher: typeof import('./../components/starter/LanguageSwitcher.vue')['default']
   const LeaseReservationDialog: typeof import('./../components/LeaseReservationDialog.vue')['default']
   const LogTable: typeof import('./../components/LogTable.vue')['default']
@@ -81,4 +84,5 @@ declare global {
   const StatsTrendChart: typeof import('./../components/StatsTrendChart.vue')['default']
   const SvgIcon: typeof import('./../components/custom/svg-icon.vue')['default']
   const TabBar: typeof import('./../components/starter/TabBar.vue')['default']
+  const ToolDrawer: typeof import('./../components/ToolDrawer.vue')['default']
 }

@@ -423,6 +423,8 @@ var routeDocs = []apiRouteDoc{
 	{"/ddi/inventory", "GET", "DDI", "按空间比对规划、资产与租约观测", true, nil},
 	{"/ddi/inventory/reviews", "POST", "DDI", "核对负责人、忽略期限与移交记录", true, nil},
 	{"/users/{id}/access-preview", "POST", "DDI", "核对用户角色、组织组映射与区域权限", true, []string{"id"}},
+	{"/ipam/ipv6/prefixes", "GET", "DDI", "IPv6 前缀树与子前缀规划", true, nil},
+	{"/dhcp/v6/bindings", "GET", "DDI", "DHCPv6 实验服务绑定与委派使用记录", true, nil},
 	{"/ddi/draft-impact", "GET", "DDI", "查看指定作用域的待发布草案影响", true, nil},
 	{"/ipam/addresses/history", "GET", "IPAM", "按时间读取地址规划、租约事件和已授权的 DNS 变更", true, nil},
 	{"/ipam/addresses/view", "GET", "IPAM", "统一 IP 详情（地址 + DNS + DHCP + 占位）", true, nil},

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { usePermission } from '@/composables/usePermission';
@@ -92,7 +93,7 @@ onMounted(refresh);
     <span v-else>{{ refreshing?t('common.loading'):t('ddi.unknown') }}</span>
   </TCard>
 
-  <TDrawer :visible="!!selection" size="min(540px,100vw)" :header="t('ddi.backupScope')" :footer="false" @close="selection=null">
+  <ToolDrawer :visible="!!selection" size="min(540px,100vw)" :header="t('ddi.backupScope')" @close="selection=null">
     <p v-if="selection">{{ selection.description || selection.id }}</p>
     <p class="hint">{{ t('ddi.backupScopeHint') }}</p>
     <div v-if="loading">{{ t('common.loading') }}</div>
@@ -119,7 +120,7 @@ onMounted(refresh);
         <TButton v-if="perm.canWrite('backup')" theme="primary" :loading="running" @click="rehearse">{{ t('ddi.backupRehearse') }}</TButton>
       </template>
     </section>
-  </TDrawer>
+  </ToolDrawer>
 </template>
 
 <style scoped>

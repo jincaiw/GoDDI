@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import PoolIncidents from '@/components/PoolIncidents.vue';
 import ScopeImpacts from '@/components/ScopeImpacts.vue';
 import {formatAPITime} from '@/utils/datetime';
@@ -207,9 +208,9 @@ function confirmDelete(id: string, label?: string) {
     <PoolIncidents v-model:visible="showAlerts" />
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listDHCPScopes" />
 
-    <TDrawer :visible="Boolean(impactScope)" :header="t('ddi.impactScope')" size="min(660px,100vw)" :footer="false" @close="impactScope=''">
+    <ToolDrawer :visible="Boolean(impactScope)" :header="t('ddi.impactScope')" size="min(660px,100vw)" @close="impactScope=''">
       <ScopeImpacts v-if="impactScope" :scope="impactScope" />
-    </TDrawer>
+    </ToolDrawer>
     <TDialog
       v-model:visible="showDialog"
       :header="editing ? t('dhcp.scopes.editScope') : t('dhcp.scopes.createScope')"

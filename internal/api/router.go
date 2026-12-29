@@ -446,6 +446,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/imports/assets", handler.MigrateCSV("assets"))
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/ddi/inventory", handler.ReconcileInventory)
 			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Post("/ddi/inventory/reviews", handler.ReconcileInventory)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/ipam/ipv6/prefixes", handler.IPv6PrefixPlan)
+			r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/dhcp/v6/bindings", handler.IPv6Bindings)
 			// DHCP Leases.
 			r.Route("/dhcp/leases", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/", handler.ListDHCPLeases)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
@@ -185,7 +186,7 @@ watch(
 </script>
 
 <template>
-  <TDrawer v-model:visible="show" :header="title" size="min(700px, 100vw)" placement="right" :footer="false">
+  <ToolDrawer v-model:visible="show" :header="title" size="min(700px, 100vw)">
     <TLoading :loading="loading" size="small">
       <template v-if="view">
         <TAlert
@@ -291,7 +292,7 @@ watch(
       </TAlert>
       <TEmpty v-else-if="!loading" :description="t('ipam.detail.nothingToShow')" />
     </TLoading>
-  </TDrawer>
+  </ToolDrawer>
 </template>
 
 <style scoped>

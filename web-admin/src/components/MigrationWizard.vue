@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { usePermission } from '@/composables/usePermission';
@@ -138,7 +139,7 @@ function download(content:string,suffix:string){
 
 <template>
   <TButton v-if="kinds.includes(initial)" variant="outline" @click="open(initial)">{{ t('ddi.importCSV') }}</TButton>
-  <TDrawer :visible="visible" :header="t('ddi.importCSV')" size="min(800px,100vw)" :footer="false" @close="close">
+  <ToolDrawer :visible="visible" :header="t('ddi.importCSV')" size="min(800px,100vw)" @close="close">
     <section class="wizard">
       <div class="controls">
         <TSelect :value="kind" :disabled="busy" :options="kinds.map(k=>({label:text(k),value:k}))" :aria-label="t('ddi.impKind')" style="width:215px" @change="(v: unknown)=>open(v as ImportKind)" />
@@ -190,7 +191,7 @@ function download(content:string,suffix:string){
         </details>
       </section>
     </section>
-  </TDrawer>
+  </ToolDrawer>
 </template>
 
 <style scoped>

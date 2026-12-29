@@ -60,6 +60,7 @@ watch(item, value => {
 
 <template>
   <TDialog
+    v-if="item"
     :visible="Boolean(item)" :header="t('ddi.planLease')" width="min(560px, 96vw)" :close-on-overlay-click="!loading"
     @close="item = null"
   >

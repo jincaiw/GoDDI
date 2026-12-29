@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { previewAccess, type AccessPreview } from '@/service/api/goddi/auth';
@@ -48,7 +49,7 @@ function permission(resource: string, action: string) {
 </script>
 
 <template>
-  <TDrawer :visible="Boolean(user)" :header="t('ddi.accessPreview')" size="min(580px, 100vw)" :footer="false" @close="user = null">
+  <ToolDrawer :visible="Boolean(user)" :header="t('ddi.accessPreview')" size="min(580px, 100vw)" @close="user = null">
     <div v-if="user" class="access" data-testid="access-preview" :aria-busy="busy">
       <strong>{{ user.username }}</strong>
       <p>{{ t('ddi.accessIntro') }}</p>
@@ -106,7 +107,7 @@ function permission(resource: string, action: string) {
         </details>
       </template>
     </div>
-  </TDrawer>
+  </ToolDrawer>
 </template>
 
 <style scoped>

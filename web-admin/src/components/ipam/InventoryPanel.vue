@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { computed,ref } from 'vue';
 import {useI18n} from 'vue-i18n';
 import {usePermission} from '@/composables/usePermission';
@@ -88,7 +89,7 @@ async function decide(){
 
 <template>
   <TButton v-if="perm.canRead('ipam')&&perm.canRead('dhcp')" variant="outline" @click="open">{{ t('ddi.invTitle') }}</TButton>
-  <TDrawer :visible="visible" size="min(1080px,100vw)" :header="t('ddi.invTitle')" :footer="false" @close="visible=false;generation++">
+  <ToolDrawer :visible="visible" size="min(1080px,100vw)" :header="t('ddi.invTitle')" @close="visible=false;generation++">
     <section class="audit">
       <div class="filters">
         <TSelect v-model="site" :options="sites" :disabled="busy" filterable :aria-label="t('ddi.site')" @change="changeSite" />
@@ -150,8 +151,8 @@ async function decide(){
         </TSpace>
       </div>
     </section>
-  </TDrawer>
-  <TDialog :visible="!!active" :header="t('ddi.invReview')+' · '+active?.ip_address" :confirm-btn="{loading:busy}" @confirm="decide" @close="active=undefined;error=''">
+  </ToolDrawer>
+  <TDialog v-if="active" :visible="!!active" :header="t('ddi.invReview')+' · '+active?.ip_address" :confirm-btn="{loading:busy}" @confirm="decide" @close="active=undefined;error=''">
     <TForm label-align="top">
       <TFormItem :label="t('ddi.invStatus')">
         <TSelect v-model="action" :options="['confirm','handoff','ignore'].map(value=>({value,label:label(value)}))" />

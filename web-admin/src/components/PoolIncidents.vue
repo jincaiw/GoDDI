@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { get } from '@/service/api/goddi/client';
@@ -35,7 +36,7 @@ watch(visible,value=>{if(value)void load();});
 </script>
 
 <template>
-  <TDrawer v-model:visible="visible" :footer="false" :header="t('ddi.poolAlerts')" size="min(620px,100vw)">
+  <ToolDrawer v-model:visible="visible" :header="t('ddi.poolAlerts')" size="min(620px,100vw)">
     <TButton :loading="loading" variant="outline" @click="load">{{ t('common.refresh') }}</TButton>
     <TAlert v-if="error" theme="error" :message="t('common.failed')" />
     <template v-if="report">
@@ -56,7 +57,7 @@ watch(visible,value=>{if(value)void load();});
         <p>{{ t('ddi.deliveryState') }} · {{ t('ddi.deliveryUnavailable') }}</p>
       </template>
     </template>
-  </TDrawer>
+  </ToolDrawer>
 </template>
 
 <style scoped>
