@@ -295,7 +295,19 @@ func (s *Service) Recheck(ctx context.Context, sid, user string) (map[string]boo
 		return nil, ErrDenied
 	}
 	// Never continue from cached group membership if UserInfo is unavailable.
-	return s.Verify(ctx, i)
+	grants, err := s.Verify(ctx, i)
+	if err != nil {
+		return nil, err
+	}
+	// UserInfo is a network round-trip. A logout or concurrent revocation
+	// while waiting must take precedence over a late positive response.
+	s.mu.Lock()
+	current, ok := s.sessions[sid]
+	s.mu.Unlock()
+	if !ok || current != i || !time.Now().Before(current.expiry) {
+		return nil, ErrDenied
+	}
+	return grants, nil
 }
 
 func (s *Service) SameOrigin(origin string) bool {

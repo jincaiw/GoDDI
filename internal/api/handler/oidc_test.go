@@ -35,6 +35,7 @@ func TestFederatedLoginBindsBrowserAndLiveGroupMembership(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var nonce, challenge, mode string
+	var forgetBeforeReply func()
 	setMode := func(next string) { mu.Lock(); mode = next; mu.Unlock() }
 	const clientID = "console"
 	const sub = "external-subject"
@@ -89,6 +90,8 @@ func TestFederatedLoginBindsBrowserAndLiveGroupMembership(t *testing.T) {
 			return
 		case "other":
 			user = "wrong"
+		case "concurrent-logout":
+			forgetBeforeReply()
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"sub": user, "groups": groups})
 	})
@@ -198,7 +201,7 @@ func TestFederatedLoginBindsBrowserAndLiveGroupMembership(t *testing.T) {
 	setMode("revoked")
 	c, state = begin()
 	finish(callback(c, state, true), 401)
-	for _, reason := range []string{"revoked", "offline"} {
+	for _, reason := range []string{"revoked", "offline", "local-removal", "concurrent-logout"} {
 		setMode("")
 		c, state = begin()
 		ticket := callback(c, state, true)
@@ -224,14 +227,38 @@ func TestFederatedLoginBindsBrowserAndLiveGroupMembership(t *testing.T) {
 		if w.Code != 401 {
 			t.Fatal("local refresh of federated credential")
 		}
-		setMode(reason)
+		if reason == "local-removal" {
+			if _, err := db.Exec("DELETE FROM user_roles WHERE user_id=? AND role_id=?", user, read); err != nil {
+				t.Fatal(err)
+			}
+		} else if reason == "concurrent-logout" {
+			claims, err := h.jwtMgr.ParseToken(token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			mode = reason
+			forgetBeforeReply = func() { h.OIDC.Forget(claims.SessionID) }
+			mu.Unlock()
+		} else {
+			setMode(reason)
+		}
 		call("read", 401)
 		setMode("")
+		if reason == "local-removal" {
+			if _, err := db.Exec("INSERT INTO user_roles(user_id,role_id) VALUES(?,?)", user, read); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// An administrator restoring the grant must not revive a revoked token.
 		call("read", 401)
 	}
 	var count int
-	if err = db.QueryRow("SELECT count(*) FROM login_history WHERE auth_type='oidc' AND success=1").Scan(&count); err != nil || count != 2 {
+	if err = db.QueryRow("SELECT count(*) FROM login_history WHERE auth_type='oidc' AND success=1").Scan(&count); err != nil || count != 4 {
 		t.Fatal(count, err)
+	}
+	if err = db.QueryRow("SELECT count(*) FROM login_history WHERE auth_type='oidc' AND success=0 AND reason='local role grant revoked' AND user_id=?", user).Scan(&count); err != nil || count != 1 {
+		t.Fatal("missing local revocation audit", count, err)
 	}
 }
 
