@@ -25,38 +25,28 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   const csrf = await p.evaluate(() => sessionStorage.getItem('csrf_token') || '');
   const seeded = await p.evaluate(async ({ tok, c: c }) => {
     const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}`, 'X-CSRF-Token': c };
-    const spaces = await (await fetch('/api/v1/ipam/spaces', { headers: h })).json();
-    let space = (spaces.data || [])[0];
-    if (!space) {
-      const r = await fetch('/api/v1/ipam/spaces', {
-        method: 'POST', headers: h,
-        body: JSON.stringify({ name: 'ui22-space-' + Date.now(), description: 'ui22' })
-      });
-      space = (await r.json()).data;
-    }
-    if (!space || !space.id) return { ok: false, reason: 'no space' };
-    const subnets = await (await fetch('/api/v1/ipam/subnets?space_id=' + space.id, { headers: h })).json();
-    let subnet = (subnets.data || [])[0];
-    if (!subnet) {
-      const r = await fetch('/api/v1/ipam/subnets', {
-        method: 'POST', headers: h,
-        body: JSON.stringify({ space_id: space.id, name: 'ui22-subnet', cidr: '203.0.113.0/24' })
-      });
-      const text = await r.text();
-      subnet = text ? (JSON.parse(text).data) : null;
-    }
-    if (!subnet || !subnet.id) return { ok: false, reason: 'no subnet' };
-    // The address must fall inside the subnet that was picked: a seeded
-    // environment already has subnets, and allocating outside one is refused.
-    const cidr = String(subnet.cidr || '203.0.113.0/24');
-    const base = cidr.split('/')[0].split('.').slice(0, 3).join('.');
-    const ip = base + '.' + (10 + (Date.now() % 200));
+    // Do not derive a v4 test address from whichever subnet happens to
+    // sort first. It can be IPv6, retired, or a completely occupied /32.
+    const suffix = Date.now();
+    const host = 'ui22-host-' + suffix;
+    const createdSpace = await fetch('/api/v1/ipam/spaces', {
+      method: 'POST', headers: h, body: JSON.stringify({ name: 'ui22-space-' + suffix })
+    });
+    const space = (await createdSpace.json()).data;
+    if (!space?.id) return { ok: false, reason: 'no space' };
+    const createdSubnet = await fetch('/api/v1/ipam/subnets', {
+      method: 'POST', headers: h,
+      body: JSON.stringify({ space_id: space.id, name: 'ui22-subnet', cidr: '203.0.113.0/24' })
+    });
+    const subnet = (await createdSubnet.json()).data;
+    if (!subnet?.id) return { ok: false, reason: 'no subnet' };
+    const ip = '203.0.113.198';
     const r = await fetch('/api/v1/ipam/addresses/allocate', {
       method: 'POST', headers: h,
-      body: JSON.stringify({ subnet_id: subnet.id, ip_address: ip, hostname: 'ui22-host' })
+      body: JSON.stringify({ subnet_id: subnet.id, ip_address: ip, hostname: host })
     });
     const text = await r.text();
-    return { ok: r.status === 201 || r.status === 200, ip, body: text.slice(0, 200) };
+    return { ok: r.status === 201 || r.status === 200, ip, host, space: space.id, body: text.slice(0, 200) };
   }, { tok: token, c: csrf });
   step('UI22 seeded a real IPAM address', seeded.ok, JSON.stringify(seeded));
 
@@ -77,19 +67,19 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('UI22 hit carries a real address', /\d+\.\d+\.\d+\.\d+/.test(panelText), panelText.slice(0, 160).replace(/\n/g, '|'));
 
   // An IPAM hit must navigate to the addresses page.
-  const ipamHit = panel.locator('button', { hasText: /IPAM 地址|IPAM address/ }).first();
+  const ipamHit = panel.locator('button', { hasText: /IPAM 地址|IPAM address/ }).filter({ hasText: seeded.host }).first();
   if (await ipamHit.count()) {
     await ipamHit.click();
     await p.waitForTimeout(1400);
     step('UI22 IPAM hit navigates to addresses', p.url().includes('/ipam/addresses'), p.url());
     const selected = new URL(p.url()).searchParams;
-    step('UI22 selected exact address and space', selected.get('ip') === needle && Boolean(selected.get('space')));
+    step('UI22 selected exact address and space', selected.get('ip') === needle && selected.get('space') === seeded.space);
     // Several mounted tools own drawers. Wait for the actual address detail,
     // then verify its loaded device identity as well as the selected IP.
-    const drawer = p.locator('.t-drawer:visible').filter({ hasText: needle }).filter({ hasText: 'ui22-host' });
+    const drawer = p.locator('.t-drawer:visible').filter({ hasText: needle }).filter({ hasText: seeded.host });
     await drawer.first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
     const detail = await drawer.count() === 1 ? await drawer.first().innerText() : '';
-    step('UI22 opens the selected device', detail.includes(needle) && detail.includes('ui22-host'));
+    step('UI22 opens the selected device', detail.includes(needle) && detail.includes(seeded.host));
     await p.keyboard.press('Escape');
     await p.waitForTimeout(500);
   } else {

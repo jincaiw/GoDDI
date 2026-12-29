@@ -425,7 +425,7 @@ jobs:
           export GODDI_TEST_DB=/tmp/goddi-browser/goddi.db
           # h2-report-ref needs generated tests/h2/reports evidence -> local only.
           export GODDI_SUITES="docs contracts i18n theme keyboard route-audit batch16 batch17 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy"
-          export GODDI_SUITES="$(echo batch{18..32}) $GODDI_SUITES"
+          export GODDI_SUITES="$(echo batch{18..32}) $GODDI_SUITES batch33"
           mkdir -p .agents/v38/evidence
           ./test/browser/run.sh | tee .agents/v38/evidence/browser-run.log
 
