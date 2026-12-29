@@ -36,6 +36,10 @@ func labSocket(t *testing.T, store *SQLStore) (*Server, net.Conn, func()) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	srv := testServer(t, store)
+	srv.ID, err = store.ServerID(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv.Listening = new(atomic.Bool)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -138,6 +142,7 @@ func TestDualIAWireRenewRebindRestartRelease(t *testing.T) {
 		}
 	}
 	srv, client, stop := labSocket(t, store)
+	before := srv.ID.DUID
 	exchangeDual(t, srv, client, dhcpv6.MessageTypeSolicit)
 	check("active", 0, 1)
 	exchangeDual(t, srv, client, dhcpv6.MessageTypeRequest)
@@ -161,6 +166,9 @@ func TestDualIAWireRenewRebindRestartRelease(t *testing.T) {
 	t.Log("reopened serving store and restarted listener")
 	check("active", 2, 2)
 	srv, client, stop = labSocket(t, store)
+	if !duidEqual(before, srv.ID.DUID) {
+		t.Fatal("listener changed its DUID on restart")
+	}
 	exchangeDual(t, srv, client, dhcpv6.MessageTypeRebind)
 	check("active", 2, 3)
 	exchangeDual(t, srv, client, dhcpv6.MessageTypeRelease)

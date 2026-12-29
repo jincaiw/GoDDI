@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -985,7 +984,7 @@ func runServer(configPath string) error {
 		if err6 != nil {
 			return fmt.Errorf("initialize DHCPv6 store: %w", err6)
 		}
-		id6, err6 := dhcpserver6.NewServerID(net.HardwareAddr{0x02, 0, 0, 0, 0, 0x01})
+		id6, err6 := store6.ServerID(context.Background())
 		if err6 != nil {
 			return fmt.Errorf("initialize DHCPv6 server id: %w", err6)
 		}
