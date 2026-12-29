@@ -679,3 +679,28 @@ func TestLeaseTransferPreservesTimeInstants(t *testing.T) {
 	}
 	check(control, "2026-10-05T13:00:00Z")
 }
+
+func TestDNSViewProjectionTracksSourceOnlyChanges(t *testing.T) {
+	control, store, rep := newZonePair(t)
+	insertControlZone(t, control, "z1", "inside.example.")
+	apply := func(stmt, want string) {
+		t.Helper()
+		if _, err := control.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+		result, err := rep.Sync(t.Context(), DomainDNS)
+		if err != nil || !result.Applied {
+			t.Fatalf("view revision not applied: %+v, %v", result, err)
+		}
+		var got string
+		if err := store.QueryRow(`SELECT COALESCE(v.source_cidrs,'missing') FROM dns_zones z
+ LEFT JOIN dns_views v ON v.id=z.view_id WHERE z.id='z1' AND z.view_id='office'`).Scan(&got); err != nil || got != want {
+			t.Fatalf("projected view %q, want %q, err=%v", got, want, err)
+		}
+	}
+	apply(`INSERT INTO dns_views(id,name,source_cidrs) VALUES ('office','Inside','["192.0.2.0/24"]');
+ UPDATE dns_zones SET view_id='office' WHERE id='z1'`, `["192.0.2.0/24"]`)
+	apply(`UPDATE dns_views SET source_cidrs='["2001:db8::/48"]',revision=revision+1 WHERE id='office'`, `["2001:db8::/48"]`)
+	apply(`DELETE FROM dns_views WHERE id='office'`, "missing")
+	apply(`INSERT INTO dns_views(id,name,source_cidrs) VALUES ('office','Inside','["198.51.100.0/24"]')`, `["198.51.100.0/24"]`)
+}

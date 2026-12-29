@@ -102,12 +102,15 @@ var dhcpTables = []table{
 }
 
 var dnsTables = []table{
+	{name: "dns_views", key: "id", mode: replaceWhole, columns: []string{
+		"id", "name", "source_cidrs", "priority", "revision",
+	}},
 	{name: "dns_zones", key: "id", mode: replaceWhole, columns: []string{
 		"id", "name", "type", "enabled", "dnssec_enabled", "default_ttl",
 		"soa_mname", "soa_rname", "serial", "refresh", "retry", "expire",
 		"minimum", "transfer_policy", "update_policy", "acl", "catalog",
 		"nsec3_iterations", "nsec3_salt", "nsec3_optout", "last_sync_at",
-		"last_sync_attempt_at", "sync_failure_count", "created_at", "updated_at",
+		"last_sync_attempt_at", "sync_failure_count", "created_at", "updated_at", "view_id",
 	}},
 	// Records are the one table with two authors, so they are the one table
 	// that is not replaced wholesale. See replaceControlAuthored.

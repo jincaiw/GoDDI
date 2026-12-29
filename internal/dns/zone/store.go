@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jincaiw/GoDDI/internal/dns/dnsview"
 	"github.com/miekg/dns"
 )
 
@@ -34,6 +35,8 @@ type ZoneRecord struct {
 
 // zoneData holds the in-memory data for a single zone.
 type zoneData struct {
+	viewID  string
+	views   *dnsview.Store
 	zone    *Zone
 	records map[string][]dns.RR // key: lowercase name -> records
 	// Built before publishing the snapshot. Flat zones need neither map.
@@ -253,7 +256,7 @@ func (s *Store) loadFromDB() (map[string]*zoneData, time.Time) {
 	zoneRows, err := tx.Query(`
 		SELECT id, name, type, enabled, dnssec_enabled, default_ttl,
 			soa_mname, soa_rname, serial, refresh, retry, expire, minimum,
-			transfer_policy, update_policy, acl, COALESCE(catalog, ''), created_at, updated_at
+			transfer_policy, update_policy, acl, COALESCE(catalog, ''), created_at, updated_at, COALESCE(view_id,'')
 		FROM dns_zones WHERE enabled = 1
 	`)
 	if err != nil {
@@ -263,13 +266,15 @@ func (s *Store) loadFromDB() (map[string]*zoneData, time.Time) {
 	defer zoneRows.Close()
 
 	zoneMap := make(map[string]*Zone) // id -> Zone
+	bindings := make(map[string]string)
 	for zoneRows.Next() {
 		var z Zone
+		var viewID string
 		var transferPolicy, updatePolicy, aclJSON sql.NullString
 		if err := zoneRows.Scan(
 			&z.ID, &z.Name, &z.Type, &z.Enabled, &z.DNSSECEnabled, &z.DefaultTTL,
 			&z.SOA_MName, &z.SOA_RName, &z.Serial, &z.Refresh, &z.Retry, &z.Expire, &z.Minimum,
-			&transferPolicy, &updatePolicy, &aclJSON, &z.Catalog, &z.CreatedAt, &z.UpdatedAt,
+			&transferPolicy, &updatePolicy, &aclJSON, &z.Catalog, &z.CreatedAt, &z.UpdatedAt, &viewID,
 		); err != nil {
 			slog.Error("zone_store: failed to scan zone", "error", err)
 			return nil, time.Time{}
@@ -303,6 +308,9 @@ func (s *Store) loadFromDB() (map[string]*zoneData, time.Time) {
 		if aclJSON.Valid {
 			z.ACL = parseZoneACL(aclJSON.String)
 		}
+		if viewID != "" {
+			bindings[z.ID] = viewID
+		}
 		zoneMap[z.ID] = &z
 	}
 	if err := zoneRows.Err(); err != nil {
@@ -312,6 +320,17 @@ func (s *Store) loadFromDB() (map[string]*zoneData, time.Time) {
 	if err := zoneRows.Close(); err != nil {
 		slog.Error("zone_store: failed to close zone rows", "error", err)
 		return nil, time.Time{}
+	}
+
+	// Read the zone, view selector and records in one SQLite snapshot.
+	// On a bad view table, bound zones will be refused, global zones still work.
+	var views *dnsview.Store
+	if len(bindings) != 0 {
+		views = dnsview.NewStore()
+		if err := views.Load(tx); err != nil {
+			slog.Error("zone_store: refusing view-bound zones", "error", err)
+			views = nil
+		}
 	}
 
 	// Load records. Records whose expiry is in the past are skipped so an
@@ -375,7 +394,8 @@ func (s *Store) loadFromDB() (map[string]*zoneData, time.Time) {
 	newZones := make(map[string]*zoneData)
 	for zoneID, z := range zoneMap {
 		zd := &zoneData{
-			zone:    z,
+			zone:   z,
+			viewID: bindings[zoneID], views: views,
 			records: make(map[string][]dns.RR),
 		}
 
@@ -522,6 +542,62 @@ func (s *Store) Lookup(qname string, qtype uint16) (string, []dns.RR, bool) {
 	}
 
 	return "", nil, false
+}
+
+// Query pins the access decision and records to one immutable publication.
+// A reload between checking a binding and reading the answer cannot switch
+// the request to a different view or to a less specific parent zone.
+type Query struct {
+	Zone            string
+	Denied, Expired bool
+	name            string
+	data            *zoneData
+}
+
+// ForQuery selects the most specific visible zone before recursion or cache.
+func (s *Store) ForQuery(qname, clientIP string) Query {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	name := dns.Fqdn(strings.ToLower(qname))
+	for candidate := name; ; {
+		if zd := s.zones[candidate]; zd != nil {
+			if !zd.zone.ACL.ACLAllows(ACLQuery, clientIP) || !zd.views.AllowsID(zd.viewID, clientIP) {
+				return Query{Denied: true}
+			}
+			if zd.special == "" {
+				_, expired := s.expired[candidate]
+				return Query{Zone: candidate, Expired: expired, name: name, data: zd}
+			}
+		}
+		i := strings.IndexByte(candidate, '.')
+		if i < 0 || i == len(candidate)-1 {
+			return Query{}
+		}
+		candidate = candidate[i+1:]
+	}
+}
+
+func (q Query) Lookup(qtype uint16) []dns.RR {
+	if q.data == nil {
+		return nil
+	}
+	return q.data.lookupInZone(q.Zone, q.name, qtype)
+}
+
+func (q Query) Delegation() ([]dns.RR, []dns.RR, bool) {
+	return q.data.delegation(q.Zone, q.name)
+}
+
+func (q Query) IsForwardingZone() bool {
+	return q.data != nil && (q.data.zone.Type == string(ZoneTypeForward) || q.data.zone.Type == string(ZoneTypeStub))
+}
+
+func (q Query) NameExists() bool { return q.data.nameExists(q.Zone, q.name) }
+func (q Query) SOA() dns.RR {
+	if q.data == nil || q.data.soa == nil {
+		return nil
+	}
+	return q.data.soa
 }
 
 // MatchingZone returns the most specific local zone that would be
@@ -680,8 +756,11 @@ func (s *Store) ZoneSOA(zoneName string) dns.RR {
 func (s *Store) NameExists(zoneName, qname string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	zd, ok := s.zones[zoneName]
-	if !ok {
+	return s.zones[zoneName].nameExists(zoneName, qname)
+}
+
+func (zd *zoneData) nameExists(zoneName, qname string) bool {
+	if zd == nil {
 		return false
 	}
 	fqdn := dns.Fqdn(strings.ToLower(qname))
@@ -709,8 +788,11 @@ func (s *Store) NameExists(zoneName, qname string) bool {
 func (s *Store) Delegation(zoneName, qname string) (ns []dns.RR, glue []dns.RR, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	zd, found := s.zones[zoneName]
-	if !found {
+	return s.zones[zoneName].delegation(zoneName, qname)
+}
+
+func (zd *zoneData) delegation(zoneName, qname string) (ns []dns.RR, glue []dns.RR, ok bool) {
+	if zd == nil {
 		return nil, nil, false
 	}
 	zone := dns.Fqdn(strings.ToLower(zoneName))

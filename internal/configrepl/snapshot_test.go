@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jincaiw/GoDDI/internal/dataplane"
@@ -204,5 +205,52 @@ func TestApplySnapshotIdempotent(t *testing.T) {
 	dst.QueryRow(`SELECT COUNT(*) FROM dhcp_scopes`).Scan(&c)
 	if c != 1 {
 		t.Fatalf("scope rows = %d after two applies, want 1", c)
+	}
+}
+
+func TestSnapshotCarriesZoneBindingAndViewTogether(t *testing.T) {
+	ctx := t.Context()
+	src, dst := newDB(t), newDB(t)
+	for _, db := range []*sql.DB{src, dst} {
+		for _, name := range []string{"dns_views", "dns_zones"} {
+			columns := specByName(name).Columns
+			if _, err := db.Exec("CREATE TABLE " + name + " (" + strings.Join(columns, ",") + ",PRIMARY KEY(id))"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := src.Exec(`INSERT INTO dns_views(id,name,source_cidrs,priority,revision) VALUES ('a','Office','["192.0.2.0/24"]',10,1);
+		INSERT INTO dns_zones(id,name,view_id) VALUES ('z','inside.test.','a')`); err != nil {
+		t.Fatal(err)
+	}
+	replicate := func(want string) int64 {
+		t.Helper()
+		snap, err := ReadSnapshot(ctx, src, "author", specs())
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := EncodeSnapshotJSON(snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := DecodeSnapshotJSON(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = ApplySnapshot(ctx, dst, decoded, specs()); err != nil {
+			t.Fatal(err)
+		}
+		var cidrs string
+		if err = dst.QueryRow(`SELECT v.source_cidrs FROM dns_views v JOIN dns_zones z ON z.view_id=v.id WHERE z.id='z'`).Scan(&cidrs); err != nil || cidrs != want {
+			t.Fatalf("replica selector = %q, want %q: %v", cidrs, want, err)
+		}
+		return snap.Version
+	}
+	first := replicate(`["192.0.2.0/24"]`)
+	if _, err := src.Exec(`UPDATE dns_views SET source_cidrs='["2001:db8::/32"]'`); err != nil {
+		t.Fatal(err)
+	}
+	if next := replicate(`["2001:db8::/32"]`); first == next {
+		t.Fatal("selector-only change preserved snapshot version")
 	}
 }

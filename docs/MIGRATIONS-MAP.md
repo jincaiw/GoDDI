@@ -6,9 +6,11 @@ GoDDI 存在多个**相互独立**的迁移集合，分属不同 SQLite 数据�
 
 | 目录 | 目标库 | 驱动/机制 | 编号范围 | 说明 |
 |---|---|---|---|---|
-| `migrations/` | 控制面主库（`goddi.db`） | goose（`assets.go` 嵌入 `migrations/*.sql`，`DB.RunMigrationsFS`） | 001–074（连续） | 权威业务库：auth/dns/dhcp/ipam/system/facts/config-repl |
-| `internal/dataplane/migrations/` | 数据面库（`dnsdata.db`） | 独立 `//go:embed migrations/*.sql`（`internal/dataplane/store.go`） | 001–032（连续） | 只读数据面/复制消费侧所用表 |
+| `migrations/` | 控制面主库（`goddi.db`） | goose（`assets.go` 嵌入 `migrations/*.sql`，`DB.RunMigrationsFS`） | 001–075（连续） | 权威业务库：auth/dns/dhcp/ipam/system/facts/config-repl |
+| `internal/dataplane/migrations/` | 数据面库（`dnsdata.db`） | 独立 `//go:embed migrations/*.sql`（`internal/dataplane/store.go`） | 001–033（连续） | 只读数据面/复制消费侧所用表 |
 | `internal/enterprise/ipamstore/migrations/` | 企业 IPAM 参考库 | 独立 embed + 摘要校验（`internal/enterprise/ipamstore/store.go`） | 001–002 | **参考/候选**，非生产 DDL，不得直接应用于生产库 |
+
+控制库 075 使来源网段和优先级变更触发 DNS 同步。数据面 033 补齐视图表，升级后首次同步会刷新区域绑定。配置复制两端应使用同一版表结构，升级后核对视图来源和实际应答。回退旧程序前先隔离受限区域，旧程序无法保证视图隔离。
 
 ## 已移除
 

@@ -4,12 +4,12 @@ package main
 //
 // P0-G1 pins the split: this work tree's baseline is the upstream commit
 // 8d665d2, whose last release tags (v0.8.2/v0.9.0) carried **25** control
-// migrations. The current tree ships **32**. A real site upgrading runs
+// migrations. The current tree ships **75**. A real site upgrading runs
 // exactly this path: a database carrying the 25-migration baseline and its
 // data, then the newer binary's migrations on top.
 //
 // The drill builds that legacy database (migrations 001–025 from the current
-// tree's own migration files — the 026–032 set did not exist at the
+// tree's own migration files — the 026–075 set did not exist at the
 // baseline), inserts legacy-shaped rows, applies the remaining migrations,
 // and asserts the data survived byte-for-byte in the columns a real site
 // would check. It cannot prove anything about data this synthetic fixture
@@ -51,8 +51,8 @@ func splitLegacyAndCurrent(t *testing.T) (legacyDir, currentDir string, legacyNa
 	// map required by R11-020.
 	// 068 adds the IPAM fenced-status triggers that bump the DHCP revision.
 	// 069 records V2 maintenance reservations, challenges and pending evidence.
-	if len(names) != 74 {
-		t.Fatalf("this drill pins the migration split: got %d files, want 74 (25 legacy + 49 current)", len(names))
+	if len(names) != 75 {
+		t.Fatalf("this drill pins the migration split: got %d files, want 75 (25 legacy + 50 current)", len(names))
 	}
 	legacyDir = t.TempDir()
 	currentDir = t.TempDir()
@@ -107,13 +107,13 @@ func TestLegacyBaselineUpgradeKeepsTheData(t *testing.T) {
 		t.Fatalf("inserting a legacy user: %v", err)
 	}
 
-	// 3. The newer binary applies the remaining migrations (26–032) from its
+	// 3. The newer binary applies the remaining migrations (26–075) from its
 	// embedded set — goose skips the 25 already applied.
 	if err := dbh.RunMigrationsFS(goddiassets.Migrations()); err != nil {
 		t.Fatalf("applying the current migrations over the legacy baseline: %v", err)
 	}
 
-	// 4. The version table says all 32 applied.
+	// 4. The version table says all 75 applied.
 	var version int64
 	if err := dbh.QueryRow(`SELECT max(version_id) FROM goose_db_version`).Scan(&version); err != nil {
 		t.Fatalf("reading the goose version: %v", err)
@@ -145,7 +145,7 @@ func TestLegacyBaselineUpgradeKeepsTheData(t *testing.T) {
 		t.Fatal("the legacy user must stay enabled through the upgrade")
 	}
 
-	// 6. The new-migration objects exist (a spot check from the 026–032 set).
+	// 6. The new-migration objects exist (a spot check from the 026–075 set).
 	var newTables int
 	if err := dbh.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('dns_zone_transfer','dns_dynamic_update_policies')`).Scan(&newTables); err != nil {
 		t.Fatal(err)

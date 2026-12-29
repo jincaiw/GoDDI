@@ -143,6 +143,7 @@ type StoredView struct {
 	ID          string
 	Name        string
 	SourceCIDRs []string
+	prefixes    []netip.Prefix
 	Priority    int
 	Revision    int64
 }
@@ -154,13 +155,14 @@ type Store struct {
 	views []StoredView
 }
 
-// NewStore returns an empty store. With no views loaded, every zone is visible
-// and the resolver behaves exactly as it did before views existed.
+// NewStore returns an empty store. Only unbound zones are global.
 func NewStore() *Store { return &Store{} }
 
 // Load replaces the loaded views from a database. An error leaves the previous
 // set in place, so a failed reload cannot silently drop visibility rules.
-func (s *Store) Load(db *sql.DB) error {
+func (s *Store) Load(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) error {
 	rows, err := db.Query(`
 		SELECT id, name, source_cidrs, priority, revision
 		FROM dns_views ORDER BY priority DESC, name`)
@@ -178,6 +180,12 @@ func (s *Store) Load(db *sql.DB) error {
 		if err := json.Unmarshal([]byte(raw), &v.SourceCIDRs); err != nil {
 			return fmt.Errorf("view %s has invalid source CIDRs: %w", v.Name, err)
 		}
+		// Compile once at snapshot load, not once per DNS packet.
+		for _, cidr := range v.SourceCIDRs {
+			if p, err := netip.ParsePrefix(cidr); err == nil {
+				v.prefixes = append(v.prefixes, p)
+			}
+		}
 		loaded = append(loaded, v)
 	}
 	if err := rows.Err(); err != nil {
@@ -194,7 +202,10 @@ func (s *Store) Views() []StoredView {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]StoredView, len(s.views))
-	copy(out, s.views)
+	for i, v := range s.views {
+		out[i] = v
+		out[i].SourceCIDRs = append([]string(nil), v.SourceCIDRs...)
+	}
 	return out
 }
 
@@ -206,26 +217,33 @@ func (s *Store) Views() []StoredView {
 // A valid IP with an explicit prefix length in a stored CIDR is required: an
 // unparseable entry is ignored rather than treated as matching everything.
 func (s *Store) Match(clientIP string) *StoredView {
+	v := s.match(clientIP)
+	if v == nil {
+		return nil
+	}
+	copied := *v
+	copied.SourceCIDRs = append([]string(nil), v.SourceCIDRs...)
+	return &copied
+}
+
+func (s *Store) match(clientIP string) *StoredView {
 	ip, err := netip.ParseAddr(strings.TrimSpace(clientIP))
 	if err != nil {
 		return nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	ip = ip.Unmap()
 	var best *StoredView
 	bestBits := -1
 	for i := range s.views {
 		v := &s.views[i]
-		for _, cidr := range v.SourceCIDRs {
-			prefix, err := netip.ParsePrefix(cidr)
-			if err != nil {
-				continue
-			}
+		for _, prefix := range v.prefixes {
 			if !prefix.Contains(ip) {
 				continue
 			}
-			if v.Priority > bestPriority(best) ||
-				(v.Priority == bestPriority(best) && prefix.Bits() > bestBits) {
+			if best == nil || v.Priority > best.Priority ||
+				(v.Priority == best.Priority && prefix.Bits() > bestBits) {
 				best, bestBits = v, prefix.Bits()
 			}
 		}
@@ -233,40 +251,29 @@ func (s *Store) Match(clientIP string) *StoredView {
 	return best
 }
 
-func bestPriority(v *StoredView) int {
-	if v == nil {
-		return -1
-	}
-	return v.Priority
-}
-
-// Allows reports whether a client may see a zone.
-//
-// A zone with no view_id is global and visible to everyone. A zone bound to a
-// view is visible only to clients that view claims. With no views loaded at
-// all, every zone is visible: an unconfigured server behaves exactly as it did
-// before split-horizon DNS existed.
-//
-// An unreadable zone binding denies visibility. Silently treating an unknown
-// binding as global could leak an internal zone to an external client.
-func (s *Store) Allows(db *sql.DB, clientIP, zoneName string) bool {
-	s.mu.RLock()
-	configured := len(s.views) > 0
-	s.mu.RUnlock()
-	if !configured {
+// AllowsID checks a binding from the same snapshot as the view selectors.
+// An unresolved binding cannot turn a restricted zone into a global zone.
+func (s *Store) AllowsID(viewID, clientIP string) bool {
+	if viewID == "" {
 		return true
 	}
+	if s == nil {
+		return false
+	}
+	v := s.match(clientIP)
+	return v != nil && v.ID == viewID
+}
+
+// Allows is the management-side lookup. The packet path uses AllowsID with
+// a binding already read alongside the in-memory zone records.
+func (s *Store) Allows(db *sql.DB, clientIP, zoneName string) bool {
 	var viewID sql.NullString
-	if err := db.QueryRow(
-		`SELECT view_id FROM dns_zones WHERE name = ?`, zoneName).Scan(&viewID); err != nil {
-		return false
+	err := db.QueryRow(`SELECT view_id FROM dns_zones WHERE name=?`, zoneName).Scan(&viewID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// With no configured views an absent zone is outside our authority.
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return len(s.views) == 0
 	}
-	if !viewID.Valid || strings.TrimSpace(viewID.String) == "" {
-		return true // global zone
-	}
-	v := s.Match(clientIP)
-	if v == nil {
-		return false
-	}
-	return v.ID == viewID.String
+	return err == nil && s.AllowsID(viewID.String, clientIP)
 }
