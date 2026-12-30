@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -34,8 +35,12 @@ type QueryLogEntry struct {
 type QueryLogger struct {
 	db      *sql.DB
 	entries chan QueryLogEntry
-	quit    chan struct{}
 	done    chan struct{}
+
+	// Writers share this lock only while attempting a nonblocking send.
+	// Closing the input is the single boundary between acceptance and drain.
+	inputMu sync.RWMutex
+	closed  bool
 
 	bufferSize    int
 	batchSize     int
@@ -84,7 +89,6 @@ func NewQueryLogger(db *sql.DB, retentionDays int) *QueryLogger {
 	ql := &QueryLogger{
 		db:            db,
 		entries:       make(chan QueryLogEntry, 10000),
-		quit:          make(chan struct{}),
 		done:          make(chan struct{}),
 		bufferSize:    10000,
 		batchSize:     100,
@@ -100,6 +104,14 @@ func NewQueryLogger(db *sql.DB, retentionDays int) *QueryLogger {
 // Log queues a query log entry for async writing.
 // Non-blocking: if the channel is full, the entry is dropped.
 func (ql *QueryLogger) Log(entry QueryLogEntry) {
+	if !ql.inputMu.TryRLock() {
+		return // Close is the only exclusive user. Never wait on shutdown.
+	}
+	defer ql.inputMu.RUnlock()
+	if ql.closed {
+		return
+	}
+
 	if entry.ID == "" {
 		entry.ID = uuid.New().String()
 	}
@@ -131,7 +143,12 @@ func (ql *QueryLogger) processLoop() {
 
 	for {
 		select {
-		case entry := <-ql.entries:
+		case entry, open := <-ql.entries:
+			if !open {
+				// A closed channel delivers its buffered entries first.
+				ql.flush(batch)
+				return
+			}
 			batch = append(batch, entry)
 			if len(batch) >= ql.batchSize {
 				ql.flush(batch)
@@ -147,28 +164,6 @@ func (ql *QueryLogger) processLoop() {
 		case <-cleanupTicker.C:
 			// Periodic cleanup of old entries.
 			ql.cleanup()
-
-		case <-ql.quit:
-			// Drain remaining entries.
-			if len(batch) > 0 {
-				ql.flush(batch)
-			}
-			// Drain channel.
-			for {
-				select {
-				case entry := <-ql.entries:
-					batch = append(batch, entry)
-					if len(batch) >= ql.batchSize {
-						ql.flush(batch)
-						batch = batch[:0]
-					}
-				default:
-					if len(batch) > 0 {
-						ql.flush(batch)
-					}
-					return
-				}
-			}
 		}
 	}
 }
@@ -300,8 +295,13 @@ func (ql *QueryLogger) recordCleanupError(err error, deleted int64) {
 
 // Close stops the query logger and flushes remaining entries.
 func (ql *QueryLogger) Close() {
-	close(ql.quit)
-	<-ql.done // Wait for processLoop to finish.
+	ql.inputMu.Lock()
+	if !ql.closed {
+		ql.closed = true
+		close(ql.entries)
+	}
+	ql.inputMu.Unlock()
+	<-ql.done
 }
 
 // DroppedCount returns the total number of dropped log entries.
