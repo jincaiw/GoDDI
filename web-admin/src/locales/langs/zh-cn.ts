@@ -1031,6 +1031,7 @@ const local: App.I18n.Schema = {
       fingerprint: '证书指纹',
       noFingerprint: '未观测到',
       empty: '尚未注册任何节点',
+      unavailable: '无法读取节点清单，请刷新重试。',
     },
   },
   dns: {

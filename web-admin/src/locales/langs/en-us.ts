@@ -1035,6 +1035,7 @@ const local: App.I18n.Schema = {
       fingerprint: 'Certificate fingerprint',
       noFingerprint: 'Not observed',
       empty: 'No nodes are registered',
+      unavailable: 'Could not load the node inventory. Refresh to try again.',
     },
   },
   dns: {
