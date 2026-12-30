@@ -80,11 +80,15 @@ const NEW_IP = `192.0.2.${octetExceptSeed(2, 127, '192.0.2')}`
 const SECOND_IP = `192.0.2.${octet(128, 253)}`
 const SPARSE_IP = `198.50.${octet(2, 127)}.${octet(2, 253)}`
 
-const IMPORT_CSV = [
-  CSV_HEADER,
-  `${NEW_IP},used,aa:bb:cc:dd:ee:20,host-a,ops,dev1,rack1,created by the console smoke test`,
-  `${SECOND_IP},used,,host-b,ops,dev2,rack1,created by the console smoke test`,
-].join('\n')
+function importCsv(first: string, second: string) {
+  return [
+    CSV_HEADER,
+    `${first},used,aa:bb:cc:dd:ee:20,host-a,ops,dev1,rack1,created by the console smoke test`,
+    `${second},used,,host-b,ops,dev2,rack1,created by the console smoke test`,
+  ].join('\n')
+}
+
+const IMPORT_CSV = importCsv(NEW_IP, SECOND_IP)
 
 const SPARSE_CSV = [CSV_HEADER, `${SPARSE_IP},used,,sparse-host,ops,dev9,rack9,nothing has a row for this yet`].join('\n')
 
@@ -92,16 +96,10 @@ const SPARSE_CSV = [CSV_HEADER, `${SPARSE_IP},used,,sparse-host,ops,dev9,rack9,n
 // reading of it can be applied and the whole batch is refused.
 const CONTRADICTORY_CSV = ['ip_address,status,hostname', '192.0.2.30,used,dup-a', '192.0.2.30,used,dup-b'].join('\n')
 
-/**
- * A row for exactly this address.
- *
- * The address list holds every address in the subnet, so a plain substring
- * match for "192.0.2.10" also matches "192.0.2.100" through "192.0.2.109".
- * The lookahead is what makes these assertions about one address.
- */
-function ipRow(page: Page, ip: string): Locator {
-  const escaped = ip.replace(/\./g, '\\.')
-  return page.locator('tr').filter({ hasText: new RegExp(`(^|[^0-9.])${escaped}(?![0-9])`) })
+// Match one complete IP cell. Whole-row text can include both the line
+// number and other addresses that share the same leading digits.
+function ipRow(page: Page, ip: string, within: Page | Locator = page): Locator {
+  return within.locator('tr').filter({ has: page.getByRole('cell', { name: ip, exact: true }) })
 }
 
 async function login(page: Page) {
@@ -186,7 +184,12 @@ async function openPoolWizard(page: Page, subnetName: string, subnetCidr: string
 test('the preview reports what the import would do and writes nothing', async ({ page }) => {
   await login(page)
   const modal = await openImportDialog(page, SUBNET_NAME, SUBNET_CIDR)
-  await pickFile(modal, IMPORT_CSV, 'addresses.csv')
+  // Exercise a prefix pair like .23 and .239 in every dry run. The writing
+  // tests still use the full address ranges above.
+  const short = octetExceptSeed(13, 24, '192.0.2')
+  const first = `192.0.2.${short}`
+  const second = `192.0.2.${octetExceptSeed(short * 10, short * 10 + 9, '192.0.2')}`
+  await pickFile(modal, importCsv(first, second), 'addresses.csv')
 
   await modal.getByRole('button', { name: 'Preview', exact: true }).click()
 
@@ -196,14 +199,15 @@ test('the preview reports what the import would do and writes nothing', async ({
 
   // The /24 is materialised, so these rows already exist as "available" and the
   // plan has to say update, with the fields it would change.
-  const row = modal.locator('tr').filter({ hasText: NEW_IP })
+  const row = ipRow(page, first, modal)
+  await expect(ipRow(page, second, modal)).toContainText('Update')
   await expect(row).toContainText('Update')
   await expect(row).toContainText('hostname')
 
   await expect(modal.getByRole('button', { name: 'Import', exact: true })).toBeEnabled()
 
   // Nothing was written: the address is still available and still unnamed.
-  const afterPreview = await addressViaApi(page, NEW_IP)
+  const afterPreview = await addressViaApi(page, first)
   expect(afterPreview).not.toBeNull()
   expect(afterPreview!.status).toBe('available')
   expect(afterPreview!.hostname ?? '').toBe('')
@@ -233,7 +237,7 @@ test('a confirming import applies the plan, and a second preview then says uncha
   await pickFile(modal, IMPORT_CSV, 'addresses.csv')
   await modal.getByRole('button', { name: 'Preview', exact: true }).click()
 
-  const row = modal.locator('tr').filter({ hasText: NEW_IP })
+  const row = ipRow(page, NEW_IP, modal)
   await expect(row).toContainText('Unchanged')
   await expect(row).not.toContainText('Update')
   await expect(modal.getByText('nothing has been written yet')).toBeVisible()
@@ -247,7 +251,7 @@ test('a sparse subnet reports creates, because nothing has a row there yet', asy
   await modal.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(modal.getByText('nothing has been written yet')).toBeVisible()
 
-  const row = modal.locator('tr').filter({ hasText: SPARSE_IP })
+  const row = ipRow(page, SPARSE_IP, modal)
   await expect(row).toContainText('Create')
 
   await modal.getByRole('button', { name: 'Import', exact: true }).click()
