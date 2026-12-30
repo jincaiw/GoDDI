@@ -354,6 +354,7 @@ declare namespace App {
         fingerprint: string;
         noFingerprint: string;
         empty: string;
+        unavailable: string;
       };
     };
     ddi: {
