@@ -10,20 +10,22 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  step('logged in', !p.url().includes('/login'));
 
  // 1. dns/security
- await p.goto(BASE+'/dns/security',{waitUntil:'networkidle'}); await p.waitForTimeout(900);
+ await p.goto(BASE+'/dns/security',{waitUntil:'networkidle'});
+ await p.locator('.remote-table[aria-busy="false"] .t-table').first().waitFor({state:'visible'});
  let body=await p.locator('body').innerText();
  step('security renders', body.includes('客户端策略') && (await p.locator('.t-table').count())>0 && (await p.locator('.n-data-table').count())===0, `tables=${await p.locator('.t-table').count()}`);
  const create=p.getByRole('button',{name:/新建客户端策略|新建策略|创建策略/}).first();
  const hasCreate=await create.count();
  if(hasCreate){
-   await create.click(); await p.waitForTimeout(500);
+   await create.click();
+   await p.locator('.t-dialog input').nth(1).waitFor({state:'visible'});
    const dlgInputs=await p.locator('.t-dialog input').count();
    step('security create dialog (TDesign)', dlgInputs>=2, `inputs=${dlgInputs}`);
    const uniq='tdsec-'+Date.now().toString()+Math.floor(Math.random()*1000);
    await p.locator('.t-dialog input').nth(0).fill(uniq);
    await p.locator('.t-dialog input').nth(1).fill('10.88.0.0/24');
    await p.locator('.t-dialog').getByRole('button',{name:/保存/}).first().click();
-   await p.waitForTimeout(1600);
+   await p.locator('.t-table tbody tr').filter({hasText:uniq}).first().waitFor({state:'visible'});
    body=await p.locator('body').innerText();
    step('security policy created end-to-end', body.includes(uniq), `needle=${uniq}`);
    // Self-clean so repeated runs never push the new row off the first page.
@@ -42,7 +44,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  } else { step('security create button present',false,'RBAC or i18n mismatch'); }
 
  // 2. dhcp/leases
- await p.goto(BASE+'/dhcp/leases',{waitUntil:'networkidle'}); await p.waitForTimeout(900);
+ await p.goto(BASE+'/dhcp/leases',{waitUntil:'networkidle'});
+ await p.locator('.remote-table[aria-busy="false"] .t-table').first().waitFor({state:'visible'});
  body=await p.locator('body').innerText();
   const leaseText=await p.locator('.td-page').first().innerText().catch(()=>'');
   step('leases renders', (leaseText.includes('租约')||body.includes('租约')) && (await p.locator('.t-table').count())>0 && (await p.locator('.n-data-table').count())===0);
@@ -51,7 +54,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  await p.screenshot({path: shot('ui-batch3-leases.png'),fullPage:true});
 
  // 3. settings/system
- await p.goto(BASE+'/settings/system',{waitUntil:'networkidle'}); await p.waitForTimeout(1000);
+ await p.goto(BASE+'/settings/system',{waitUntil:'networkidle'});
+ await p.locator('.setting-row').first().waitFor({state:'visible'});
  body=await p.locator('body').innerText();
  const rows=await p.locator('.setting-row').count();
  const naive=await p.locator('.n-form-item, .n-switch, .n-input').count();
@@ -72,9 +76,16 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
    });
    if(orig!==null){
      const wiggle=orig==='95'?'96':'95';
-     await row.locator('input').fill(wiggle);
-     await row.getByRole('button',{name:/保存/}).click();
-     await p.waitForTimeout(1200);
+     const saveSetting = async (value) => {
+       await row.locator('input').fill(value);
+       const [reply] = await Promise.all([
+         p.waitForResponse(r => r.request().method() === 'PUT' &&
+           new URL(r.url()).pathname === '/api/v1/system/settings/dns_cache_min_ttl'),
+         row.getByRole('button',{name:/保存/}).click()
+       ]);
+       if (!reply.ok()) throw new Error('Setting update returned HTTP ' + reply.status());
+     };
+     await saveSetting(wiggle);
      const after=await p.evaluate(async()=>{
        const token=sessionStorage.getItem('token'), csrf=sessionStorage.getItem('csrf_token');
        const h={Authorization:`Bearer ${token}`,'X-CSRF-Token':csrf||''};
@@ -84,9 +95,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
      });
      step('setting saved end-to-end', after===wiggle, `dns_cache_min_ttl=${orig}->${after}`);
      // Restore the original value through the same UI path.
-     await row.locator('input').fill(orig);
-     await row.getByRole('button',{name:/保存/}).click();
-     await p.waitForTimeout(1200);
+     await saveSetting(orig);
      const restored=await p.evaluate(async()=>{
        const token=sessionStorage.getItem('token'), csrf=sessionStorage.getItem('csrf_token');
        const h={Authorization:`Bearer ${token}`,'X-CSRF-Token':csrf||''};
