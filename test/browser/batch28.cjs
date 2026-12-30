@@ -4,7 +4,7 @@
 // result before the first run, gates the run action on permission, survives an
 // error read, fits 1024px and translates on a language switch.
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -84,8 +84,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('input').nth(0).fill(made.name);
     await p.locator('input').nth(1).fill('AdminPass-0123456789');
-    await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-    await p.waitForTimeout(1600);
+    await submitLogin(p);
     await p.goto(BASE + '/tools/diagnostics', { waitUntil: 'networkidle' });
     await p.waitForTimeout(1100);
     step('UI44 read-only sees no run action',

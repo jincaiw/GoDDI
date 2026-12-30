@@ -16,8 +16,12 @@ const { BASE, USER, PASS, shot, launchOpts, submitLogin } = require('./common.cj
   await p.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
   await p.locator('input').nth(0).fill(USER);
   await p.locator('input').nth(1).fill('definitely-wrong-password');
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1400);
+  const [denied] = await Promise.all([
+    p.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/auth/login'),
+    p.locator('button[type="submit"], .t-button--theme-primary').first().click()
+  ]);
+  step('UI46 wrong password is rejected', denied.status() === 401);
+  await p.locator('.login-error').waitFor({ state: 'visible' });
   step('UI46 wrong password stays on login', p.url().includes('/login'));
   const failText = await p.locator('body').innerText();
   step('UI46 failure is explained', /密码|password|失败|failed|错误|invalid/i.test(failText), failText.slice(0, 160).replace(/\n/g, '|'));

@@ -3,7 +3,7 @@
 // permission gating, 1024px, and a language switch. Pages whose contract also
 // requires a submit or a one-time secret get that assertion too.
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.cjs');
 
 const PAGES = [
   { id: 'UI12', path: '/ipam/spaces', label: /地址空间|Address Spaces|网络空间/i, api: '/api/v1/ipam/spaces*', write: true },
@@ -150,8 +150,7 @@ const PAGES = [
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('input').nth(0).fill(made.name);
     await p.locator('input').nth(1).fill('AdminPass-0123456789');
-    await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-    await p.waitForTimeout(1600);
+    await submitLogin(p);
     step('read-only login', !p.url().includes('/login'));
     await p.goto(BASE + '/admin/roles', { waitUntil: 'networkidle' });
     await p.waitForTimeout(1100);
