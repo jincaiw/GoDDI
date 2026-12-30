@@ -158,6 +158,38 @@ async function remoteTableError(page, timeout = 6000) {
   return { text, hasRetry };
 }
 
+// Remove only the uniquely named token created by this isolated run. Check
+// both the delete result and a fresh list, without logging a token value.
+async function checkAndRemoveTestToken(page, name, secret) {
+  return page.evaluate(async ({ name, secret }) => {
+    const headers = {
+      Authorization: 'Bearer ' + sessionStorage.getItem('token'),
+      'X-CSRF-Token': sessionStorage.getItem('csrf_token') || ''
+    };
+    const list = async () => {
+      const reply = await fetch('/api/v1/tokens', { headers, cache: 'no-store' });
+      if (!reply.ok) throw new Error('Token list returned HTTP ' + reply.status);
+      const { data } = await reply.json();
+      if (!Array.isArray(data)) throw new Error('Expected a list of API tokens');
+      return data;
+    };
+    const rows = (await list()).filter(t => t.name === name);
+    if (rows.length !== 1 || !rows[0].id) return { redacted: false, removed: false };
+    const redacted = Boolean(secret) && !JSON.stringify(rows[0]).includes(secret);
+    const id = rows[0].id;
+    const reply = await fetch('/api/v1/tokens/' + encodeURIComponent(id), { method: 'DELETE', headers });
+    const removed = reply.ok && !(await list()).some(t => t.id === id);
+    return { redacted, removed };
+  }, { name, secret });
+}
+
+// Navigation can finish before the first list fetch, especially when a
+// route is lazy-loaded. Also wait for any secondary table on the page.
+async function waitForRemoteTable(page) {
+  await page.locator('.remote-table[aria-busy="false"] .t-table').first().waitFor({ state: 'visible' });
+  await page.waitForFunction(() => !document.querySelector('.remote-table[aria-busy="true"]'));
+}
+
 // A route can finish navigating before its lazy view mounts. Wait for both
 // the requested title and an actual table, then take one DOM snapshot.
 async function checkSeededTable(page, step, path, title) {
@@ -183,6 +215,8 @@ module.exports = {
   submitLogin,
   loginSeeded,
   checkSeededTable,
+  checkAndRemoveTestToken,
+  waitForRemoteTable,
   assertAuthenticated,
   failOnly,
   visibleDialog,

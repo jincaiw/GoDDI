@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -69,7 +69,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
      wrong?.status===400 && purged?.status===200 && after?.status===404);
  }
  // ipam/subnets: 3 TDesign dialogs via row actions
- await p.goto(BASE+'/ipam/subnets',{waitUntil:'networkidle'}); await p.waitForTimeout(1000);
+ await p.goto(BASE+'/ipam/subnets',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  step('subnets page loads', (await p.locator('body').innerText()).includes('子网管理'), `rows=${await p.locator('.t-table tbody tr').count()}`);
  const rowTexts=await p.locator('.t-table tbody tr').first().innerText().catch(()=>'');
  console.log('  first row:', rowTexts.replace(/\n/g,' | ').slice(0,180));
@@ -92,7 +93,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  step('at least one TDesign IPAM dialog verified', opened>0, `opened=${opened}`);
 
  // addresses detail drawer
- await p.goto(BASE+'/ipam/addresses',{waitUntil:'networkidle'}); await p.waitForTimeout(900);
+ await p.goto(BASE+'/ipam/addresses',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  const detail=p.locator('.t-link').filter({hasText:/查看详情|详情/}).first();
  if(await detail.count()){
    await detail.click(); await p.waitForTimeout(1000);

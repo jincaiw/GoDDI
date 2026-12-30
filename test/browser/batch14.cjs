@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -10,14 +10,16 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  step('login works with TDesign-only shell', !p.url().includes('/login'), `url=${p.url()}`);
 
  // dashboard (last migrated page) + no Naive DOM anywhere
- await p.goto(BASE+'/dashboard',{waitUntil:'networkidle'}); await p.waitForTimeout(1200);
+ await p.goto(BASE+'/dashboard',{waitUntil:'networkidle'});
+ await p.locator('.t-table').first().waitFor({state:'visible'});
  const body=await p.locator('body').innerText();
  const naive=await p.locator('[class^="n-"], [class*=" n-"]').count();
  step('dashboard renders TDesign charts/stats', (await p.locator('.t-card').count())>=8 && (await p.locator('.t-table').count())>0, `cards=${await p.locator('.t-card').count()} tables=${await p.locator('.t-table').count()}`);
  step('no Naive UI DOM classes', naive===0, `naiveEls=${naive}`);
 
  // config-versions (last migrated view)
- await p.goto(BASE+'/settings/config-versions',{waitUntil:'networkidle'}); await p.waitForTimeout(1000);
+ await p.goto(BASE+'/settings/config-versions',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  step('config-versions renders', (await p.locator('.t-table').count())>0 && (await p.locator('[class^="n-"]').count())===0, '');
 
  // blank-layout error pages still work with TDesign button
@@ -30,7 +32,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  const html=await p.goto(BASE+'/dashboard',{waitUntil:'networkidle'}).then(()=>p.content());
  step('no naive-ui string in shell', !/naive-ui/.test(html), '');
 
- await p.goto(BASE+'/dashboard',{waitUntil:'networkidle'}); await p.waitForTimeout(800);
+ await p.goto(BASE+'/dashboard',{waitUntil:'networkidle'});
+ await p.locator('.t-table').first().waitFor({state:'visible'});
  const dashText=await p.locator('body').innerText();
  step('dashboard renders no raw i18n keys', !/dashboard\.[A-Za-z]/.test(dashText), '');
  await p.screenshot({path: shot('ui-batch14-dashboard.png'),fullPage:true});

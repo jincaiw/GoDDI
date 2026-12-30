@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, checkSeededTable, waitForRemoteTable, checkAndRemoveTestToken } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -16,10 +16,12 @@ const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./com
  await check('/admin/tokens','API 令牌');
 
  // create a reservation end-to-end
- await p.goto(BASE+'/dhcp/reservations',{waitUntil:'networkidle'}); await p.waitForTimeout(700);
+ await p.goto(BASE+'/dhcp/reservations',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  const create=p.getByRole('button',{name:/新建保留|创建保留/}).first();
  if(await create.count()){
-   await create.click(); await p.waitForTimeout(500);
+   await create.click();
+   await p.locator('.t-dialog:visible input').nth(2).waitFor({state:'attached'});
    const ins=await p.locator('.t-dialog input').count();
    step('reservation dialog (TDesign)', ins>=3, `inputs=${ins}`);
    const suffix=Date.now().toString().slice(-4);
@@ -49,7 +51,7 @@ const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./com
    const opt=p.locator('.t-select__list .t-option, .t-select-option').first();
    if(await opt.count()) await opt.click();
    await p.locator('.t-dialog').getByRole('button',{name:/保存/}).first().click();
-   await p.waitForTimeout(1600);
+   await p.locator('.t-table tbody tr').filter({hasText:mac}).first().waitFor({state:'visible'});
    const body=await p.locator('body').innerText();
    step('reservation created end-to-end', body.includes(mac), `ip=${ip}`);
    // Self-clean so repeated runs don't exhaust the scope's IP range.
@@ -67,22 +69,28 @@ const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./com
  } else step('reservation create button',false,'not found');
 
  // create an API token end-to-end
- await p.goto(BASE+'/admin/tokens',{waitUntil:'networkidle'}); await p.waitForTimeout(700);
+ await p.goto(BASE+'/admin/tokens',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  const tcreate=p.getByRole('button',{name:/新建令牌|创建令牌/}).first();
  if(await tcreate.count()){
-   await tcreate.click(); await p.waitForTimeout(500);
-   await p.locator('.t-dialog input').first().fill('tdtoken-'+Date.now().toString()+Math.floor(Math.random()*1000));
+   await tcreate.click();
+   const name='tdtoken-'+Date.now().toString()+Math.floor(Math.random()*1000);
+   await p.locator('.t-dialog input').first().fill(name);
    await p.locator('.t-dialog').getByRole('button',{name:/保存/}).first().click();
-   await p.waitForTimeout(1600);
+   const value=await p.locator('.t-dialog:visible textarea[readonly]').first().inputValue();
    const body=await p.locator('body').innerText();
    step('token created (one-time value shown)', body.includes('令牌已创建')||body.includes('请妥善保存'), '');
+   const checked=await checkAndRemoveTestToken(p,name,value);
+   step('token redacted from list',checked.redacted);
+   step('test token cleaned up',checked.removed);
  } else step('token create button',false,'not found');
 
  // create a DHCP option end-to-end (round 203 found this page render-only)
- await p.goto(BASE+'/dhcp/options',{waitUntil:'networkidle'}); await p.waitForTimeout(700);
+ await p.goto(BASE+'/dhcp/options',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  const ocreate=p.getByRole('button',{name:/新建选项|创建选项|新建/}).first();
  if(await ocreate.count()){
-   await ocreate.click(); await p.waitForTimeout(500);
+   await ocreate.click();
    const ovals=['15','tdopt-'+Date.now().toString().slice(-6)+'.example'];
    await p.locator('.t-dialog input').nth(0).fill(ovals[0]);
    await p.locator('.t-dialog input').nth(1).fill(ovals[1]);
@@ -91,7 +99,7 @@ const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./com
    const oopt=p.locator('.t-select__list .t-option, .t-select-option').first();
    if(await oopt.count()) await oopt.click(); await p.waitForTimeout(300);
    await p.locator('.t-dialog').getByRole('button',{name:/保存/}).first().click();
-   await p.waitForTimeout(1600);
+   await p.locator('.t-table tbody tr').filter({hasText:ovals[1]}).first().waitFor({state:'visible'});
    const obody=await p.locator('body').innerText();
    step('option created end-to-end', obody.includes(ovals[1]), `value=${ovals[1]}`);
    const ocleaned = await p.evaluate(async (val) => {
@@ -109,7 +117,8 @@ const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./com
  // create a backup end-to-end (round 203 found this page render-only; the
  // restore path is covered by api.spec and release_flow_test.go). The button
  // creates immediately with an auto-generated `manual-` name — no dialog.
- await p.goto(BASE+'/settings/backup',{waitUntil:'networkidle'}); await p.waitForTimeout(700);
+ await p.goto(BASE+'/settings/backup',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  const before = await p.evaluate(async () => {
    const token=sessionStorage.getItem('token'), csrf=sessionStorage.getItem('csrf_token');
    const h={Authorization:`Bearer ${token}`,'X-CSRF-Token':csrf||''};
@@ -118,7 +127,12 @@ const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./com
  });
  const bcreate=p.getByRole('button',{name:/新建备份|创建备份|Create Backup/}).first();
  if(await bcreate.count()){
-   await bcreate.click(); await p.waitForTimeout(2500);
+   const [saved] = await Promise.all([
+     p.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/system/backups'),
+     bcreate.click()
+   ]);
+   if (!saved.ok()) throw new Error('Backup returned HTTP ' + saved.status());
+   await p.locator('.t-table tbody tr').filter({hasText:'manual-'}).first().waitFor({state:'visible'});
    const bbody=await p.locator('body').innerText();
    step('backup created end-to-end', bbody.includes('manual-'), '');
    const bcleaned = await p.evaluate(async (prevIds) => {

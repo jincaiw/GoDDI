@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable } = require('./common.cjs');
 const pages=[
   {path:'/logs/audit', title:'审计日志'},
   {path:'/logs/dhcp',  title:'DHCP 日志'},
@@ -16,19 +16,27 @@ const pages=[
  console.log('logged in:', !p.url().includes('/login'));
  for(const {path,title} of pages){
    const before=errs.length;
-   await p.goto(BASE+path,{waitUntil:'networkidle',timeout:30000});
-   await p.waitForTimeout(900);
+   const [apps] = await Promise.all([
+     path === '/dns/apps' ? p.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/apps') : null,
+     p.goto(BASE+path,{waitUntil:'networkidle',timeout:30000})
+   ]);
+   if (path === '/dns/apps') {
+     await p.locator('.td-page .t-empty').first().waitFor({state:'visible'});
+   } else {
+     await waitForRemoteTable(p);
+   }
    const body=await p.locator('body').innerText();
-   const h2=await p.locator('h2').first().innerText().catch(()=>'');
+   const h2=await p.locator('.td-page-header h2').first().innerText();
    const tables=await p.locator('.t-table').count();
    const empties=await p.locator('.t-empty').count();
    const shell=await p.locator('.t-layout__sider').count();
    const naive=await p.locator('.n-data-table, .n-card').count();
-   const known501 = path==='/dns/apps' ? (await p.locator('body').innerText()).includes('501') : true;
-   const ok=body.includes(title)&&shell>0&&(tables>0||empties>0)&&naive===0&&errs.length===before&&known501;
+   const known501 = path!=='/dns/apps' || (apps.status()===501 && body.includes('501'));
+   const ok=h2.includes(title)&&shell>0&&(tables>0||empties>0)&&naive===0&&errs.length===before&&known501;
    console.log(`${ok?'PASS':'FAIL'} | ${path.padEnd(14)} | h2="${h2}" tables=${tables} empty=${empties} naive=${naive} shell=${shell}`);
  }
- await p.goto(BASE+'/logs/audit',{waitUntil:'networkidle'}); await p.waitForTimeout(600);
+ await p.goto(BASE+'/logs/audit',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  await p.screenshot({path: shot('ui-batch2-audit.png'),fullPage:true});
  console.log('errors total:',errs.length); errs.slice(0,6).forEach(e=>console.log('  '+e));
  await b.close();

@@ -3,7 +3,7 @@
 // permission gating, 1024px, and a language switch. Pages whose contract also
 // requires a submit or a one-time secret get that assertion too.
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, submitLogin, checkAndRemoveTestToken } = require('./common.cjs');
 
 const PAGES = [
   { id: 'UI12', path: '/ipam/spaces', zh: '地址空间', en: 'Address Spaces', api: '/api/v1/ipam/spaces*', write: true },
@@ -115,17 +115,9 @@ const PAGES = [
     await secretInput.waitFor({ state: 'hidden' });
     const pageText = await p.locator('body').innerText();
     step('UI50 secret gone after close', secret.length > 0 && !pageText.includes(secret));
-    const listed = await p.evaluate(async ({ tok, name }) => {
-      const r = await fetch('/api/v1/tokens', { headers: { Authorization: `Bearer ${tok}` } });
-      const j = await r.json();
-      return (j.data || []).find((t) => t.name === name) || null;
-    }, { tok: token, name: tokenName });
-    step('UI50 list never carries the secret',
-      listed !== null && (!secret || !JSON.stringify(listed).includes(secret)));
-    await p.evaluate(async ({ tok, csrf, id }) => {
-      await fetch(`/api/v1/tokens/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${tok}`, 'X-CSRF-Token': csrf } });
-    }, { tok: token, csrf, id: listed && listed.id });
-    step('UI50 temporary token cleaned up', true);
+    const checked = await checkAndRemoveTestToken(p, tokenName, secret);
+    step('UI50 list never carries the secret', checked.redacted);
+    step('UI50 temporary token cleaned up', checked.removed);
   }
 
   // Permission: a read-only principal gets no write action on a CRUD page.

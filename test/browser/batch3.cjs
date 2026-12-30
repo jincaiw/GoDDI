@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -11,7 +11,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
 
  // 1. dns/security
  await p.goto(BASE+'/dns/security',{waitUntil:'networkidle'});
- await p.locator('.remote-table[aria-busy="false"] .t-table').first().waitFor({state:'visible'});
+ await waitForRemoteTable(p);
  let body=await p.locator('body').innerText();
  step('security renders', body.includes('客户端策略') && (await p.locator('.t-table').count())>0 && (await p.locator('.n-data-table').count())===0, `tables=${await p.locator('.t-table').count()}`);
  const create=p.getByRole('button',{name:/新建客户端策略|新建策略|创建策略/}).first();
@@ -45,7 +45,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
 
  // 2. dhcp/leases
  await p.goto(BASE+'/dhcp/leases',{waitUntil:'networkidle'});
- await p.locator('.remote-table[aria-busy="false"] .t-table').first().waitFor({state:'visible'});
+ await waitForRemoteTable(p);
  body=await p.locator('body').innerText();
   const leaseText=await p.locator('.td-page').first().innerText().catch(()=>'');
   step('leases renders', (leaseText.includes('租约')||body.includes('租约')) && (await p.locator('.t-table').count())>0 && (await p.locator('.n-data-table').count())===0);

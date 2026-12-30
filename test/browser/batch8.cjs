@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -9,7 +9,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  await loginSeeded(p);
  step('logged in', !p.url().includes('/login'));
 
- await p.goto(BASE+'/dns/zones',{waitUntil:'networkidle'}); await p.waitForTimeout(1000);
+ await p.goto(BASE+'/dns/zones',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  const body=await p.locator('body').innerText();
  step('zones renders', body.includes('区域管理') && (await p.locator('.t-table').count())>0 && (await p.locator('.n-data-table, .n-tabs').count())===0, `tables=${await p.locator('.t-table').count()}`);
  step('zones TDesign tabs', (await p.locator('.t-tabs').count())>0, `tabs=${await p.locator('.t-tabs').count()}`);
@@ -40,7 +41,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  } else step('zone create button',false,'not found');
 
  // batch delete selection UI
- await p.goto(BASE+'/dns/zones',{waitUntil:'networkidle'}); await p.waitForTimeout(900);
+ await p.goto(BASE+'/dns/zones',{waitUntil:'networkidle'});
+ await waitForRemoteTable(p);
  const firstCb=p.locator('.t-table .t-checkbox').first();
  if(await firstCb.count()){
    await firstCb.click(); await p.waitForTimeout(500);
