@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page, type Request } from '@playwright/test'
 
 // The W13 console surfaces, exercised against a real instance.
 //
@@ -184,6 +184,42 @@ async function openPoolWizard(page: Page, subnetName: string, subnetCidr: string
   await expect(modal.getByText(`${subnetName} (${subnetCidr})`)).toBeVisible()
   return modal
 }
+
+test('IPAM filters spaces and subnets once per lifecycle change', async ({ page }) => {
+  await login(page)
+  for (const [resource, name] of [['spaces', 'w13-smoke-space'], ['subnets', SUBNET_NAME]]) {
+    await page.goto(`/ipam/${resource}`)
+    const table = page.locator('.remote-table')
+    const row = table.locator('tr', { hasText: name })
+    await expect(row).toBeVisible()
+    const path = `/api/v1/ipam/${resource}`
+    const requests: string[] = []
+    const record = (req: Request) => {
+      const url = new URL(req.url())
+      if (req.method() === 'GET' && url.pathname === path) {
+        requests.push(`${url.searchParams.get('lifecycle_state')}@${url.searchParams.get('page')}`)
+      }
+    }
+    page.on('request', record)
+    try {
+      for (const label of ['Retired', 'All', 'Active']) {
+        await page.locator('.td-page-header .t-select-input').first().click()
+        const loaded = page.waitForResponse(response => {
+          const url = new URL(response.url())
+          return url.pathname === path && url.searchParams.get('lifecycle_state') === label.toLowerCase()
+        })
+        await page.locator('.t-select-option:visible, .t-option:visible').filter({ hasText: new RegExp(`^${label}$`) }).click()
+        expect((await loaded).status()).toBe(200)
+        await expect(table).toHaveAttribute('aria-busy', 'false')
+        if (label === 'Retired') await expect(row).toBeHidden()
+        else await expect(row).toBeVisible()
+      }
+      expect(requests).toEqual(['retired@1', 'all@1', 'active@1'])
+    } finally {
+      page.off('request', record)
+    }
+  }
+})
 
 test('the preview reports what the import would do and writes nothing', async ({ page }) => {
   await login(page)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/ipam"
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
+	"github.com/jincaiw/GoDDI/internal/ipam/lifecycle"
 	"github.com/jincaiw/GoDDI/internal/ipam/space"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 	"github.com/jincaiw/GoDDI/internal/rbac"
@@ -101,6 +103,17 @@ func respondIPAMError(w http.ResponseWriter, r *http.Request, err error, fallbac
 	}
 }
 
+// An omitted filter keeps the managers' active-only default. "all" is a
+// list selector, never a state that can be written to either resource.
+func ipamLifecycleFilter(w http.ResponseWriter, query url.Values) (string, bool) {
+	state := query.Get("lifecycle_state")
+	if len(query["lifecycle_state"]) > 1 || (state != "" && state != "all" && !lifecycle.Valid(state)) {
+		response.BadRequest(w, "lifecycle_state must be active, retired or all")
+		return "", false
+	}
+	return state, true
+}
+
 // --- Space Handlers ---
 
 // ListIPAMSpaces lists IPAM spaces with pagination.
@@ -110,12 +123,18 @@ func ListIPAMSpaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	query := r.URL.Query()
+	state, ok := ipamLifecycleFilter(w, query)
+	if !ok {
+		return
+	}
 	page, pageSize := response.ParsePagination(r)
 
 	filter := space.SpaceFilter{
-		Name:     r.URL.Query().Get("name"),
-		Page:     page,
-		PageSize: pageSize,
+		LifecycleState: state,
+		Name:           query.Get("name"),
+		Page:           page,
+		PageSize:       pageSize,
 	}
 
 	spaces, total, err := IPAMServices.SpaceMgr.ListSpaces(filter)
@@ -290,17 +309,23 @@ func ListIPAMSubnets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	query := r.URL.Query()
+	state, ok := ipamLifecycleFilter(w, query)
+	if !ok {
+		return
+	}
 	page, pageSize := response.ParsePagination(r)
 
 	filter := subnet.SubnetFilter{
-		SpaceID:  r.URL.Query().Get("space_id"),
-		Name:     r.URL.Query().Get("name"),
-		CIDR:     r.URL.Query().Get("cidr"),
-		Location: r.URL.Query().Get("location"),
-		Page:     page,
-		PageSize: pageSize,
+		LifecycleState: state,
+		SpaceID:        query.Get("space_id"),
+		Name:           query.Get("name"),
+		CIDR:           query.Get("cidr"),
+		Location:       query.Get("location"),
+		Page:           page,
+		PageSize:       pageSize,
 	}
-	if vlanStr := r.URL.Query().Get("vlan_id"); vlanStr != "" {
+	if vlanStr := query.Get("vlan_id"); vlanStr != "" {
 		if v, err := strconv.Atoi(vlanStr); err == nil {
 			filter.VLANID = &v
 		}
