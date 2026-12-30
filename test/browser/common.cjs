@@ -72,10 +72,10 @@ function launchOpts() {
 
 // On a loaded runner the login request may finish after a fixed delay.
 // Require a real response, the SPA redirect and a mounted application shell.
-async function submitLogin(page) {
+async function submitLogin(page, submit = () => page.locator('button[type="submit"], .t-button--theme-primary').first().click()) {
   const [reply] = await Promise.all([
     page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/auth/login'),
-    page.locator('button[type="submit"], .t-button--theme-primary').first().click()
+    submit()
   ]);
   if (!reply.ok()) throw new Error('Sign-in failed with HTTP ' + reply.status());
   await page.waitForURL(url => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/login'));
