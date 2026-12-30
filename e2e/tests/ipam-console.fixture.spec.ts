@@ -111,8 +111,12 @@ async function login(page: Page) {
   await page.goto('/login')
   await page.getByRole('textbox').nth(0).fill(process.env.GODDI_TEST_USERNAME || 'admin')
   await page.getByRole('textbox').nth(1).fill(process.env.GODDI_TEST_PASSWORD || 'Admin@123456')
+  const loginResponse = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/auth/login'
+  )
   await page.getByRole('button', { name: 'Login', exact: true }).click()
-  await expect(page).toHaveURL(/dashboard$/)
+  expect((await loginResponse).status()).toBe(200)
+  await expect(page).toHaveURL(/dashboard$/, { timeout: 30_000 })
 }
 
 /** Open the import dialog for a subnet from the subnets table. */
@@ -315,6 +319,11 @@ const FENCED_IP = '192.0.2.250'
 test('the pool wizard plans from the subnet, and refuses a plan the world moved out of date', async ({ page }) => {
   await login(page)
   const modal = await openPoolWizard(page, SUBNET_NAME, SUBNET_CIDR)
+  const current = modal.locator('.t-steps-item.t-steps-item--process')
+  const next = modal.getByRole('button', { name: 'Next', exact: true })
+  await expect(modal.locator('.t-steps-item')).toHaveCount(2)
+  await expect(current).toContainText('Plan')
+  await expect(next).toBeInViewport()
 
   // Step 1 is IPAM's answer, not the form's: the range the subnet would hand
   // out, where the gateway came from, and what is fenced off inside it.
@@ -346,7 +355,8 @@ test('the pool wizard plans from the subnet, and refuses a plan the world moved 
     reservedId = (await reserved.json()).data.id
 
     await modal.locator('.t-form__item').filter({ hasText: 'Name' }).locator('input').fill(scopeName)
-    await modal.getByRole('button', { name: 'Next', exact: true }).click()
+    await next.click()
+    await expect(current).toContainText('Confirm')
     await expect(modal.getByText('This is the scope that will be created')).toBeVisible()
     await expect(modal.getByText('255.255.255.0')).toBeVisible()
     await expect(modal.getByText(scopeName)).toBeVisible()
@@ -357,6 +367,8 @@ test('the pool wizard plans from the subnet, and refuses a plan the world moved 
     // would hand clients the address that was fenced off after approval, which
     // is the exact failure the check exists to prevent.
     await expect(modal.getByText('The plan is out of date')).toBeVisible()
+    await expect(current).toContainText('Plan')
+    await expect(next).toBeDisabled()
     // And it goes back to the plan rather than offering the button again: the
     // approval is spent.
     await expect(modal.getByRole('button', { name: 'Create scope', exact: true })).toHaveCount(0)
@@ -366,8 +378,12 @@ test('the pool wizard plans from the subnet, and refuses a plan the world moved 
     await modal.getByRole('button', { name: 'Recalculate the plan', exact: true }).click()
     await expect(modal.getByText('The plan is out of date')).toHaveCount(0)
     await expect(modal.getByText(FENCED_IP)).toBeVisible()
+    await expect(modal.getByText(/serving DHCP node has received these exclusions/)).toBeVisible()
+    await expect(modal.getByText('Reserved', { exact: true })).toBeVisible()
+    await expect(next).toBeEnabled()
 
-    await modal.getByRole('button', { name: 'Next', exact: true }).click()
+    await next.click()
+    await expect(current).toContainText('Confirm')
     await modal.getByRole('button', { name: 'Create scope', exact: true }).click()
     await expect(modal).toBeHidden()
 

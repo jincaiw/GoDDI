@@ -14,7 +14,7 @@ import {
 } from '@/service/api/goddi/dns';
 import { getDataPlaneStatus } from '@/service/api/goddi/dataplane';
 import {ipamStatusLabel} from '@/composables/useIpamLifecycle';
-import { listAuditLogs } from '@/service/api/goddi/logs';
+import { listAuditLogs, type AuditLog } from '@/service/api/goddi/logs';
 import ConfigReplicationAlert from '@/components/ConfigReplicationAlert.vue';
 import DashboardSparkline from '@/components/DashboardSparkline.vue';
 import DashboardTrend from '@/components/DashboardTrend.vue';
@@ -176,7 +176,7 @@ const eventColumns = computed<PrimaryTableCol[]>(() => [
   }
 ]);
 
-const recentEvents = ref<unknown[]>([]);
+const recentEvents = ref<AuditLog[]>([]);
 
 const permission = usePermission();
 const showStats = computed(() => permission.canRead('settings'));

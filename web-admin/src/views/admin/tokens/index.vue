@@ -3,7 +3,7 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -27,13 +27,13 @@ const showToken = ref(false);
 const creating = ref(false);
 const createdToken = ref('');
 
-const createForm = reactive<{ name: string; description: string; expires_at: number | null }>({
+const createForm = reactive<{ name: string; description: string; expires_at?: number }>({
   name: '',
   description: '',
-  expires_at: null
+  expires_at: undefined
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('admin.tokens.tokenName') + t('common.required'), type: 'error' }]
 }));
 
@@ -62,7 +62,7 @@ function msgError(err: unknown) {
 
 function openCreate() {
   if (!perm.canWrite('token')) return;
-  Object.assign(createForm, { name: '', description: '', expires_at: null });
+  Object.assign(createForm, { name: '', description: '', expires_at: undefined });
   showCreate.value = true;
 }
 
@@ -149,6 +149,7 @@ function copyToken() {
         <TFormItem :label="t('admin.tokens.expiresAt')" name="expires_at">
           <TDatePicker
             v-model="createForm.expires_at"
+            value-type="time-stamp"
             enable-time-picker
             clearable
             style="width: 100%"

@@ -1,6 +1,6 @@
 import { defineComponent, h, type App, type Component } from 'vue';
-import 'tdesign-vue-next/dist/tdesign.css';
-import TDesign from 'tdesign-vue-next';
+// Each TDesign component imports its own styles. Keep the shared theme variables.
+import 'tdesign-vue-next/es/style/index.css';
 import {
   AddIcon,
   AppIcon,
@@ -111,6 +111,5 @@ const LocalIcon = defineComponent({
 });
 
 export function setupTDesign(app: App) {
-  app.use(TDesign);
   app.component('TIcon', LocalIcon);
 }

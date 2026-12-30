@@ -283,7 +283,7 @@ async function handleLogout() {
   await authStore.resetStore();
   await router.push('/login');
 }
-function menuChange(value: string) { emit('menuChange', value); }
+function menuChange(value: string | number) { emit('menuChange', String(value)); }
 </script>
 
 <template>

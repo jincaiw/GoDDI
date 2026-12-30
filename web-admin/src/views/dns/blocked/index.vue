@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue';
 import { useVisiblePoll } from '@/composables/useVisiblePoll';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -55,10 +55,10 @@ const responseOptions = computed(() =>
   ['NXDOMAIN', 'NODATA', 'REFUSED', 'DROP', 'CUSTOM_IP'].map(value => ({ label: dnsResponseLabel(t, value), value }))
 );
 
-const listRules = computed(() => ({
+const listRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }]
 }));
-const ruleRules = computed(() => ({
+const ruleRules = computed<FormRules>(() => ({
   pattern: [{ required: true, message: t('dns.security.pattern') + t('common.required'), type: 'error' }]
 }));
 

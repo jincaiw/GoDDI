@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { PageInfo, PrimaryTableCol } from 'tdesign-vue-next';
+import type { PageInfo, PrimaryTableCol, TableRowData } from 'tdesign-vue-next';
 
 /**
  * Shared TDesign remote-paginated table.
@@ -17,7 +17,7 @@ import type { PageInfo, PrimaryTableCol } from 'tdesign-vue-next';
 const props = withDefaults(
   defineProps<{
     columns: PrimaryTableCol[];
-    fetcher: (params: Record<string, unknown>) => Promise<{ data: unknown[]; meta: { total: number } }>;
+    fetcher: (params: Record<string, unknown>) => Promise<{ data: TableRowData[]; meta: { total: number } }>;
     rowKey?: string;
     pageSize?: number;
     params?: Record<string, unknown>;
@@ -58,7 +58,7 @@ const tableColumns = computed<PrimaryTableCol[]>(() => {
 
 // Keep the last successful page in memory so returning to a cached page does
 // not flash an empty table while the request is in flight.
-const rows = ref<unknown[]>([]);
+const rows = ref<TableRowData[]>([]);
 const loading = ref(false);
 const error = ref('');
 const pagination = reactive({

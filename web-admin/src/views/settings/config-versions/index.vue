@@ -174,7 +174,7 @@ const diffTo = ref<number | undefined>(undefined);
 const diffLoading = ref(false);
 const diffError = ref('');
 const fieldChanges = ref<ConfigFieldChange[]>([]);
-const recordDiffRows = ref<RecordDiffRow[]>([]);
+const recordDiffRows = ref<Array<RecordDiffRow & { diffKey: string }>>([]);
 
 const revisionOptions = computed(() =>
   revisionsCache.value.map(r => ({
@@ -213,7 +213,10 @@ async function computeDiff() {
     if (isRecordsType.value) {
       const fromRev = revisionsCache.value.find(r => r.revision === diffFrom.value);
       const toRev = revisionsCache.value.find(r => r.revision === diffTo.value);
-      recordDiffRows.value = diffRecords(fromRev?.content, toRev?.content);
+      recordDiffRows.value = diffRecords(fromRev?.content, toRev?.content).map((row, index) => ({
+        ...row,
+        diffKey: JSON.stringify([row.kind, row.name, row.type, row.value, index])
+      }));
     } else {
       recordDiffRows.value = [];
     }
@@ -334,9 +337,6 @@ const recordDiffColumns = computed<PrimaryTableCol[]>(() => [
     }
   }
 ]);
-function recordDiffKey(row: RecordDiffRow): string {
-  return `${row.kind}:${row.name}:${row.type}:${row.value}`;
-}
 
 // --- Publish (dry run) ------------------------------------------------------
 const contentText = ref('');
@@ -618,7 +618,7 @@ onMounted(() => { void refreshAll(); });
               v-if="recordDiffRows.length"
               :columns="recordDiffColumns"
               :data="recordDiffRows"
-              :row-key="recordDiffKey"
+              row-key="diffKey"
               size="small"
               bordered
             />

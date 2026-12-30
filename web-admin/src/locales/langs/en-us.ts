@@ -1498,8 +1498,8 @@ const local: App.I18n.Schema = {
       fingerprint: 'Plan fingerprint',
       excluded: 'Fenced-off addresses inside the range',
       excludedEmpty: 'IPAM has fenced off nothing inside this range',
-      excludedHint:
-        'A DHCP scope has no exclusion list. These addresses will still be offered to clients; the ping check is the only thing that stops it, and it only stops it if the address answers.',
+      excludedHint: 'IPAM protects {count} addresses in this range. Before enabling the pool, verify that the serving DHCP node has received these exclusions.',
+      gatewayRangeWarning: 'Gateway {ip} falls within the pool. Check that the serving DHCP node protects it.',
       mask: 'Subnet mask',
       confirmHint: 'This is the scope that will be created. It is checked against the plan above before anything is written.',
       back: 'Back to the plan',

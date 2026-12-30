@@ -4,7 +4,7 @@ import { computed, reactive, ref,watch } from 'vue';
 import {useRoute,useRouter} from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import AddressDetailDrawer from '@/components/ipam/AddressDetailDrawer.vue';
 import MigrationWizard from '@/components/MigrationWizard.vue';
@@ -73,7 +73,7 @@ const allocateForm = reactive<AllocateIPRequest>({
   description: ''
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   subnet_id: [{ required: true, message: t('ipam.subnets.title') + t('common.required'), type: 'error' }]
 }));
 

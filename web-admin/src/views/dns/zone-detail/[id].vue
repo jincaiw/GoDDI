@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRouter, useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import { ApiError } from '@/service/api/goddi/client';
@@ -156,7 +156,7 @@ const recordForm = reactive<CreateDNSRecordRequest & { enabled: boolean; expiry_
   enabled: true
 });
 
-const recordRules = computed(() => ({
+const recordRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('dns.records.recordName') + t('common.required'), type: 'error' }],
   value: [{ required: true, message: t('dns.records.recordValue') + t('common.required'), type: 'error' }]
 }));

@@ -1493,8 +1493,8 @@ const local: App.I18n.Schema = {
       fingerprint: '计划指纹',
       excluded: '范围内被 IPAM 隔离的地址',
       excludedEmpty: 'IPAM 在该范围内没有隔离任何地址',
-      excludedHint:
-        'DHCP 作用域没有排除列表。这些地址仍会被下发给客户端；唯一能拦住的是 ping 检查，而且只有当地址有应答时才拦得住。',
+      excludedHint: '该范围内有 {count} 个地址受 IPAM 保护。启用地址池前，请确认提供服务的 DHCP 节点已同步这些排除信息。',
+      gatewayRangeWarning: '网关 {ip} 位于地址池范围内，请确认 DHCP 节点已将它排除。',
       mask: '子网掩码',
       confirmHint: '以下是即将创建的作用域。写入之前会先与上面的计划核对。',
       back: '返回计划',

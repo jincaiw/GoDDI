@@ -171,8 +171,7 @@ export interface DHCPScopePlan {
   router?: string
   /** Where the router came from: named in the subnet, guessed, or nothing. */
   router_source?: string
-  /** Addresses in the range IPAM has fenced off. A DHCP scope has no
-   *  exclusion list, so this list is the operator's, not the allocator's. */
+  /** IPAM-protected addresses in the proposed range. The serving node's projection is checked separately. */
   excluded: PlanAddress[]
   /** Reasons the scope should not be created as proposed. */
   conflicts: string[]

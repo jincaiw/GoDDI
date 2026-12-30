@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePersistedRef } from '@/composables/usePersistedRef';
 import MigrationWizard from '@/components/MigrationWizard.vue';
@@ -76,7 +76,7 @@ const isSpecialType = computed(() => formData.type === 'allowed' || formData.typ
 // reaching the API, where the error surfaces as a generic 400.
 const ZONE_NAME_PATTERN = /^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,63}\.?$/i;
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [
     { required: true, message: t('dns.zones.zoneName') + t('common.required'), type: 'error' },
     {

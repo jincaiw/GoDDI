@@ -3,7 +3,7 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import AccessPreview from '@/components/AccessPreview.vue';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
@@ -46,7 +46,7 @@ const formData = reactive<CreateUserRequest & { enabled: boolean }>({
   enabled: true
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   username: [{ required: true, message: t('admin.users.username') + t('common.required'), type: 'error' }]
 }));
 

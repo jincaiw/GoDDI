@@ -1851,6 +1851,7 @@ declare namespace App {
         excluded: string;
         excludedEmpty: string;
         excludedHint: string;
+        gatewayRangeWarning: string;
         mask: string;
         confirmHint: string;
         back: string;

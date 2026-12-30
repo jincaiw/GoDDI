@@ -8,7 +8,7 @@ import {
   Space as TSpace,
   Tag as TTag
 } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import { usePermission } from '@/composables/usePermission';
 import InventoryPanel from '@/components/ipam/InventoryPanel.vue';
 import RemoteTable from '@/components/RemoteTable.vue';
@@ -38,7 +38,7 @@ const editing = ref<IPAMSpace | null>(null);
 const formData = reactive<CreateIPAMSpaceRequest>({ name: '', description: '' });
 const formRef = ref<FormInstanceFunctions | null>(null);
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }]
 }));
 
@@ -92,11 +92,6 @@ const columns = computed<PrimaryTableCol[]>(() => [
 
 function msgError(err: unknown) {
   void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
-}
-
-function handleLifecycleChange(value: string) {
-  // RemoteTable deep-watches params and resets to page 1 automatically.
-  lifecycleFilter.value = value;
 }
 
 function openCreate() {
@@ -164,14 +159,13 @@ function confirmDelete(row: IPAMSpace) {
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('ipam.spaces.title') }}</h2>
       <TSelect
-        :value="lifecycleFilter"
+        v-model="lifecycleFilter"
         :options="[
           { label: t('ipam.lifecycleActive'), value: 'active' },
           { label: t('ipam.lifecycleRetired'), value: 'retired' },
           { label: t('ipam.lifecycleAll'), value: 'all' }
         ]"
         style="width: 140px"
-        @change="handleLifecycleChange"
       />
       <TSpace size="small">
         <InventoryPanel />

@@ -3,7 +3,7 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -42,7 +42,7 @@ const priorityOptions = computed(() =>
   ['global', 'scope', 'client_class', 'reservation'].map(value => ({ label: priorityLabel(value), value }))
 );
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   value: [{ required: true, message: t('dhcp.options.optionValue') + t('common.required'), type: 'error' }],
   scope_id: [{ required: true, message: t('dhcp.options.scopeRequired'), type: 'error' }]
 }));

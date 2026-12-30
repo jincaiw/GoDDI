@@ -7,7 +7,7 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Progress as TProgress, Space as TSpace, Switch as TSwitch } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -44,7 +44,7 @@ const formData = reactive<CreateDHCPScopeRequest>({
   comment: ''
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   subnet: [{ required: true, message: t('dhcp.scopes.subnet') + t('common.required'), type: 'error' }],
   start_ip: [{ required: true, message: t('dhcp.scopes.startIp') + t('common.required'), type: 'error' }],
