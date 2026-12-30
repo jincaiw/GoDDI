@@ -57,9 +57,8 @@ type DHCPScopePlan struct {
 	Router       string `json:"router,omitempty"`
 	RouterSource string `json:"router_source,omitempty"`
 
-	// Excluded lists the addresses inside the proposed range that IPAM has
-	// fenced off. A DHCP scope has no exclusion list, so this list is the
-	// operator's, not the allocator's.
+	// Excluded is the IPAM plan. Allocation uses the separate fence projection
+	// on the serving DHCP node, which this control-plane preview cannot verify.
 	Excluded []PlanAddress `json:"excluded"`
 
 	// Conflicts are reasons the scope should not be created as proposed.
@@ -116,14 +115,13 @@ func (l *Linkage) PlanDHCPScope(subnetID string) (*DHCPScopePlan, error) {
 	plan.Excluded = nonNil(excluded)
 	if len(excluded) > 0 {
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf(
-			"the proposed range contains %d address(es) IPAM has fenced off. A DHCP scope "+
-				"carries no exclusion list, so the allocator will still offer them; ping check "+
-				"is the only thing that stops it in practice.",
+			"the proposed range contains %d address(es) protected by IPAM. The scope stores no exclusion list. "+
+				"Verify these addresses are protected on the serving DHCP node before enabling the pool.",
 			len(excluded)))
 	}
 	if plan.RouterSource == RouterFromGateway && ipStringInRange(plan.Router, start, end) {
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf(
-			"the gateway %s is inside the proposed range and the scope cannot exclude it",
+			"the gateway %s is inside the proposed range. Verify gateway protection on the serving DHCP node.",
 			plan.Router))
 	}
 

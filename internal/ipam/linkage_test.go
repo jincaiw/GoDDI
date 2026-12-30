@@ -481,14 +481,8 @@ func TestTheViewBoundIsReportedNotSilent(t *testing.T) {
 	}
 }
 
-// TestAPoolThatWouldHandOutAFencedAddressIsAConflict.
-//
-// The allocator reads dhcp_leases and dhcp_reservations and nothing else -- a
-// scope has no exclusion list and the query never looks at ipam_addresses. So
-// an address IPAM has fenced off, sitting inside the range, is one the DHCP
-// side will hand to a client. The pairing matters: a disabled scope is allowed
-// to disagree, because it hands out nothing.
-func TestAPoolThatWouldHandOutAFencedAddressIsAConflict(t *testing.T) {
+// Report the overlapping pool without inferring how a DHCP node will allocate.
+func TestAPoolOverlappingAFencedAddressNeedsReview(t *testing.T) {
 	db := newTestDB(t)
 	seedSpaceAndSubnet(t, db, "sp1", "sn1", "192.0.2.0/24")
 	seedAddress(t, db, "ad1", "sp1", "sn1", "192.0.2.15", address.StatusGateway)
@@ -501,6 +495,9 @@ func TestAPoolThatWouldHandOutAFencedAddressIsAConflict(t *testing.T) {
 	}
 	if !hasConflict(view.Conflicts, `scope "live"`) {
 		t.Errorf("no conflict for a gateway inside a live pool: %v", view.Conflicts)
+	}
+	if !hasConflict(view.Conflicts, "Verify protection") || hasConflict(view.Conflicts, "would hand it out") {
+		t.Errorf("pool overlap must not predict a lease: %v", view.Conflicts)
 	}
 	if hasConflict(view.Conflicts, `scope "off"`) {
 		t.Errorf("a disabled scope was reported as handing the address out: %v", view.Conflicts)

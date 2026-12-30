@@ -388,8 +388,8 @@ const maxPublishingRecords = 100
 // when something is wrong:
 //
 //   - InSubnet: the address is inside the scope's declared subnet.
-//   - InPool: the address falls between start_ip and end_ip, so the allocator
-//     would hand it out.
+//   - InPool: the address falls between start_ip and end_ip. Its availability
+//     depends on leases, reservations and the local IPAM fence projection.
 //   - IsGateway: the address is the scope's router.
 type ScopeSummary struct {
 	ID      string `json:"id"`
@@ -852,25 +852,15 @@ func detectConflicts(a *address.Address, publishers []PublishingRecord,
 		conflicts = append(conflicts, "address is configured static but a DHCP lease holds it")
 	}
 
-	// A pool that reaches an address IPAM has fenced off.
-	//
-	// This is a real disagreement rather than a warning because the two sides
-	// never speak: the allocator's availability query looks at dhcp_leases and
-	// dhcp_reservations and at nothing else -- a scope carries no exclusion
-	// list, and the query does not read ipam_addresses. So a gateway, an
-	// excluded or reserved address, or a statically configured one that happens
-	// to sit inside the range will be handed to a client, and IPAM's status
-	// column is the only place that fact is written down.
-	//
-	// A disabled scope is skipped: it hands out nothing, so agreeing with it is
-	// not required.
+	// A range overlap deserves review. This control-plane view cannot tell
+	// whether the DHCP node has received the corresponding IPAM fence.
 	for _, s := range scopes {
 		if !s.Enabled || !s.InPool {
 			continue
 		}
 		if address.IsFenced(a.Status) {
 			conflicts = append(conflicts, fmt.Sprintf(
-				"address is %s but DHCP scope %q would hand it out", a.Status, s.Name))
+				"address is %s but DHCP scope %q includes it in its configured pool. Verify protection on the serving DHCP node.", a.Status, s.Name))
 		}
 	}
 
