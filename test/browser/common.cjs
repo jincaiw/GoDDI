@@ -158,6 +158,20 @@ async function remoteTableError(page, timeout = 6000) {
   return { text, hasRetry };
 }
 
+// A route can finish navigating before its lazy view mounts. Wait for both
+// the requested title and an actual table, then take one DOM snapshot.
+async function checkSeededTable(page, step, path, title) {
+  await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
+  await page.locator('.t-table').first().waitFor({ state: 'visible' });
+  await page.waitForFunction(value => document.body.innerText.includes(value), title);
+  const { titled, tables, legacy } = await page.evaluate(value => ({
+    titled: document.body.innerText.includes(value),
+    tables: document.querySelectorAll('.t-table').length,
+    legacy: document.querySelectorAll('.n-data-table, .n-modal, .n-form-item, .n-progress, .n-statistic, .n-tabs, .n-drawer').length
+  }), title);
+  step(path + ' renders TDesign', titled && tables > 0 && !legacy, `tables=${tables} naive=${legacy}`);
+}
+
 module.exports = {
   BASE,
   USER,
@@ -168,6 +182,7 @@ module.exports = {
   launchOpts,
   submitLogin,
   loginSeeded,
+  checkSeededTable,
   assertAuthenticated,
   failOnly,
   visibleDialog,

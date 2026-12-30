@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, checkSeededTable } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -9,13 +9,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
  await loginSeeded(p);
  step('logged in', !p.url().includes('/login'));
 
- const check=async(path,title)=>{
-   await p.goto(BASE+path,{waitUntil:'networkidle'}); await p.waitForTimeout(800);
-   const body=await p.locator('body').innerText();
-   const tbl=await p.locator('.t-table').count();
-   const naive=await p.locator('.n-data-table, .n-modal, .n-form-item').count();
-   step(path+' renders', body.includes(title)&&tbl>0&&naive===0, `tables=${tbl} naive=${naive}`);
- };
+ const check=(path,title)=>checkSeededTable(p,step,path,title);
  await check('/dhcp/options','DHCP 选项');
  await check('/dhcp/reservations','保留地址');
  await check('/settings/backup','备份管理');
