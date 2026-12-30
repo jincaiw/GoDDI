@@ -53,6 +53,12 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* The component defaults can resolve to a serif face on systems without
+   PingFang, YaHei or Arial Regular. Use the console's local font stack. */
+html:root {
+  --td-font-family: var(--app-font-family);
+}
+
 :root.dark {
   --shell-sidebar-bg: var(--td-bg-color-container);
   --shell-header-bg: var(--td-bg-color-container);

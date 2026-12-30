@@ -62,6 +62,26 @@ const routerSourceText = computed(() => {
   }
 });
 
+// The review step shows the draft that will actually be sent. Both steps
+// use the same labels, order and small-screen layout for shared fields.
+const scopeDetails = computed(() => {
+  const source = plan.value;
+  if (!source) return [];
+  const proposed = step.value === 'confirm' ? draft.value : null;
+  const fields = [
+    { label: t('ipam.subnets.cidr'), value: proposed?.subnet || source.cidr },
+    { label: t('ipam.pool.range'), value: `${proposed?.start_ip || source.start_ip} – ${proposed?.end_ip || source.end_ip}` },
+    { label: t('ipam.pool.router'), value: (proposed ? proposed.router : source.router) || '—' },
+    proposed
+      ? { label: t('ipam.pool.mask'), value: proposed.subnet_mask || '—' }
+      : { label: t('ipam.pool.routerSource'), value: routerSourceText.value },
+    { label: t('ipam.pool.leaseTime'), value: draft.value?.lease_time ?? '—' },
+    { label: t('ipam.pool.fingerprint'), value: shortFingerprint(source.fingerprint) }
+  ];
+  if (proposed) fields.unshift({ label: t('common.name'), value: name.value || proposed.name || source.subnet_name });
+  return fields;
+});
+
 /** Localize known server warnings. Preserve unrecognized messages. */
 function planMessage(text: string) {
   let m = text.match(/^no address is marked gateway, so the plan proposes (\S+) /);
@@ -94,7 +114,7 @@ function shortFingerprint(value: string) {
 }
 
 const excludedColumns = computed<PrimaryTableCol[]>(() => [
-  { colKey: 'ip', title: t('common.name'), width: 150 },
+  { colKey: 'ip', title: t('ipam.addresses.ip'), width: 150 },
   {
     colKey: 'status',
     title: t('common.status'),
@@ -248,20 +268,17 @@ watch(
               <li v-for="(warning, index) in plan.warnings" :key="index">{{ planMessage(warning) }}</li>
             </ul>
           </TAlert>
+        </template>
+        <TAlert v-else theme="info" :message="t('ipam.pool.confirmHint')" class="mb-4" />
 
-          <TDescriptions :column="2" bordered size="small" class="mb-4">
-            <TDescriptionsItem :label="t('ipam.subnets.cidr')" :span="2">{{ plan.cidr }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.range')" :span="2">
-              {{ plan.start_ip }} – {{ plan.end_ip }}
-            </TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.detail.router')">{{ plan.router || '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.routerSource')">{{ routerSourceText }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.leaseTime')">{{ draft?.lease_time ?? '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.fingerprint')">
-              <TTag variant="light">{{ shortFingerprint(plan.fingerprint) }}</TTag>
-            </TDescriptionsItem>
-          </TDescriptions>
+        <dl class="scope-details">
+          <div v-for="field in scopeDetails" :key="field.label">
+            <dt>{{ field.label }}</dt>
+            <dd>{{ field.value }}</dd>
+          </div>
+        </dl>
 
+        <template v-if="step === 'plan'">
           <TForm label-align="left" label-width="64px">
             <TFormItem :label="t('common.name')">
               <TInput v-model="name" :placeholder="draft?.name || plan.subnet_name" />
@@ -281,26 +298,6 @@ watch(
               hover
             />
           </template>
-        </template>
-
-        <!-- Step 2: the scope itself, which is what gets approved. -->
-        <template v-else>
-          <TAlert theme="info" :message="t('ipam.pool.confirmHint')" class="mb-4" />
-          <TDescriptions :column="2" bordered size="small">
-            <TDescriptionsItem :label="t('common.name')" :span="2">
-              {{ name || draft?.name || plan.subnet_name }}
-            </TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.subnets.cidr')" :span="2">{{ draft?.subnet || plan.cidr }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.range')" :span="2">
-              {{ draft?.start_ip }} – {{ draft?.end_ip }}
-            </TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.mask')">{{ draft?.subnet_mask || '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.detail.router')">{{ draft?.router || '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.leaseTime')">{{ draft?.lease_time ?? '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.fingerprint')">
-              <TTag variant="light">{{ shortFingerprint(plan.fingerprint) }}</TTag>
-            </TDescriptionsItem>
-          </TDescriptions>
         </template>
       </template>
     </TLoading>
@@ -343,12 +340,40 @@ watch(
 }
 .empty {
   margin: 0 0 18px;
-  color: var(--td-text-color-placeholder);
+  color: var(--td-text-color-secondary);
   font-size: 13px;
 }
 .list {
   margin: 0;
   padding-left: 18px;
+}
+.scope-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.scope-details dt {
+  color: var(--td-text-color-secondary);
+  font: var(--td-font-body-small);
+}
+.scope-details dd {
+  margin: 2px 0 0;
+  color: var(--td-text-color-primary);
+  font: var(--td-font-body-medium);
+  font-variant-numeric: tabular-nums;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .scope-details {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+  }
 }
 .dialog-actions {
   display: flex;
