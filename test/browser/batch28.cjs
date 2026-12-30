@@ -27,7 +27,7 @@ const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.c
 
   // A real run through the real API.
   await p.locator('button', { hasText: /运行诊断|Run diagnostics/i }).first().click();
-  await p.waitForTimeout(2500);
+  await p.getByText(/no remote node|data-plane probe/i).first().waitFor();
   const after = await p.locator('body').innerText();
   step('UI44 real job reported',
     /committed/i.test(after) && /本地诊断|goroutines/i.test(after) && /任务 ID|Job ID/i.test(after),
@@ -37,9 +37,8 @@ const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.c
   // Error state must surface rather than a silent blank page.
   await p.route('**/api/v2/system/diagnostics*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}' }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
-  await p.locator('button', { hasText: /运行诊断|Run diagnostics/i }).first().click().catch(() => {});
-  await p.waitForTimeout(1200);
+  await p.locator('button', { hasText: /运行诊断|Run diagnostics/i }).first().click();
+  await p.locator('.td-page-alert').first().waitFor();
   const errBody = await p.locator('body').innerText();
   step('UI44 error surfaces', /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0);
   await p.unroute('**/api/v2/system/diagnostics*');

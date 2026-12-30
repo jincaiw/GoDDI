@@ -84,7 +84,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
     status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}'
   }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.locator('.td-page-alert').first().waitFor();
   const errBody = await p.locator('body').innerText();
   step('UI45 error surfaces', /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0);
   await p.unroute('**/api/v2/jobs*');
