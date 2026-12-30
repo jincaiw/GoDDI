@@ -66,10 +66,6 @@ import (
 
 // runServer initializes and starts the GoDDI server.
 func runServer(configPath string) error {
-	// reloadDHCPIndex republishes the WAL lease index after the DHCP replica
-	// changes (see the OnApplied hook below). It is assigned once the WAL store
-	// exists.
-	reloadDHCPIndex := func() {}
 	cfg, err := loadRuntimeConfig(configPath)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -500,9 +496,6 @@ func runServer(configPath string) error {
 		if !servesDHCP {
 			dnsDomains = append(dnsDomains, dataplane.DomainFacts)
 		}
-		// The DHCP lease store may be opened later in this function than the
-		// runner, so the hook is registered as a variable instead of a direct
-		// reference.
 		runner := dataplane.NewRunner(
 			dataplane.NewReplicator(db.DB, dnsStore),
 			dataplane.RunnerConfig{
@@ -517,14 +510,6 @@ func runServer(configPath string) error {
 				PushRecords: true,
 				Quota:       dataPlaneQuota(cfg),
 				OnApplied: func(d dataplane.Domain, changedPrimaryZones []string) {
-					if d == dataplane.DomainDHCP {
-						// A scope added, edited or removed through the console
-						// reaches this plane through the sync loop, not the WAL.
-						// Without republishing the pool snapshot the store keeps
-						// answering "scope not found in memory index" until a
-						// restart, which looks like a broken console.
-						reloadDHCPIndex()
-					}
 					if d == dataplane.DomainDNS {
 						zoneStore.ReloadNow()
 						if len(changedPrimaryZones) > 0 {
@@ -647,6 +632,7 @@ func runServer(configPath string) error {
 	// renew their addresses" two different events.
 	var dhcpStore *dataplane.Store
 	var dhcpRunner *dataplane.Runner
+	var walLeaseStore *lease.WALLeaseStore
 	var haRepl *ha.Replicator
 	var haMirror *ha.Mirror
 	// autoFailoverCh carries "this standby decided to promote" to the shutdown
@@ -762,6 +748,15 @@ func runServer(configPath string) error {
 				// machine's bindings as this one's, and would race the
 				// primary's own push to the same rows. A fenced node is not
 				// serving, so it has nothing current to report either.
+				// Only this runner commits to the database used by the allocator.
+				// Prime runs before the WAL opens and loads that initial snapshot.
+				OnApplied: func(d dataplane.Domain, _ []string) {
+					if d == dataplane.DomainDHCP && walLeaseStore != nil {
+						if err := walLeaseStore.RefreshPools(context.Background()); err != nil {
+							slog.Warn("dataplane: DHCP pool refresh failed, allocation will retry", "error", err)
+						}
+					}
+				},
 				PushLeases: !standsAside,
 				Quota:      dataPlaneQuota(cfg),
 			})
@@ -873,7 +868,6 @@ func runServer(configPath string) error {
 	// therefore holds no handle to a zone table it must not write to.
 	var dhcpSrv *dhcpserver.Server
 	var dhcpListening atomic.Bool
-	var walLeaseStore *lease.WALLeaseStore
 	if servesDHCP && !standsAside {
 		if cfg.DHCP.LeaseStore == "wal" {
 			// HA-safe shape: a standby sets standsAside and never reaches this
@@ -905,11 +899,6 @@ func runServer(configPath string) error {
 				return fmt.Errorf("opening WAL lease store: %w", serr)
 			}
 			walLeaseStore = store
-			reloadDHCPIndex = func() {
-				if err := store.ReloadFromDB(context.Background()); err != nil {
-					slog.Warn("dataplane: could not republish the lease index after a DHCP change", "error", err)
-				}
-			}
 			dhcpSrv = dhcpserver.NewWithLeaseStore(store, dhcpStore.DB, cfg.DHCP.Interfaces, dhcpEventLogger)
 			slog.Info("DHCP lease store: event-sourced WAL", "wal", walPath)
 		} else {

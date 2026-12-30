@@ -156,3 +156,81 @@ func TestWALLeaseStoreReloadFromDBServesMirrorPopulatedRows(t *testing.T) {
 		t.Fatalf("create after reload: %v", err)
 	}
 }
+
+func TestLivePoolRefreshPreservesUnprojectedWALBindings(t *testing.T) {
+	ctx := context.Background()
+	db := newLeaseStore(t).DB
+	s, err := OpenWALLeaseStore(ctx, WALLeaseStoreConfig{
+		Path: filepath.Join(t.TempDir(), "live.wal"), DB: db, Capacity: 8,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+
+	// A pool authored after startup can arrive while the WAL is ahead of
+	// SQLite. Republish only the pool, retaining the active binding.
+	seedScope(t, db, "new", "live", "192.0.2.0/24", "192.0.2.10", "192.0.2.13")
+	l := Lease{ID: "pending", ScopeID: "new", IPAddress: "192.0.2.10", MACAddress: "02:00:00:00:00:10", Status: LeaseStatusActive, Generation: 2}
+	if err := s.Index().UpsertChecked(l); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshPools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := func(ip string) {
+		t.Helper()
+		got, err := s.FindAvailableIP("new")
+		if err != nil || got != ip {
+			t.Fatalf("offer = %q, %v, want %s", got, err, ip)
+		}
+		if held, ok := s.Index().Get(l.ID); !ok || held.Generation != l.Generation || held.IPAddress != l.IPAddress {
+			t.Fatalf("pending WAL lease lost: %+v", held)
+		}
+	}
+	want("192.0.2.11")
+	if _, err := db.Exec(`INSERT INTO dhcp_reservations (id,scope_id,ip_address,mac_address,hostname,description,enabled)
+		VALUES ('res','new','192.0.2.11','02:00:00:00:00:11','desk','',1)`); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.RefreshPools(canceled); err == nil {
+		t.Fatal("canceled refresh succeeded")
+	}
+	// The next lookup must retry without waiting for another revision.
+	want("192.0.2.12")
+	if _, err := db.Exec("UPDATE dhcp_scopes SET start_ip='invalid' WHERE id='new'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshPools(ctx); err == nil {
+		t.Fatal("invalid bounds accepted")
+	}
+	if got, err := s.FindAvailableIP("new"); err == nil {
+		t.Fatalf("allocated from stale bounds: %s", got)
+	}
+	if _, err := db.Exec("UPDATE dhcp_scopes SET start_ip='192.0.2.13' WHERE id='new'"); err != nil {
+		t.Fatal(err)
+	}
+	// A valid range still cannot be published with a stranded reservation.
+	if got, err := s.FindAvailableIP("new"); err == nil {
+		t.Fatalf("allocation ignored out-of-range reservation: %s", got)
+	}
+	if _, err := db.Exec("UPDATE dhcp_reservations SET enabled=0 WHERE id='res'"); err != nil {
+		t.Fatal(err)
+	}
+	want("192.0.2.13")
+	if _, err := db.Exec("UPDATE dhcp_scopes SET enabled=0 WHERE id='new'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshPools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.FindAvailableIP("new"); err == nil {
+		t.Fatalf("disabled pool returned %s", got)
+	}
+}

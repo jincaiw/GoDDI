@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +38,8 @@ type WALLeaseStore struct {
 	factsEnabled bool
 	now          func() time.Time
 	newID        func() string
+	poolMu       sync.Mutex
+	poolsStale   atomic.Bool
 }
 
 // WALLeaseStoreConfig configures the event-sourced store.
@@ -407,7 +411,45 @@ func (s *WALLeaseStore) GetQuarantinedLeaseByIP(ip string) (*Lease, error) {
 	return nil, nil
 }
 
+// RefreshPools publishes a committed DHCP configuration without replacing
+// leases. SQLite projection can lag an acknowledged WAL mutation, so a full
+// ReloadFromDB while serving could silently drop a live binding.
+func (s *WALLeaseStore) RefreshPools(ctx context.Context) error {
+	if s == nil || s.pipeline == nil {
+		return ErrWALPipelineClosed
+	}
+	s.poolMu.Lock()
+	defer s.poolMu.Unlock()
+	s.poolsStale.Store(true)
+	return s.refreshPoolsLocked(ctx)
+}
+
+func (s *WALLeaseStore) refreshPoolsLocked(ctx context.Context) error {
+	if !s.poolsStale.Load() {
+		return nil
+	}
+	pools, err := loadAddressPools(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("lease wal store: read changed pools: %w", err)
+	}
+	if err := s.pipeline.Index().SetPoolsChecked(pools); err != nil {
+		return fmt.Errorf("lease wal store: publish changed pools: %w", err)
+	}
+	s.poolsStale.Store(false)
+	return nil
+}
+
 func (s *WALLeaseStore) FindAvailableIP(scopeID string) (string, error) {
+	// A failed refresh must not allow allocation from stale bounds. Retry
+	// locally even if the control revision has not changed again.
+	if s.poolsStale.Load() {
+		s.poolMu.Lock()
+		err := s.refreshPoolsLocked(context.Background())
+		s.poolMu.Unlock()
+		if err != nil {
+			return "", err
+		}
+	}
 	return s.pipeline.Index().FindAvailableIP(scopeID)
 }
 
