@@ -108,43 +108,91 @@ else
   heal node-b 10.77.2.11
 fi
 echo "### H2-013 disk capacity exhausted"
-NET=goddi-h2-diskfull; NODE=h2-diskfull
-docker network inspect "$NET" >/dev/null 2>&1 || docker network create --subnet 10.77.9.0/24 "$NET" >/dev/null
-docker rm -f "$NODE" >/dev/null 2>&1 || true
-docker run -d --name "$NODE" --network "$NET" --ip 10.77.9.2 \
-  --tmpfs /data:size=4m \
-  --cap-add NET_RAW --cap-add NET_ADMIN \
-  -p 18190:6081 \
+# Bootstrap and a positive control require more than 4 MiB. Fill only this
+# fixture's tmpfs after a real lease has been obtained. Never fill a host path.
+NET=goddi-h2-diskfull-$$
+NODE=""
+CLIENT=""
+DISKNET=""
+disk_cleanup() {
+  if [ -n "$CLIENT" ]; then docker stop -t 2 "$CLIENT" >/dev/null 2>&1 || true; fi
+  if [ -n "$NODE" ]; then docker stop -t 5 "$NODE" >/dev/null 2>&1 || true; fi
+  if [ -n "$DISKNET" ]; then docker network rm "$DISKNET" >/dev/null 2>&1 || true; fi
+}
+trap 'disk_cleanup; cleanup' EXIT
+disk_request() {
+  # Each probe uses a fresh identity. A cached renewal is not a new binding.
+  docker exec "$CLIENT" sh -ec '
+    ip link set eth0 down
+    ip link set eth0 address "02:00:00:00:13:$1"
+    ip link set eth0 up
+    exec udhcpc -i eth0 -n -q -f -s /bin/true -t 4 -T 2
+  ' sh "$1" 2>&1
+}
+disk_test() {
+  local ready=0 token csrf code output rc free baseline since n
+  DISKNET=$(docker network create --subnet 10.77.9.0/24 "$NET") || { nv H2-013 "isolated network unavailable"; return; }
+  NODE=$(docker run -d --rm --network "$NET" --ip 10.77.9.2 \
+    --tmpfs /data:size=16m --cap-add NET_RAW --cap-add NET_ADMIN \
+    -p 127.0.0.1:18190:6081 \
   -e GODDI_ADMIN_USERNAME=admin -e GODDI_ADMIN_PASSWORD=AdminPass-0123456789 \
-  -e GODDI_SECURITY_JWT_SECRET=diskfull-jwt-secret-0123456789 \
-  -v "$(pwd)/config/diskfull-node.yaml:/etc/goddi/config.yaml:ro" \
-  goddi:h2 serve --config /etc/goddi/config.yaml >/dev/null 2>&1
-okd=0
-for _ in $(seq 1 40); do
-  curl -s -o /dev/null -w '' "http://127.0.0.1:18190/health" 2>/dev/null && { okd=1; break; }; sleep 2
-done
-if [ "$okd" -eq 1 ]; then
-  RD=$(curl -s -X POST http://127.0.0.1:18190/api/v1/auth/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"AdminPass-0123456789"}')
-  DT=$(printf '%s' "$RD"|jget "d['data']['token']"); DC=$(printf '%s' "$RD"|jget "d['data']['csrf_token']")
-  DH=(-H "Authorization: Bearer $DT" -H "X-CSRF-Token: $DC" -H 'Content-Type: application/json')
-  curl -s -X POST http://127.0.0.1:18190/api/v1/dhcp/scopes "${DH[@]}" \
-    -d '{"name":"diskfull","subnet":"10.77.9.0/24","start_ip":"10.77.9.100","end_ip":"10.77.9.110","lease_time":600}' -o /dev/null
-  sleep 4
-  # Fill the tmpfs so a new binding cannot be committed.
-  docker exec "$NODE" sh -c 'dd if=/dev/zero of=/data/fill bs=1k count=4096 2>/dev/null; df -h /data | tail -1' >/dev/null 2>&1 || true
-  IP13=$(docker run --rm --network "$NET" --cap-add NET_RAW --cap-add NET_ADMIN --entrypoint sh goddi:h2 -c \
-    'udhcpc -i eth0 -n -q -f -x hostname:diskfull -t 5 -T 2 2>&1 | grep -o "lease of [0-9.]*" | head -1' 2>/dev/null | tr -d '\r')
-  LOG13=$(docker logs --since 40s "$NODE" 2>&1)
-  case "$LOG13" in
-    *"no space"*|*"disk"*|*"SQLITE_FULL"*|*"storage"*|*"ENOSPC"*|*"withholding"*|*"read-only"*|*"readonly"*)
-      if [ -z "${IP13:-}" ]; then ok H2-013a "disk-full surfaced and the ACK was withheld"; else nv H2-013a "storage error logged but a lease was still granted ($IP13)"; fi;;
-    *) if [ -z "${IP13:-}" ]; then ok H2-013b "no lease granted on a full disk (fail-closed)"; else nv H2-013b "lease granted on a full disk ($IP13); storage classification not observed"; fi;;
-  esac
-else
-  nv H2-013 "diskfull node did not become ready"
-fi
-docker rm -f "$NODE" >/dev/null 2>&1 || true
-docker network rm "$NET" >/dev/null 2>&1 || true
+    -e GODDI_SECURITY_JWT_SECRET="$(python3 -c 'import secrets;print(secrets.token_hex(32))')" \
+    -v "$(pwd)/config/diskfull-node.yaml:/etc/goddi/config.yaml:ro" \
+    goddi:h2 serve --config /etc/goddi/config.yaml) || { nv H2-013 "disk fixture could not start"; return; }
+  for _ in $(seq 1 40); do
+    if curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:18190/health 2>/dev/null; then ready=1; break; fi
+    docker inspect "$NODE" >/dev/null 2>&1 || break
+    sleep 2
+  done
+  if [ "$ready" -ne 1 ]; then nv H2-013 "disk fixture did not become ready"; return; fi
+  local session
+  session=$(login 18190)
+  token=$(printf '%s' "$session" | jget "d['data']['token']")
+  csrf=$(printf '%s' "$session" | jget "d['data']['csrf_token']")
+  if [ -z "$token" ] || [ -z "$csrf" ]; then bad H2-013 "fixture login failed"; return; fi
+  code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18190/api/v1/dhcp/scopes \
+    -H "Authorization: Bearer $token" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    -d '{"name":"diskfull","subnet":"10.77.9.0/24","start_ip":"10.77.9.100","end_ip":"10.77.9.160","lease_time":600}')
+  if [ "$code" != 201 ]; then bad H2-013 "scope creation failed (HTTP $code)"; return; fi
+  CLIENT=$(docker run -d --rm --network "$NET" --cap-add NET_RAW --cap-add NET_ADMIN \
+    --entrypoint sleep goddi:h2 300) || { nv H2-013 "DHCP client unavailable"; return; }
+  baseline=$(disk_request 01)
+  if ! grep -qE 'lease of 10\.77\.9\.1[0-6][0-9] ' <<<"$baseline"; then
+    bad H2-013 "no baseline lease before filling the disk"; return
+  fi
+  echo "H2-013 confirmed baseline lease on a writable disk"
+  free=$(docker exec "$NODE" sh -ec '
+    awk '\''$2=="/data" && $3=="tmpfs"{found=1} END{exit !found}'\'' /proc/mounts
+    dd if=/dev/zero of=/data/fill bs=4096 count=4096 2>/dev/null || true
+    df -k /data | awk "END {print \$4}"
+  ') || { nv H2-013 "could not verify the dedicated tmpfs"; return; }
+  if [ "$free" != 0 ]; then nv H2-013 "tmpfs still has $free KiB free"; return; fi
+  echo "H2-013 confirmed zero free KiB in /data"
+  # A partially filled WAL page can still accept a durable append. Probe
+  # through that slack until an actual storage error is observed.
+  since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  for n in $(seq 2 17); do
+    rc=0
+    output=$(disk_request "$(printf '%02d' "$n")") || rc=$?
+    if ! grep -qi 'broadcasting discover' <<<"$output"; then nv H2-013 "client did not send DISCOVER"; return; fi
+    if docker logs --since "$since" "$NODE" 2>&1 | grep -Ei 'no space left on device|database or disk is full|SQLITE_FULL|ENOSPC' >/dev/null; then
+      if grep -q 'lease of ' <<<"$output"; then
+        bad H2-013a "lease granted after a confirmed storage error"
+      elif [ "$rc" = 1 ] && grep -qi 'no lease' <<<"$output"; then
+        ok H2-013a "storage exhaustion confirmed; no ACK to the new client (probe $((n-1)))"
+      else
+        nv H2-013a "unconfirmed DHCP client outcome (exit $rc)"
+      fi
+      return
+    fi
+    if [ "$rc" -ne 0 ]; then nv H2-013b "no lease but no storage exhaustion evidence"; return; fi
+  done
+  nv H2-013b "WAL capacity not exhausted after 16 probes"
+}
+disk_test
+disk_cleanup
+trap cleanup EXIT
+
 
 printf '{"suite":"kernel-faults","timestamp":"%s","pass":%d,"fail":%d,"not_verified":%d}\n' "$TS" "$PASS" "$FAIL" "$NV" > "$OUT/kernel-faults-summary-$TS.json"
 echo "----"; echo "KERNEL-FAULTS PASS=$PASS FAIL=$FAIL NOT_VERIFIED=$NV"
