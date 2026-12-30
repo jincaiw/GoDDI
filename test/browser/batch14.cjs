@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable, waitForExceptionPage } = require('./common.cjs');
 (async()=>{
  const b=await chromium.launch(launchOpts());
  const p=await b.newPage({viewport:{width:1440,height:900}});
@@ -24,7 +24,8 @@ const { BASE, shot, launchOpts, loginSeeded, waitForRemoteTable } = require('./c
 
  // blank-layout error pages still work with TDesign button
  for(const path of ['/403','/404','/500']){
-   await p.goto(BASE+path,{waitUntil:'networkidle'}); await p.waitForTimeout(500);
+   await p.goto(BASE+path,{waitUntil:'networkidle'});
+   await waitForExceptionPage(p,path);
    step(path+' renders TDesign back button', (await p.locator('.t-button').count())>0 && (await p.locator('[class^="n-"]').count())===0, '');
  }
 

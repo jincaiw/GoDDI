@@ -183,6 +183,13 @@ async function checkAndRemoveTestToken(page, name, secret) {
   }, { name, secret });
 }
 
+async function waitForExceptionPage(page, path) {
+  const code = page.locator('.exception-wrap .exception-code');
+  await code.waitFor({ state: 'visible' });
+  if ((await code.innerText()).trim() !== path.slice(1)) throw new Error('Unexpected error page for ' + path);
+  await page.locator('.exception-wrap .t-button').waitFor({ state: 'visible' });
+}
+
 // Navigation can finish before the first list fetch, especially when a
 // route is lazy-loaded. Also wait for any secondary table on the page.
 async function waitForRemoteTable(page) {
@@ -217,6 +224,7 @@ module.exports = {
   checkSeededTable,
   checkAndRemoveTestToken,
   waitForRemoteTable,
+  waitForExceptionPage,
   assertAuthenticated,
   failOnly,
   visibleDialog,
