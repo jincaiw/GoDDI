@@ -6,24 +6,24 @@ const { chromium } = require('playwright');
 const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.cjs');
 
 const PAGES = [
-  { id: 'UI12', path: '/ipam/spaces', label: /地址空间|Address Spaces|网络空间/i, api: '/api/v1/ipam/spaces*', write: true },
-  { id: 'UI18', path: '/admin/roles', label: /角色管理|Roles/i, api: '/api/v1/roles*', write: true },
-  { id: 'UI48', path: '/logs/dns', label: /DNS|查询/i, api: '/api/v1/logs/dns*', write: false },
-  { id: 'UI41', path: '/settings/backup', label: /备份|Backup/i, api: '/api/v1/system/backups*', write: false },
-  { id: 'UI01', path: '/dns/zones', label: /区域|Zones/i, api: '/api/v1/dns/zones*', write: true },
-  { id: 'UI04', path: '/dns/forwarders', label: /转发|Forwarder/i, api: '/api/v1/dns/forwarders*', write: true },
-  { id: 'UI05', path: '/dns/security', label: /客户端策略|Client Polic/i, api: '/api/v1/dns/security/policies*', write: true },
-  { id: 'UI06', path: '/dhcp/scopes', label: /作用域|Scope/i, api: '/api/v1/dhcp/scopes*', write: true },
-  { id: 'UI08', path: '/dhcp/reservations', label: /保留|Reservation/i, api: '/api/v1/dhcp/reservations*', write: true },
-  { id: 'UI09', path: '/dhcp/options', label: /选项|Option/i, api: '/api/v1/dhcp/options*', write: true },
-  { id: 'UI14', path: '/ipam/subnets', label: /子网|Subnet/i, api: '/api/v1/ipam/subnets*', write: true },
-  { id: 'UI15', path: '/ipam/addresses', label: /地址|Address/i, api: '/api/v1/ipam/addresses*', write: true },
-  { id: 'UI17', path: '/admin/users', label: /用户|Users/i, api: '/api/v1/users*', write: true },
-  { id: 'UI25', path: '/settings/config-versions', label: /配置版本|Config/i, api: '/api/v1/config/revisions*', write: false },
-  { id: 'UI38', path: '/logs/audit', label: /审计|Audit/i, api: '/api/v1/logs/audit*', write: false },
-  { id: 'UI27', path: '/dhcp/leases', label: /租约|Lease/i, api: '/api/v1/dhcp/leases*', write: false },
-  { id: 'UI45', path: '/settings/dataplane', label: /数据面|Data Plane/i, api: '/api/v1/system/dataplane*', write: false },
-  { id: 'UI40', path: '/settings/system', label: /设置|Settings/i, api: '/api/v1/system/settings*', write: true }
+  { id: 'UI12', path: '/ipam/spaces', zh: '地址空间', en: 'Address Spaces', api: '/api/v1/ipam/spaces*', write: true },
+  { id: 'UI18', path: '/admin/roles', zh: '角色管理', en: 'Role Management', api: '/api/v1/roles*', write: true },
+  { id: 'UI48', path: '/logs/dns', zh: 'DNS 查询日志', en: 'DNS Query Logs', api: '/api/v1/logs/dns*', write: false },
+  { id: 'UI41', path: '/settings/backup', zh: '备份管理', en: 'Backup Management', api: '/api/v1/system/backups*', write: false },
+  { id: 'UI01', path: '/dns/zones', zh: 'DNS 区域管理', en: 'DNS Zones', api: '/api/v1/dns/zones*', write: true },
+  { id: 'UI04', path: '/dns/forwarders', zh: 'DNS 转发器', en: 'DNS Forwarders', api: '/api/v1/dns/forwarders*', write: true },
+  { id: 'UI05', path: '/dns/security', zh: '客户端策略', en: 'Client Policies', api: '/api/v1/dns/security/policies*', write: true },
+  { id: 'UI06', path: '/dhcp/scopes', zh: 'DHCP 地址池', en: 'DHCP Scopes', api: '/api/v1/dhcp/scopes*', write: true },
+  { id: 'UI08', path: '/dhcp/reservations', zh: 'DHCP 保留地址', en: 'DHCP Reservations', api: '/api/v1/dhcp/reservations*', write: true },
+  { id: 'UI09', path: '/dhcp/options', zh: 'DHCP 选项', en: 'DHCP Options', api: '/api/v1/dhcp/options*', write: true },
+  { id: 'UI14', path: '/ipam/subnets', zh: '子网管理', en: 'Subnets', api: '/api/v1/ipam/subnets*', write: true },
+  { id: 'UI15', path: '/ipam/addresses', zh: 'IP 地址管理', en: 'IP Addresses', api: '/api/v1/ipam/addresses*', write: true },
+  { id: 'UI17', path: '/admin/users', zh: '用户管理', en: 'User Management', api: '/api/v1/users*', write: true },
+  { id: 'UI25', path: '/settings/config-versions', zh: '配置版本', en: 'Configuration Versions', api: '/api/v1/config/revisions*', write: false },
+  { id: 'UI38', path: '/logs/audit', zh: '审计日志', en: 'Audit Logs', api: '/api/v1/logs/audit*', write: false },
+  { id: 'UI27', path: '/dhcp/leases', zh: 'DHCP 租约', en: 'DHCP Leases', api: '/api/v1/dhcp/leases*', write: false },
+  { id: 'UI45', path: '/settings/dataplane', zh: '数据面状态', en: 'Data Plane Status', api: '/api/v1/system/dataplane*', write: false },
+  { id: 'UI40', path: '/settings/system', zh: '系统设置', en: 'System Settings', api: '/api/v1/system/settings*', write: true }
 ];
 
 (async () => {
@@ -38,11 +38,18 @@ const PAGES = [
   const token = await p.evaluate(() => sessionStorage.getItem('token'));
   const csrf = await p.evaluate(() => sessionStorage.getItem('csrf_token') || '');
 
+  // A scope name can match a label even when the heading is wrong. Verify
+  // the visible heading independently of the data returned by each list.
+  async function waitForList(name) {
+    await p.getByRole('heading', { level: 2, name, exact: true }).waitFor({ state: 'visible' });
+    await p.waitForFunction(() => !document.querySelector('.remote-table[aria-busy="true"]'));
+  }
+
   for (const page of PAGES) {
     await p.goto(BASE + page.path, { waitUntil: 'networkidle' });
-    await p.waitForTimeout(1100);
+    await waitForList(page.zh);
     const body = await p.locator('body').innerText();
-    step(`${page.id} default list renders`, page.label.test(body) && (await p.locator('.t-table, .t-card').count()) > 0, body.slice(0, 120).replace(/\n/g, '|'));
+    step(`${page.id} default list renders`, body.includes(page.zh) && (await p.locator('.t-table, .t-card').count()) > 0, body.slice(0, 120).replace(/\n/g, '|'));
     step(`${page.id} no raw i18n keys`,
       !/\.(title|label|desc)|\b(settings|system|logs|dns|dhcp|ipam|admin|common|route)\.[a-z]+\.[a-zA-Z]+\b/.test(body));
 
@@ -72,45 +79,40 @@ const PAGES = [
 
     await p.setViewportSize({ width: 1024, height: 768 });
     await p.reload({ waitUntil: 'networkidle' });
-    await p.waitForTimeout(900);
+    await waitForList(page.zh);
     step(`${page.id} no overflow at 1024px`, await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await p.setViewportSize({ width: 1440, height: 900 });
 
     await p.locator('button[aria-label="切换语言"], button[aria-label="Switch Language"]').first().click();
-    await p.waitForTimeout(300);
-    const english = p.getByText('English', { exact: true }).first();
-    if (await english.count()) await english.click();
-    await p.waitForTimeout(800);
+    await p.getByText('English', { exact: true }).first().click();
+    await waitForList(page.en);
     const enBody = await p.locator('body').innerText();
     step(`${page.id} English renders`,
       !/\.(title|label|desc)|\b(settings|system|logs|dns|dhcp|ipam|admin|common|route)\.[a-z]+\.[a-zA-Z]+\b/.test(enBody));
     // Back to Chinese for the next page.
     await p.locator('button[aria-label="Switch Language"], button[aria-label="切换语言"]').first().click();
-    await p.waitForTimeout(300);
-    const zh = p.getByText('中文', { exact: true }).first();
-    if (await zh.count()) await zh.click();
-    await p.waitForTimeout(700);
+    await p.getByText('中文', { exact: true }).first().click();
+    await waitForList(page.zh);
   }
 
   // UI50: the secret is shown once in the created dialog and never in the list.
   await p.goto(BASE + '/admin/tokens', { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1100);
+  await waitForList('API 令牌');
   const tokenName = 'ui50-token-' + Date.now();
   const createBtn = p.locator('button', { hasText: /新建令牌|创建令牌|Create Token/i }).first();
   step('UI50 create action offered', (await createBtn.count()) > 0);
   if (await createBtn.count()) {
     await createBtn.click();
-    await p.waitForTimeout(500);
     const dialog = p.locator('.t-dialog:visible').first();
     await dialog.locator('input').first().fill(tokenName);
     await dialog.getByRole('button', { name: /保存|确定|Create|Save/ }).first().click();
-    await p.waitForTimeout(1600);
     // The created-token dialog shows the secret in a readonly textarea.
-    const secret = await p.locator('.t-dialog:visible textarea[readonly]').first().inputValue().catch(() => '');
+    const secretInput = p.locator('.t-dialog:visible textarea[readonly]').first();
+    const secret = await secretInput.inputValue();
     step('UI50 secret shown once', secret.length >= 24, `len=${secret.length}`);
     // Closing it must not leave the secret anywhere on the page.
-    await p.locator('.t-dialog:visible').getByRole('button', { name: /确定|确认|OK|Confirm/ }).first().click().catch(() => {});
-    await p.waitForTimeout(800);
+    await p.locator('.t-dialog:visible').getByRole('button', { name: /确定|确认|OK|Confirm/ }).first().click();
+    await secretInput.waitFor({ state: 'hidden' });
     const pageText = await p.locator('body').innerText();
     step('UI50 secret gone after close', secret.length > 0 && !pageText.includes(secret));
     const listed = await p.evaluate(async ({ tok, name }) => {
@@ -153,7 +155,7 @@ const PAGES = [
     await submitLogin(p);
     step('read-only login', !p.url().includes('/login'));
     await p.goto(BASE + '/admin/roles', { waitUntil: 'networkidle' });
-    await p.waitForTimeout(1100);
+    await waitForList('角色管理');
     step('read-only sees no create action', (await p.locator('button', { hasText: /新建角色|新建|Create/i }).count()) === 0);
     await p.evaluate(async ({ tok, csrf, userID, roleID }) => {
       const h = { Authorization: `Bearer ${tok}`, 'X-CSRF-Token': csrf };
