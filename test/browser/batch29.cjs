@@ -33,7 +33,8 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
   step('UI45 a real job was created', made.status === 202 || made.status === 200, `status=${made.status}`);
 
   await p.goto(BASE + '/settings/jobs', { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1300);
+  const jobRow = p.locator('.t-table tbody tr').filter({ hasText: /[0-9a-f]{8}-[0-9a-f]{4}/ }).first();
+  await jobRow.waitFor({ state: 'visible' });
   const body = await p.locator('body').innerText();
   step('UI45 page lists recorded jobs', (await p.locator('.t-table tbody tr').count()) > 0, body.slice(0, 200).replace(/\n/g, '|'));
   step('UI45 lifecycle and commit state shown separately',
@@ -60,7 +61,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
   }));
   await p.reload({ waitUntil: 'networkidle' });
   await responsePromise;
-  await p.waitForTimeout(800);
+  await p.getByText('quarantined', { exact: true }).first().waitFor({ state: 'visible' });
   const unknown = await p.locator('body').innerText();
   step('UI45 unknown enums fall back to raw values',
     /quarantined/.test(unknown) && /half-applied/.test(unknown) &&
@@ -74,7 +75,7 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
     body: '{"items":[],"nextCursor":null}'
   }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.getByText(/暂无任务|No jobs yet/i).first().waitFor({ state: 'visible' });
   const emptyBody = await p.locator('body').innerText();
   step('UI45 empty state renders', /暂无任务|No jobs yet/i.test(emptyBody));
   await p.unroute('**/api/v2/jobs*');
@@ -91,15 +92,13 @@ const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
 
   await p.setViewportSize({ width: 1024, height: 768 });
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await jobRow.waitFor({ state: 'visible' });
   step('UI45 no overflow at 1024px', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await p.setViewportSize({ width: 1440, height: 900 });
 
   await p.locator('button[aria-label="切换语言"], button[aria-label="Switch Language"]').first().click();
-  await p.waitForTimeout(300);
-  const english = p.getByText('English', { exact: true }).first();
-  if (await english.count()) await english.click();
-  await p.waitForTimeout(900);
+  await p.getByText('English', { exact: true }).first().click();
+  await p.getByRole('heading', { level: 2, name: 'Jobs', exact: true }).waitFor({ state: 'visible' });
   const enBody = await p.locator('body').innerText();
   step('UI45 English renders', /Jobs|Commit state/i.test(enBody) && !/settings\.jobs\./.test(enBody));
 
