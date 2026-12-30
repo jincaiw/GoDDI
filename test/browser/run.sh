@@ -36,10 +36,7 @@ failed=0
 for s in $suites; do
   out=$(node "$s.cjs" 2>&1)
   code=$?
-  # The DNS logs view prints SERVFAIL even on a passing check. Count
-  # failure markers, and still fail unconditionally on a non-zero exit.
-  n=$(printf '%s\n' "$out" | grep -Ec '(^|[^[:alpha:]])FAIL')
-  if [ "$code" -ne 0 ] && [ "$n" -eq 0 ]; then n=1; fi
+  read -r _ n _ < <(awk -v exit_code="$code" -f results.awk <<< "$out") || exit 1
   total=$((total + n))
   if [ "$n" -gt 0 ] || [ "$code" -ne 0 ]; then
     failed=1

@@ -48,9 +48,18 @@ const bad = (m) => { console.log('FAIL | ' + m); fail++; };
   const zid = JSON.parse(created.body).data.id;
 
   await page.goto(BASE + '/dns/zones', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(1500);
-  const visible = await page.locator('text=' + name).count();
-  visible > 0 ? ok('new zone visible in the zone list UI') : bad('zone not visible in the list UI');
+  async function rowVisible(text) {
+    const row = page.locator('.t-table tbody tr').filter({ hasText: text }).first();
+    try {
+      await row.waitFor({ state: 'visible' });
+      return true;
+    } catch (err) {
+      if (err.name !== 'TimeoutError') throw err;
+      return false;
+    }
+  }
+  const visible = await rowVisible(name);
+  visible ? ok('new zone visible in the zone list UI') : bad('zone not visible in the list UI');
 
   const rec = await page.evaluate(async ([t, c, id]) => {
     const r = await fetch('/api/v1/dns/zones/' + id + '/records', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t, 'X-CSRF-Token': c }, body: JSON.stringify({ name: 'www', type: 'A', ttl: 300, value: '192.0.2.9' }) });
@@ -59,19 +68,15 @@ const bad = (m) => { console.log('FAIL | ' + m); fail++; };
   rec === 201 ? ok('record added to the new zone') : bad('record create status=' + rec);
 
   await page.goto(BASE + '/dns/zone-detail/' + zid, { waitUntil: 'networkidle' });
-  let seen = 0;
-  for (let i = 0; i < 15; i++) {
-    seen = await page.locator('text=192.0.2.9').count();
-    if (seen > 0) break;
-    await page.waitForTimeout(1000);
-  }
-  seen > 0 ? ok('record visible on the zone detail page') : bad('record not visible on the detail page (url=' + page.url() + ')');
+  const seen = await rowVisible('192.0.2.9');
+  seen ? ok('record visible on the zone detail page') : bad('record not visible on the detail page (url=' + page.url() + ')');
 
   const del = await page.evaluate(async ([t, c, id]) => {
     const r = await fetch('/api/v1/dns/zones/' + id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + t, 'X-CSRF-Token': c } });
     return r.status;
   }, [token, csrf, zid]);
   (del === 200 || del === 204) ? ok('zone deleted (cleanup)') : bad('zone delete status=' + del);
+  console.log('errors:', errors.length);
   errors.length === 0 ? ok('no page errors during the walkthrough') : bad('page errors: ' + errors.slice(0, 2).join('; '));
   await browser.close();
   console.log('----'); console.log('CRUD PASS=' + pass + ' FAIL=' + fail);

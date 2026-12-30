@@ -24,6 +24,22 @@ const read = p => fs.readFileSync(p, 'utf8');
 let failures = 0;
 const fail = msg => { console.log('FAIL | ' + msg); failures++; };
 
+// The browser and H2 gates share one counter. A page may report several
+// errors in a single line or exit without writing any assertions.
+const { execFileSync } = require('node:child_process');
+for (const [status, input, expected] of [
+  [0, 'PASS | DNS returned SERVFAIL\nerrors: 0', '1 0 0'],
+  [0, 'errors total: 3\nerrors: 2', '0 1 5'],
+  [1, 'FAIL | page unavailable\nerrors: 2', '0 1 2'],
+  [1, '', '0 1 0'],
+  [0, 'PASS | created\nCRUD PASS=1 FAIL=0', '1 0 0'],
+  [1, 'FAIL | missing\nCRUD PASS=0 FAIL=1', '0 1 0']
+]) {
+  const args = ['-v', 'exit_code=' + status, '-f', path.join(__dirname, 'results.awk')];
+  const actual = execFileSync('awk', args, { input, encoding: 'utf8' }).trim();
+  if (actual !== expected) fail('suite counts expected ' + expected + ', got ' + actual);
+}
+
 const layout = read(layoutPath);
 const nav = read(navPath);
 const header = read(headerPath);
