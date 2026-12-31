@@ -49,7 +49,9 @@ The built-in management TLS listener is available but disabled by default. Enabl
 
 ### Linux Single-File Deployment
 
-Download the Linux amd64 or arm64 binary and check its SHA-256 digest before installation.
+**v0.29.0** · [Linux amd64](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/goddi-v0.29.0-linux-amd64) · [Linux arm64](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/goddi-v0.29.0-linux-arm64) · [SHA-256 checksums](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/SHA256SUMS-v0.29.0.txt)
+
+The script selects your architecture and verifies the download before installation.
 
 ```bash
 (

@@ -49,7 +49,9 @@ GoDDI 是一套紧凑、自托管的 DDI 管理平台，在同一个 Web 控制�
 
 ### Linux 单文件部署
 
-根据当前架构下载 Linux amd64 或 arm64 版本，校验 SHA-256 后安装。
+**v0.29.0** · [Linux amd64](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/goddi-v0.29.0-linux-amd64) · [Linux arm64](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/goddi-v0.29.0-linux-arm64) · [SHA-256 校验值](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/SHA256SUMS-v0.29.0.txt)
+
+以下脚本按当前架构下载，校验通过后再安装。
 
 ```bash
 (
