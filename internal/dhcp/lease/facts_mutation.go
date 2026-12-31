@@ -81,6 +81,18 @@ func (w *FactsMutationWriter) CurrentSequence(ctx context.Context) (int64, error
 	return w.allocator.CurrentOrZero(ctx)
 }
 
+type bindingClientKey struct{}
+
+// WithBindingClient carries the request's normalized option 61 through the
+// existing lease transaction. Do not attach the identifier to IPAM facts.
+func WithBindingClient(ctx context.Context, clientID string) context.Context {
+	return context.WithValue(ctx, bindingClientKey{}, clientID)
+}
+func bindingClient(ctx context.Context) string {
+	id, _ := ctx.Value(bindingClientKey{}).(string)
+	return id
+}
+
 // BindLease creates a confirmed binding directly and commits its fact in the
 // same transaction. This covers valid REQUEST paths that arrive without a
 // matching local OFFER (for example INIT-REBOOT after a server restart).
@@ -100,7 +112,7 @@ func (w *FactsMutationWriter) BindLease(ctx context.Context, eventID, source, sp
 	id := uuid.New().String()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO dhcp_leases
 		(id, scope_id, ip_address, mac_address, hostname, client_id, lease_start, lease_end, status, last_seen, generation)
-		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 1)`, id, scopeID, ip, mac, hostname,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, id, scopeID, ip, mac, hostname, bindingClient(ctx),
 		now.Format("2006-01-02T15:04:05Z"), now.Add(duration).Format("2006-01-02T15:04:05Z"),
 		string(LeaseStatusActive), now.Format("2006-01-02T15:04:05Z")); err != nil {
 		return nil, fmt.Errorf("lease facts mutation: insert bind: %w", err)
@@ -164,14 +176,17 @@ func (w *FactsMutationWriter) ActivateLeaseTx(ctx context.Context, tx *sql.Tx, e
 	if !found || before.Status != LeaseStatusOffered {
 		return nil, nil, fmt.Errorf("%w: activate requires offered lease %s", ErrInvalidMutationState, id)
 	}
+	if before.ClientID != "" && bindingClient(ctx) != "" && before.ClientID != bindingClient(ctx) {
+		return nil, nil, fmt.Errorf("%w: client identity changed", ErrInvalidMutationState)
+	}
 	if before.Generation == maxLeaseGeneration {
 		return nil, nil, fmt.Errorf("%w: activate generation would overflow at %d", ErrInvalidMutationState, before.Generation)
 	}
 	now := time.Now().UTC()
 	res, err := tx.ExecContext(ctx, `UPDATE dhcp_leases
-		SET lease_start=?, lease_end=?, status=?, last_seen=datetime('now'), generation=generation+1
+		SET client_id=COALESCE(NULLIF(?,''),client_id),lease_start=?, lease_end=?, status=?, last_seen=datetime('now'), generation=generation+1
 		WHERE id=? AND status=? AND generation < ?`,
-		now.Format("2006-01-02T15:04:05Z"), now.Add(duration).Format("2006-01-02T15:04:05Z"),
+		bindingClient(ctx), now.Format("2006-01-02T15:04:05Z"), now.Add(duration).Format("2006-01-02T15:04:05Z"),
 		string(LeaseStatusActive), id, string(LeaseStatusOffered), maxLeaseGeneration)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lease facts mutation: update activate %s: %w", id, err)
@@ -256,14 +271,17 @@ func (w *FactsMutationWriter) RenewLeaseTx(ctx context.Context, tx *sql.Tx, even
 	if !found || before.Status != LeaseStatusActive {
 		return nil, nil, fmt.Errorf("%w: renew requires active lease %s", ErrInvalidMutationState, id)
 	}
+	if before.ClientID != "" && bindingClient(ctx) != "" && before.ClientID != bindingClient(ctx) {
+		return nil, nil, fmt.Errorf("%w: client identity changed", ErrInvalidMutationState)
+	}
 	if before.Generation == maxLeaseGeneration {
 		return nil, nil, fmt.Errorf("%w: renew generation would overflow at %d", ErrInvalidMutationState, before.Generation)
 	}
 	now := time.Now().UTC()
 	if _, err := tx.ExecContext(ctx, `UPDATE dhcp_leases
-		SET lease_start=?, lease_end=?, status=?, last_seen=datetime('now'), generation=generation+1
+		SET client_id=COALESCE(NULLIF(?,''),client_id),lease_start=?, lease_end=?, status=?, last_seen=datetime('now'), generation=generation+1
 		WHERE id=? AND status=? AND generation < ?`,
-		now.Format("2006-01-02T15:04:05Z"), now.Add(duration).Format("2006-01-02T15:04:05Z"),
+		bindingClient(ctx), now.Format("2006-01-02T15:04:05Z"), now.Add(duration).Format("2006-01-02T15:04:05Z"),
 		string(LeaseStatusActive), id, string(LeaseStatusActive), maxLeaseGeneration); err != nil {
 		return nil, nil, fmt.Errorf("lease facts mutation: update renew %s: %w", id, err)
 	}

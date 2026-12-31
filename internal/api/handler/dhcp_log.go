@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	dhcpinternal "github.com/jincaiw/GoDDI/internal/dhcp"
@@ -14,6 +15,8 @@ func ListDHCPLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-GoDDI-Log-Collection", strconv.FormatBool(DHCPServices.EventLogger != nil))
 	page, pageSize := response.ParsePagination(r)
 
 	filter := dhcpinternal.DHCPLogFilter{

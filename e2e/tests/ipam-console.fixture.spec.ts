@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page, type Request } from '@playwright/test'
 
 // The W13 console surfaces, exercised against a real instance.
 //
@@ -76,15 +76,23 @@ function octetExceptSeed(from: number, to: number, prefix: string): number {
   return selected >= seedValue ? selected + 1 : selected
 }
 
+// The wizard must claim an available address after it has read the plan.
+// Reserve the last usable address for that test, even with a custom seed.
+const fenceOctet = SEED_IP === '192.0.2.254' ? 253 : 254
+const FENCED_IP = `192.0.2.${fenceOctet}`
 const NEW_IP = `192.0.2.${octetExceptSeed(2, 127, '192.0.2')}`
-const SECOND_IP = `192.0.2.${octet(128, 253)}`
+const SECOND_IP = `192.0.2.${octetExceptSeed(128, fenceOctet - 1, '192.0.2')}`
 const SPARSE_IP = `198.50.${octet(2, 127)}.${octet(2, 253)}`
 
-const IMPORT_CSV = [
-  CSV_HEADER,
-  `${NEW_IP},used,aa:bb:cc:dd:ee:20,host-a,ops,dev1,rack1,created by the console smoke test`,
-  `${SECOND_IP},used,,host-b,ops,dev2,rack1,created by the console smoke test`,
-].join('\n')
+function importCsv(first: string, second: string) {
+  return [
+    CSV_HEADER,
+    `${first},used,aa:bb:cc:dd:ee:20,host-a,ops,dev1,rack1,created by the console smoke test`,
+    `${second},used,,host-b,ops,dev2,rack1,created by the console smoke test`,
+  ].join('\n')
+}
+
+const IMPORT_CSV = importCsv(NEW_IP, SECOND_IP)
 
 const SPARSE_CSV = [CSV_HEADER, `${SPARSE_IP},used,,sparse-host,ops,dev9,rack9,nothing has a row for this yet`].join('\n')
 
@@ -92,16 +100,10 @@ const SPARSE_CSV = [CSV_HEADER, `${SPARSE_IP},used,,sparse-host,ops,dev9,rack9,n
 // reading of it can be applied and the whole batch is refused.
 const CONTRADICTORY_CSV = ['ip_address,status,hostname', '192.0.2.30,used,dup-a', '192.0.2.30,used,dup-b'].join('\n')
 
-/**
- * A row for exactly this address.
- *
- * The address list holds every address in the subnet, so a plain substring
- * match for "192.0.2.10" also matches "192.0.2.100" through "192.0.2.109".
- * The lookahead is what makes these assertions about one address.
- */
-function ipRow(page: Page, ip: string): Locator {
-  const escaped = ip.replace(/\./g, '\\.')
-  return page.locator('tr').filter({ hasText: new RegExp(`(^|[^0-9.])${escaped}(?![0-9])`) })
+// Match one complete IP cell. Whole-row text can include both the line
+// number and other addresses that share the same leading digits.
+function ipRow(page: Page, ip: string, within: Page | Locator = page): Locator {
+  return within.locator('tr').filter({ has: page.getByRole('cell', { name: ip, exact: true }) })
 }
 
 async function login(page: Page) {
@@ -113,8 +115,12 @@ async function login(page: Page) {
   await page.goto('/login')
   await page.getByRole('textbox').nth(0).fill(process.env.GODDI_TEST_USERNAME || 'admin')
   await page.getByRole('textbox').nth(1).fill(process.env.GODDI_TEST_PASSWORD || 'Admin@123456')
+  const loginResponse = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/auth/login'
+  )
   await page.getByRole('button', { name: 'Login', exact: true }).click()
-  await expect(page).toHaveURL(/dashboard$/)
+  expect((await loginResponse).status()).toBe(200)
+  await expect(page).toHaveURL(/dashboard$/, { timeout: 30_000 })
 }
 
 /** Open the import dialog for a subnet from the subnets table. */
@@ -183,10 +189,51 @@ async function openPoolWizard(page: Page, subnetName: string, subnetCidr: string
   return modal
 }
 
+test('IPAM filters spaces and subnets once per lifecycle change', async ({ page }) => {
+  await login(page)
+  for (const [resource, name] of [['spaces', 'w13-smoke-space'], ['subnets', SUBNET_NAME]]) {
+    await page.goto(`/ipam/${resource}`)
+    const table = page.locator('.remote-table')
+    const row = table.locator('tr', { hasText: name })
+    await expect(row).toBeVisible()
+    const path = `/api/v1/ipam/${resource}`
+    const requests: string[] = []
+    const record = (req: Request) => {
+      const url = new URL(req.url())
+      if (req.method() === 'GET' && url.pathname === path) {
+        requests.push(`${url.searchParams.get('lifecycle_state')}@${url.searchParams.get('page')}`)
+      }
+    }
+    page.on('request', record)
+    try {
+      for (const label of ['Retired', 'All', 'Active']) {
+        await page.locator('.td-page-header .t-select-input').first().click()
+        const loaded = page.waitForResponse(response => {
+          const url = new URL(response.url())
+          return url.pathname === path && url.searchParams.get('lifecycle_state') === label.toLowerCase()
+        })
+        await page.locator('.t-select-option:visible, .t-option:visible').filter({ hasText: new RegExp(`^${label}$`) }).click()
+        expect((await loaded).status()).toBe(200)
+        await expect(table).toHaveAttribute('aria-busy', 'false')
+        if (label === 'Retired') await expect(row).toBeHidden()
+        else await expect(row).toBeVisible()
+      }
+      expect(requests).toEqual(['retired@1', 'all@1', 'active@1'])
+    } finally {
+      page.off('request', record)
+    }
+  }
+})
+
 test('the preview reports what the import would do and writes nothing', async ({ page }) => {
   await login(page)
   const modal = await openImportDialog(page, SUBNET_NAME, SUBNET_CIDR)
-  await pickFile(modal, IMPORT_CSV, 'addresses.csv')
+  // Exercise a prefix pair like .23 and .239 in every dry run. The writing
+  // tests draw from the separate ranges above.
+  const short = octetExceptSeed(13, 24, '192.0.2')
+  const first = `192.0.2.${short}`
+  const second = `192.0.2.${octetExceptSeed(short * 10, short * 10 + 9, '192.0.2')}`
+  await pickFile(modal, importCsv(first, second), 'addresses.csv')
 
   await modal.getByRole('button', { name: 'Preview', exact: true }).click()
 
@@ -196,14 +243,15 @@ test('the preview reports what the import would do and writes nothing', async ({
 
   // The /24 is materialised, so these rows already exist as "available" and the
   // plan has to say update, with the fields it would change.
-  const row = modal.locator('tr').filter({ hasText: NEW_IP })
+  const row = ipRow(page, first, modal)
+  await expect(ipRow(page, second, modal)).toContainText('Update')
   await expect(row).toContainText('Update')
   await expect(row).toContainText('hostname')
 
   await expect(modal.getByRole('button', { name: 'Import', exact: true })).toBeEnabled()
 
   // Nothing was written: the address is still available and still unnamed.
-  const afterPreview = await addressViaApi(page, NEW_IP)
+  const afterPreview = await addressViaApi(page, first)
   expect(afterPreview).not.toBeNull()
   expect(afterPreview!.status).toBe('available')
   expect(afterPreview!.hostname ?? '').toBe('')
@@ -225,6 +273,10 @@ test('a confirming import applies the plan, and a second preview then says uncha
   expect(applied).not.toBeNull()
   expect(applied!.status).toBe('used')
   expect(applied!.hostname).toBe('host-a')
+  const second = await addressViaApi(page, SECOND_IP)
+  expect(second?.status).toBe('used')
+  expect(second?.hostname).toBe('host-b')
+  expect((await addressViaApi(page, FENCED_IP))?.status).toBe('available')
 
   // Applying the same file again must be a no-op rather than a rewrite of every
   // row: a report that calls "nothing changed" a change is a report nobody
@@ -233,7 +285,7 @@ test('a confirming import applies the plan, and a second preview then says uncha
   await pickFile(modal, IMPORT_CSV, 'addresses.csv')
   await modal.getByRole('button', { name: 'Preview', exact: true }).click()
 
-  const row = modal.locator('tr').filter({ hasText: NEW_IP })
+  const row = ipRow(page, NEW_IP, modal)
   await expect(row).toContainText('Unchanged')
   await expect(row).not.toContainText('Update')
   await expect(modal.getByText('nothing has been written yet')).toBeVisible()
@@ -247,7 +299,7 @@ test('a sparse subnet reports creates, because nothing has a row there yet', asy
   await modal.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(modal.getByText('nothing has been written yet')).toBeVisible()
 
-  const row = modal.locator('tr').filter({ hasText: SPARSE_IP })
+  const row = ipRow(page, SPARSE_IP, modal)
   await expect(row).toContainText('Create')
 
   await modal.getByRole('button', { name: 'Import', exact: true }).click()
@@ -303,14 +355,32 @@ test('the address detail drawer renders the four subsystems', async ({ page }) =
   await expect(drawer.getByText(`${SUBNET_NAME} (${SUBNET_CIDR})`)).toBeVisible()
 })
 
-// An address fenced off after the plan was read. High enough in the /24 to keep
-// out of the import cases' way, and released again at the end: an address left
-// fenced would change the plan a second run sees.
-const FENCED_IP = '192.0.2.250'
+async function checkPoolLayout(page: Page, modal: Locator, field: string, action: string) {
+  const desktop = page.viewportSize()!
+  try {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const value = modal.getByText(field, { exact: true })
+    await expect(value).toBeVisible()
+    // Both the old four-cell table and clipped text can fit the viewport
+    // while splitting a single gateway or mask over several lines.
+    await expect.poll(() => value.evaluate(el => {
+      const line = parseFloat(getComputedStyle(el).lineHeight)
+      return el.scrollHeight <= Math.ceil(line) + 1 && el.scrollWidth <= el.clientWidth
+    })).toBe(true)
+    await expect(modal.getByRole('button', { name: action, exact: true })).toBeInViewport({ ratio: 1 })
+  } finally {
+    await page.setViewportSize(desktop)
+  }
+}
 
 test('the pool wizard plans from the subnet, and refuses a plan the world moved out of date', async ({ page }) => {
   await login(page)
   const modal = await openPoolWizard(page, SUBNET_NAME, SUBNET_CIDR)
+  const current = modal.locator('.t-steps-item.t-steps-item--process')
+  const next = modal.getByRole('button', { name: 'Next', exact: true })
+  await expect(modal.locator('.t-steps-item')).toHaveCount(2)
+  await expect(current).toContainText('Plan')
+  await expect(next).toBeInViewport()
 
   // Step 1 is IPAM's answer, not the form's: the range the subnet would hand
   // out, where the gateway came from, and what is fenced off inside it.
@@ -319,6 +389,7 @@ test('the pool wizard plans from the subnet, and refuses a plan the world moved 
   await expect(modal.getByText('Fenced-off addresses inside the range')).toBeVisible()
   await expect(modal.getByText('IPAM has fenced off nothing inside this range')).toBeVisible()
   await expect(modal.getByText('Plan fingerprint')).toBeVisible()
+  await checkPoolLayout(page, modal, '192.0.2.1', 'Next')
 
   const headers = await authHeaders(page)
   const listed = await page.request.get('/api/v1/ipam/subnets?page_size=100', { headers })
@@ -342,9 +413,11 @@ test('the pool wizard plans from the subnet, and refuses a plan the world moved 
     reservedId = (await reserved.json()).data.id
 
     await modal.locator('.t-form__item').filter({ hasText: 'Name' }).locator('input').fill(scopeName)
-    await modal.getByRole('button', { name: 'Next', exact: true }).click()
+    await next.click()
+    await expect(current).toContainText('Confirm')
     await expect(modal.getByText('This is the scope that will be created')).toBeVisible()
     await expect(modal.getByText('255.255.255.0')).toBeVisible()
+    await checkPoolLayout(page, modal, '255.255.255.0', 'Create scope')
     await expect(modal.getByText(scopeName)).toBeVisible()
 
     await modal.getByRole('button', { name: 'Create scope', exact: true }).click()
@@ -353,6 +426,9 @@ test('the pool wizard plans from the subnet, and refuses a plan the world moved 
     // would hand clients the address that was fenced off after approval, which
     // is the exact failure the check exists to prevent.
     await expect(modal.getByText('The plan is out of date')).toBeVisible()
+    await expect(current).toContainText('Plan')
+    await expect(next).toBeDisabled()
+    await checkPoolLayout(page, modal, '192.0.2.1', 'Recalculate the plan')
     // And it goes back to the plan rather than offering the button again: the
     // approval is spent.
     await expect(modal.getByRole('button', { name: 'Create scope', exact: true })).toHaveCount(0)
@@ -361,9 +437,14 @@ test('the pool wizard plans from the subnet, and refuses a plan the world moved 
     // approval of something that is true.
     await modal.getByRole('button', { name: 'Recalculate the plan', exact: true }).click()
     await expect(modal.getByText('The plan is out of date')).toHaveCount(0)
-    await expect(modal.getByText(FENCED_IP)).toBeVisible()
+    const excluded = ipRow(page, FENCED_IP, modal)
+    await expect(excluded).toBeVisible()
+    await expect(modal.getByText(/serving DHCP node has received these exclusions/)).toBeVisible()
+    await expect(excluded.getByText('Reserved', { exact: true })).toBeVisible()
+    await expect(next).toBeEnabled()
 
-    await modal.getByRole('button', { name: 'Next', exact: true }).click()
+    await next.click()
+    await expect(current).toContainText('Confirm')
     await modal.getByRole('button', { name: 'Create scope', exact: true }).click()
     await expect(modal).toBeHidden()
 

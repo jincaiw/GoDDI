@@ -1,13 +1,13 @@
 # Browser regression harness
 
-24 Playwright/static suites that exercise the TDesign management UI against an
+41 Playwright/static suites that exercise the TDesign management UI against an
 **isolated** GoDDI server (real Chromium headless, real HTTP API, real SQLite).
 This is the reproducible form of the browser evidence in
 `docs/audit/IMPLEMENTATION-STATUS.md` §1. **Never point it at production** —
 the suites create and delete test rows in the configured database.
 
 > **CI**: the `.github/workflows/ci.yml` `browser-regression` job runs these
-> suites on every push/PR (23 of the 24 — `h2-report-ref` needs a generated
+> suites on every push/PR (40 of the 41 — `h2-report-ref` needs a generated
 > `tests/h2/reports/H2-REPORT-*.json` and is local-only) against a freshly
 > built, isolated server. `make verify-browser` remains the local entry point.
 >
@@ -62,7 +62,7 @@ Environment variables:
 | `GODDI_SHOT_DIR` | `$TMPDIR/goddi-browser-shots` | screenshot destination |
 | `GODDI_TEST_DB` | `/tmp/goddi-run/node1/goddi.db` | isolated DB for the reset helper |
 | `GODDI_SKIP_RESET` | `0` | set to 1 to skip the pre-run reset |
-| `GODDI_SUITES` | all 24 | subset, space-separated |
+| `GODDI_SUITES` | all 41 | subset, space-separated |
 
 ## Suites
 
@@ -72,6 +72,8 @@ Environment variables:
 `batch8` (zones), `batch9` (IPAM dialogs), `batch10` (IPAM pages),
 `batch11` (blank-layout 403/404/500), `batch12` (zone detail 5 tabs),
 `batch13` (config versions), `batch14` (dashboard + Naive-free check), `batch15` (standalone DNSSEC key-lifecycle page), `batch16` (read-only role: create buttons absent, delete opens no confirm dialog). batch4 also runs option and backup create-e2e steps with self-cleanup, batch3 saves and restores a system setting through the UI (round 205-217 — these pages were render-only before).
+
+`batch33` creates a separate address space, verifies the IPv6 prefix tree and lab status at desktop and phone sizes, checks branch-plan invalidation, inspects permissions, inventory and pool alerts, imports a CSV into a prefilled IPv4 subnet, then compares a real isolated rehearsal with its receipt. Run this suite only on a disposable instance.
 
 ## Playwright e2e suites (two instances, one command)
 
@@ -108,8 +110,9 @@ issues no requests, no cluster nav group); no browser needed).
 
 ## Test-data governance
 
-Every suite that creates a row **deletes it afterwards** and uses a
-full-timestamp+random unique suffix. `reset_testdata.py` is a belt-and-braces
+Use a fresh disposable database per full run. Some suites clean up their
+test rows. Address history, import receipts and rehearsal evidence can
+survive object deletion. `reset_testdata.py` is a belt-and-braces
 clean of test-prefixed rows before a full run; without it, repeated rounds
 accumulate rows past page 1 of `RemoteTable` and produce pagination-only FAILs
 that have nothing to do with the product. It only deletes rows with known test

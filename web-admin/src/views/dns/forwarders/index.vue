@@ -3,7 +3,7 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -62,11 +62,11 @@ const forwarderOptions = computed(() =>
   allForwarders.value.map(f => ({ label: `${f.name} (${f.address})`, value: f.id }))
 );
 
-const fwdRules = computed(() => ({
+const fwdRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   address: [{ required: true, message: t('dns.forwarders.address') + t('common.required'), type: 'error' }]
 }));
-const condRules = computed(() => ({
+const condRules = computed<FormRules>(() => ({
   domain: [{ required: true, message: t('dns.forwarders.domain') + t('common.required'), type: 'error' }],
   forwarder_ids: [{ required: true, message: t('dns.forwarders.title') + t('common.required'), type: 'error' }]
 }));

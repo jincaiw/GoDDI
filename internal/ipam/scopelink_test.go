@@ -60,9 +60,8 @@ func TestAPlanUsesTheGatewaySomebodyMarked(t *testing.T) {
 	if hasConflict(plan.Warnings, "no address is marked gateway") {
 		t.Errorf("a named gateway was reported as a guess: %v", plan.Warnings)
 	}
-	// The gateway sits inside the proposed range, which the scope cannot
-	// exclude: worth saying, because ping check is all that protects it.
-	if !hasConflict(plan.Warnings, "inside the proposed range") {
+	// Named gateways inside a pool need a check on the DHCP node.
+	if !hasConflict(plan.Warnings, "inside the proposed range") || !hasConflict(plan.Warnings, "Verify gateway protection") {
 		t.Errorf("a gateway inside the pool was not mentioned: %v", plan.Warnings)
 	}
 }
@@ -92,9 +91,7 @@ func TestTwoGatewaysAreARefusalNotAPick(t *testing.T) {
 	}
 }
 
-// TestThePlanListsTheFencedAddressesTheRangeWouldReach. The list is the part
-// an operator has to act on, because a DHCP scope carries no exclusion list:
-// the allocator will offer these.
+// Fenced addresses belong to the plan even when the DHCP projection is unknown.
 func TestThePlanListsTheFencedAddressesTheRangeWouldReach(t *testing.T) {
 	db := newTestDB(t)
 	seedSpaceAndSubnet(t, db, "sp1", "sn1", "192.0.2.0/24")
@@ -116,7 +113,8 @@ func TestThePlanListsTheFencedAddressesTheRangeWouldReach(t *testing.T) {
 	if plan.Excluded[0].IP != "192.0.2.50" || plan.Excluded[1].IP != "192.0.2.200" {
 		t.Errorf("excluded order = %s, %s", plan.Excluded[0].IP, plan.Excluded[1].IP)
 	}
-	if !hasConflict(plan.Warnings, "no exclusion list") {
+	if !hasConflict(plan.Warnings, "no exclusion list") || !hasConflict(plan.Warnings, "Verify these addresses") ||
+		hasConflict(plan.Warnings, "allocator will still offer") {
 		t.Errorf("the consequence was not spelled out: %v", plan.Warnings)
 	}
 }

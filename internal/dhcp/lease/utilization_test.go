@@ -2,6 +2,7 @@ package lease
 
 import (
 	"database/sql"
+	"fmt"
 	"math"
 	"testing"
 )
@@ -157,4 +158,64 @@ func TestNoScopesIsNotAnError(t *testing.T) {
 	if len(usage) != 0 {
 		t.Fatalf("got %d scopes, want none: %+v", len(usage), usage)
 	}
+}
+func TestScopeUsageDistinguishesBindingsExclusionsAndOverlap(t *testing.T) {
+	store := newLeaseStore(t)
+	seedScope(t, store.DB, "s", "Test", "192.0.2.0/24", "192.0.2.10", "192.0.2.19")
+	for i, addr := range []string{"192.0.2.10", "192.0.2.11", "192.0.2.200"} {
+		if _, err := store.Exec("INSERT INTO dhcp_reservations(id,scope_id,ip_address,mac_address,enabled) VALUES(?,'s',?,?,1)", addr, addr, fmt.Sprintf("02:00:00:00:00:%02d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(active, held int) {
+		t.Helper()
+		rows, err := NewManager(store.DB).ScopeUtilization()
+		if err != nil || len(rows) != 1 || rows[0].Active != active || rows[0].Reserved != 2 || rows[0].Held != held || rows[0].Pool != 10 {
+			t.Fatalf("got %+v err=%v, expected %d active %d held", rows, err, active, held)
+		}
+	}
+	check(0, 2)
+	seedLease(t, store.DB, "a", "s", "192.0.2.10", "active")
+	check(1, 2)
+	_, err := store.Exec(`CREATE TABLE IF NOT EXISTS ipam_fenced_addresses(ip_address TEXT PRIMARY KEY,status TEXT); INSERT INTO ipam_fenced_addresses(ip_address,status) VALUES('192.0.2.11','reserved'),('192.0.2.15','static'),('198.51.100.1','static')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(1, 3)
+}
+
+func TestScopeUsageDistinguishesExpiredButNotYetSweptBindings(t *testing.T) {
+	store := newLeaseStore(t)
+	seedScope(t, store.DB, "s", "Office", "192.0.2.0/24", "192.0.2.10", "192.0.2.19")
+	seedLease(t, store.DB, "a", "s", "192.0.2.10", "active")
+	check := func(end string, active int) {
+		t.Helper()
+		if _, err := store.Exec("UPDATE dhcp_leases SET lease_end=? WHERE id='a'", end); err != nil {
+			t.Fatal(err)
+		}
+		m := NewManager(store.DB)
+		got, err := m.ScopeUtilization()
+		total, countErr := m.CountActive("")
+		list, n, filterErr := m.ListLeases(LeaseFilter{Status: LeaseStatusActive, ScopeID: "s"})
+		if active < 0 {
+			if countErr == nil || filterErr == nil {
+				t.Fatalf("unreadable expiry returned active count or filtered rows: %v %v", countErr, filterErr)
+			}
+			if err == nil {
+				t.Fatalf("unreadable lease must not report zero: %+v", got)
+			}
+			return
+		}
+		if countErr != nil || filterErr != nil || int(total) != active || int(n) != active || len(list) != active {
+			t.Fatalf("end %q total %d %v filter %d rows=%d %v", end, total, countErr, n, len(list), filterErr)
+		}
+		if err != nil || len(got) != 1 || got[0].Active != active || got[0].Held != 1 {
+			t.Fatalf("end %q got %+v %v", end, got, err)
+		}
+	}
+	check("2001-01-01T12:30:00Z", 0)
+	check("2001-01-01 12:30:00 +0000 UTC", 0)
+	check("2199-01-01 12:30:00 +0000 UTC", 1)
+	check("0xffffffff", 1)
+	check("not known", -1)
 }

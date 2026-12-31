@@ -3,7 +3,7 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import { dnsMatchLabel } from '@/composables/useDnsPolicyLabels';
@@ -32,7 +32,7 @@ const form = reactive({ pattern: '', match_type: 'exact', enabled: true });
 const matchValues = ['exact', 'suffix', 'wildcard', 'regex'];
 const matchOptions = matchValues.map(value => ({ label: dnsMatchLabel(t, value), value }));
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   pattern: [{ required: true, message: t('dns.security.pattern') + t('common.required'), type: 'error' }]
 }));
 

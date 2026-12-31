@@ -304,7 +304,7 @@ func (tm *TokenManager) ListTokens(userID string) ([]APIToken, error) {
 	}
 	defer rows.Close()
 
-	var tokens []APIToken
+	tokens := make([]APIToken, 0)
 	for rows.Next() {
 		var t APIToken
 		var expiresAt, lastUsedAt, createdAt, updatedAt, description, scope, lastUsedIP sql.NullString

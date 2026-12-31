@@ -155,6 +155,15 @@ func (r *Runner) Prime(ctx context.Context) error {
 		res, err := r.rep.Sync(ctx, d)
 		if err != nil {
 			r.recordFailure(err)
+			// A pre-view replica cannot distinguish a private zone from a
+			// public one. Require one complete projection before allowing
+			// offline DNS startup, even when the store holds other domains.
+			if d == DomainDNS {
+				_, current, readErr := r.rep.localRevision(d)
+				if readErr != nil || !current {
+					return errors.Join(errors.New("dataplane: DNS view bindings require a complete initial sync"), err, readErr)
+				}
+			}
 			// One question for the whole store, not one per domain: a DNS
 			// process that holds its zones must start while the control
 			// database is down even though it holds no DHCP scopes.

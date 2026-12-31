@@ -2,7 +2,8 @@
 # Local entry point for the two Playwright jobs CI runs
 # (.github/workflows/ci.yml "Browser and API regression tests" and
 # "Browser regression tests (seeded fixtures)"), so the same suites can be
-# driven with one command outside CI.
+# driven with one command outside CI. The plain suite also uses dig for
+# UDP and TCP against the real DNS listener.
 #
 #   scripts/e2e_local.sh          # run both suites
 #   scripts/e2e_local.sh bare     # only the plain-instance suite
@@ -72,6 +73,7 @@ if [ "$MODE" = both ] || [ "$MODE" = bare ]; then
   GODDI_TEST_DNS_PORT=$PLAIN_DNS \
     npx playwright test || status=1
 
+  [ "$status" != 0 ] && echo "e2e: bare suite failed" >&2
   kill "$plain_pid" 2>/dev/null
   wait "$plain_pid" 2>/dev/null
 fi
@@ -86,7 +88,7 @@ if [ "$MODE" = both ] || [ "$MODE" = fixture ]; then
   # Do not swallow the bare suite's failure: keep the worse status.
   [ "$fixture_status" != 0 ] && status=1
   GODDI_SMOKE_PORT=16092 python3 "$REPO/scripts/w13_frontend_smoke.py" down || true
-  [ "$status" != 0 ] && echo "e2e: fixture suite failed" >&2
+  [ "$fixture_status" != 0 ] && echo "e2e: fixture suite failed" >&2
   # status must survive: bare already folded into $status above, fixture into
   # this one — keep the worse of the two.
 fi

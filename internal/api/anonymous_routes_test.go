@@ -23,6 +23,19 @@ func TestManagementRoutesRejectAnonymousRequests(t *testing.T) {
 		switch method + " " + route {
 		case "GET /api/v1/openapi.json": // Public only when ExposeOpenAPI is enabled by the fixture.
 			return nil
+		case "GET /api/v1/auth/oidc", "GET /api/v1/auth/oidc/start",
+			"GET /api/v1/auth/oidc/callback", "POST /api/v1/auth/oidc/complete":
+			want := http.StatusServiceUnavailable
+			if route == "/api/v1/auth/oidc" {
+				want = http.StatusOK
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(method, route, nil))
+			if rec.Code != want || rec.Header().Get("Location") != "" || rec.Header().Get("Set-Cookie") != "" ||
+				strings.Contains(rec.Body.String(), "token") || (want == http.StatusOK && !strings.Contains(rec.Body.String(), `"enabled":false`)) {
+				t.Errorf("disabled endpoint %s %s: %d %s", method, route, rec.Code, rec.Body)
+			}
+			return nil
 		case "POST /api/v1/auth/init", "POST /api/v1/auth/login", "POST /api/v1/auth/refresh",
 			"GET /api/v2/auth/preflight", "POST /api/v2/auth/login", "POST /api/v2/auth/mfa/enroll",
 			"POST /api/v2/auth/mfa/confirm", "POST /api/v2/auth/mfa/verify":

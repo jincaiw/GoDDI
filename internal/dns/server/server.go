@@ -18,7 +18,6 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dns/cache"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssec"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssecvalidate"
-	"github.com/jincaiw/GoDDI/internal/dns/dnsview"
 	"github.com/jincaiw/GoDDI/internal/dns/dynamic_update"
 	"github.com/jincaiw/GoDDI/internal/dns/filter"
 	"github.com/jincaiw/GoDDI/internal/dns/forwarder"
@@ -43,7 +42,6 @@ type Server struct {
 	conditional  *forwarder.ConditionalForwarderManager
 	queryLog     *dnsquerylog.QueryLogger
 	zoneStore    *zone.Store
-	viewStore    *dnsview.Store
 	trustAnchors []dnssecvalidate.TrustAnchor
 
 	// Optional modules wired by the bootstrap.
@@ -228,7 +226,6 @@ func (s *Server) parseRecursionACL() {
 	s.recursionMu.Unlock()
 }
 
-// SetRecursionEnabled hot-updates the recursion master switch.
 // LogExternalQuery records a query executed by an API diagnostic client. Such
 // queries bypass the DNS listener handler but belong in the same operator log.
 func (s *Server) LogExternalQuery(name string, qtype uint16, rcode, upstream string, duration time.Duration, blocked bool) {
@@ -252,16 +249,14 @@ func (s *Server) LogExternalQuery(name string, qtype uint16, rcode, upstream str
 	})
 }
 
-// SetViewStore attaches the split-horizon view store. A nil store, or one with
-// no views loaded, leaves zone visibility unchanged.
-func (s *Server) SetViewStore(v *dnsview.Store) { s.viewStore = v }
-
 // SetTrustAnchors installs the DNSSEC trust anchors used to validate upstream
 // answers. With none configured, validation reports every answer insecure and
 // the response is served exactly as before -- an unsigned deployment does not
 // silently acquire an AD claim it cannot back.
 func (s *Server) SetTrustAnchors(anchors []dnssecvalidate.TrustAnchor) {
-	s.trustAnchors = anchors
+	s.recursionMu.Lock()
+	defer s.recursionMu.Unlock()
+	s.trustAnchors = append([]dnssecvalidate.TrustAnchor(nil), anchors...)
 }
 
 // validateUpstream applies the DNSSEC verdict to a forwarded answer and returns
@@ -275,17 +270,34 @@ func (s *Server) validateUpstream(req, resp *dns.Msg) (bool, int) {
 	if resp == nil {
 		return true, dns.RcodeServerFailure
 	}
-	if len(s.trustAnchors) == 0 {
+	s.recursionMu.RLock()
+	anchors := s.trustAnchors
+	s.recursionMu.RUnlock()
+	if len(anchors) == 0 {
 		return true, resp.Rcode
 	}
-	verdict := dnssecvalidate.ValidateResponse(resp, s.trustAnchors, time.Now().UTC())
+	verdict := dnssecvalidate.ValidateResponse(resp, anchors, time.Now().UTC())
 	policy := dnssecvalidate.AnswerPolicy{
 		CheckingDisabled: req != nil && req.CheckingDisabled,
 	}
 	return policy.Apply(resp, verdict)
 }
 
+// ResolverConfig snapshots effective runtime configuration. No public keys or
+// upstream secrets are returned. Authoritative zone signing is independent.
+func (s *Server) ResolverConfig() (bool, []string, int) {
+	s.recursionMu.RLock()
+	defer s.recursionMu.RUnlock()
+	nets := make([]string, 0, len(s.recursionNets))
+	for _, n := range s.recursionNets {
+		nets = append(nets, n.String())
+	}
+	return s.cfg.DNS.Recursion.Enabled, nets, len(s.trustAnchors)
+}
+
 func (s *Server) SetRecursionEnabled(enabled bool) {
+	s.recursionMu.Lock()
+	defer s.recursionMu.Unlock()
 	s.cfg.DNS.Recursion.Enabled = enabled
 	slog.Info("dns_server: recursion", "enabled", enabled)
 }
@@ -434,12 +446,11 @@ func (s *Server) PrepareUpstreamMsg(req *dns.Msg, clientIP net.IP) *dns.Msg {
 
 // isRecursionAllowed checks if a client IP is allowed to use recursive resolution.
 func (s *Server) isRecursionAllowed(clientIP net.IP) bool {
+	s.recursionMu.RLock()
+	defer s.recursionMu.RUnlock()
 	if !s.cfg.DNS.Recursion.Enabled {
 		return false
 	}
-
-	s.recursionMu.RLock()
-	defer s.recursionMu.RUnlock()
 	for _, ipNet := range s.recursionNets {
 		if ipNet.Contains(clientIP) {
 			return true
@@ -1198,20 +1209,12 @@ func (s *Server) DebugLocalAuthoritative(qname string, qtype uint16, clientIP st
 func (s *Server) lookupAuthoritative(qname string, qtype uint16, clientIP string, dnssecOK bool) (*dns.Msg, bool, bool) {
 	// If Zone Store is available, use it directly.
 	if s.zoneStore != nil {
-		// Zone-level query ACL (most specific zone wins; empty ACL = allow).
-		if !s.zoneStore.ACLAllows(zone.ACLQuery, qname, clientIP) {
+		view := s.zoneStore.ForQuery(qname, clientIP)
+		if view.Denied {
+			// Do not send private names to cache or recursion on a view miss.
 			return nil, true, false
 		}
-
-		zoneName := s.zoneStore.MatchingZone(qname)
-
-		// Split-horizon: a zone bound to a view is visible only to clients
-		// that view claims. An empty view store is a no-op, so a server that
-		// never configured views answers exactly as before.
-		if zoneName != "" && s.viewStore != nil && s.zoneStore != nil &&
-			!s.viewStore.Allows(s.zoneStore.DB(), clientIP, zoneName) {
-			return nil, false, false
-		}
+		zoneName := view.Zone
 
 		// A secondary zone past its SOA EXPIRE must not answer from its local
 		// copy (RFC 1035 §6.3). The copy is not merely old: the primary may
@@ -1219,7 +1222,7 @@ func (s *Server) lookupAuthoritative(qname string, qtype uint16, clientIP string
 		// address that now belongs to a different host. SERVFAIL is returned
 		// rather than NXDOMAIN so a resolver treats it as a transient failure
 		// and tries another server instead of caching a negative answer.
-		if zoneName != "" && s.zoneStore.IsZoneExpired(zoneName) {
+		if view.Expired {
 			resp := new(dns.Msg)
 			resp.Rcode = dns.RcodeServerFailure
 			return resp, false, true
@@ -1255,7 +1258,7 @@ func (s *Server) lookupAuthoritative(qname string, qtype uint16, clientIP string
 		// glue are returned instead of this zone's NXDOMAIN, which would tell
 		// a resolver the child does not exist and stop it walking.
 		if zoneName != "" {
-			if ns, glue, delegated := s.zoneStore.Delegation(zoneName, qname); delegated {
+			if ns, glue, delegated := view.Delegation(); delegated {
 				resp := new(dns.Msg)
 				resp.Ns = ns
 				resp.Extra = glue
@@ -1267,8 +1270,8 @@ func (s *Server) lookupAuthoritative(qname string, qtype uint16, clientIP string
 			}
 		}
 
-		_, answers, found := s.zoneStore.Lookup(qname, qtype)
-		if found && len(answers) > 0 {
+		answers := view.Lookup(qtype)
+		if len(answers) > 0 {
 			if signed && dnssecOK {
 				answers = s.dnssecResponder.SignRRsets(zoneName, answers)
 			}
@@ -1280,17 +1283,17 @@ func (s *Server) lookupAuthoritative(qname string, qtype uint16, clientIP string
 		// Forward and stub zones delegate record misses to their configured
 		// upstreams. Other local zone types retain authoritative negative
 		// answers to avoid leaking names to recursive resolution.
-		if s.zoneStore.IsForwardingZone(qname) {
+		if view.IsForwardingZone() {
 			return nil, false, false
 		}
 		if zoneName != "" {
 			resp := new(dns.Msg)
 			resp.Authoritative = true
-			nameExists := s.zoneStore.NameExists(zoneName, qname)
+			nameExists := view.NameExists()
 			if !nameExists {
 				resp.Rcode = dns.RcodeNameError
 			}
-			if soa := s.zoneStore.ZoneSOA(zoneName); soa != nil {
+			if soa := view.SOA(); soa != nil {
 				resp.Ns = []dns.RR{soa}
 			}
 			// Signed zones prove negative answers with an NSEC covering the

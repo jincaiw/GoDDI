@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
+import PoolIncidents from '@/components/PoolIncidents.vue';
+import ScopeImpacts from '@/components/ScopeImpacts.vue';
+import {formatAPITime} from '@/utils/datetime';
 import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Progress as TProgress, Space as TSpace, Switch as TSwitch } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -23,6 +27,8 @@ const perm = usePermission();
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
 const formRef = ref<FormInstanceFunctions | null>(null);
+const showAlerts=ref(false);
+const impactScope=ref('');
 const showDialog = ref(false);
 const submitting = ref(false);
 const editing = ref<DHCPScope | null>(null);
@@ -38,7 +44,7 @@ const formData = reactive<CreateDHCPScopeRequest>({
   comment: ''
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   subnet: [{ required: true, message: t('dhcp.scopes.subnet') + t('common.required'), type: 'error' }],
   start_ip: [{ required: true, message: t('dhcp.scopes.startIp') + t('common.required'), type: 'error' }],
@@ -51,16 +57,21 @@ const columns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'start_ip', title: t('dhcp.scopes.startIp'), width: 140 },
   { colKey: 'end_ip', title: t('dhcp.scopes.endIp'), width: 140 },
   { colKey: 'lease_time', title: t('dhcp.scopes.leaseTime'), width: 110 },
-  { colKey: 'active_leases', title: t('dhcp.scopes.activeLeases'), width: 110 },
+  { colKey:'active_leases',title:t('dhcp.scopes.activeLeases'),width:110,cell:(_h,{row})=>row.usage_known?row.active_leases:'—' },
+  { colKey:'reserved_addresses',title:t('ipam.addresses.statusReserved'),width:100,cell:(_h,{row})=>row.usage_known?row.reserved_addresses:'—' },
+  { colKey:'available_addresses',title:t('ddi.available'),width:100,cell:(h,{row})=>row.usage_known?
+    h('span',{style:{color:row.available_addresses<3?'var(--td-error-color)':'inherit'}},String(row.available_addresses)+(row.available_addresses<3?' · '+t('ddi.lowFree'):'')):'—'},
   {
-    colKey: 'usage',
-    title: t('dhcp.scopes.usage'),
-    width: 140,
-    cell: (h, { row }) => {
-      const r = row as DHCPScope;
-      const pct = r.total_addresses > 0 ? Math.round((r.active_leases / r.total_addresses) * 100) : 0;
-      const status = pct > 90 ? 'error' : pct > 70 ? 'warning' : 'success';
-      return h(TProgress, { percentage: pct, status, theme: 'line', size: 'small', label: true });
+    colKey:'usage', title:t('ddi.held'),width:175,
+    cell:(h,{row})=>{
+      const r=row as DHCPScope;
+      if(!r.usage_known)return r.enabled?t('ddi.unknown'):t('common.disabled');
+      const pct=Math.round(r.held_addresses*100/r.total_addresses);
+      const status=pct>90?'error':pct>70?'warning':'success';
+      return h('div',{title:t('ddi.observed')+' '+formatAPITime(r.sampled_at)},[
+        h('span',null,`${r.held_addresses} / ${r.total_addresses} · ${pct}%`),
+        h(TProgress,{percentage:pct,status,theme:'line',size:'small',label:false})
+      ]);
     }
   },
   {
@@ -78,12 +89,13 @@ const columns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'op',
     title: t('common.actions'),
-    width: 150,
+    width: 225,
     cell: (h, { row }) => {
       const r = row as DHCPScope;
       return h(TSpace, { size: 'small' }, () => [
-        h(TLink, { theme: 'primary', disabled: !perm.canWrite('dhcp'), onClick: () => openEdit(r) }, () => t('common.edit')),
-        h(TLink, { theme: 'danger', disabled: !perm.canDelete('dhcp'), onClick: () => confirmDelete(r.id, r.name) }, () => t('common.delete'))
+        perm.canRead('settings') && perm.canRead('ipam') ? h(TLink,{theme:'primary',onClick:()=>{impactScope.value=r.id;}},()=>t('ddi.impact')) : null,
+        perm.canWrite('dhcp') ? h(TLink, { theme: 'primary', onClick: () => openEdit(r) }, () => t('common.edit')) : null,
+        perm.canDelete('dhcp') ? h(TLink, { theme: 'danger', onClick: () => confirmDelete(r.id, r.name) }, () => t('common.delete')) : null
       ]);
     }
   }
@@ -185,14 +197,20 @@ function confirmDelete(id: string, label?: string) {
       <div class="td-page-title">
         <h2>{{ t('dhcp.scopes.title') }}</h2>
       </div>
-      <TButton v-if="perm.canWrite('dhcp')" theme="primary" @click="openCreateScope">
-        <template #icon><TIcon name="add" /></template>
-        {{ t('dhcp.scopes.createScope') }}
-      </TButton>
+      <TSpace break-line>
+        <TButton variant="outline" @click="showAlerts=true">{{ t('ddi.poolAlerts') }}</TButton>
+        <TButton v-if="perm.canWrite('dhcp')" theme="primary" @click="openCreateScope">
+          <template #icon><TIcon name="add" /></template>
+          {{ t('dhcp.scopes.createScope') }}
+        </TButton>
+      </TSpace>
     </TCard>
-
+    <PoolIncidents v-model:visible="showAlerts" />
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listDHCPScopes" />
 
+    <ToolDrawer :visible="Boolean(impactScope)" :header="t('ddi.impactScope')" size="min(660px,100vw)" @close="impactScope=''">
+      <ScopeImpacts v-if="impactScope" :scope="impactScope" />
+    </ToolDrawer>
     <TDialog
       v-model:visible="showDialog"
       :header="editing ? t('dhcp.scopes.editScope') : t('dhcp.scopes.createScope')"

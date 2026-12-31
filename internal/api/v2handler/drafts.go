@@ -127,6 +127,9 @@ func ListDrafts(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "resourceType and resourceId are required")
 		return
 	}
+	if !allowResource(w, r, rt, rid, "read") {
+		return
+	}
 	all, err := s.List(rt, rid)
 	if err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "listing drafts failed")
@@ -134,7 +137,9 @@ func ListDrafts(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]Draft, 0, len(all))
 	for i := range all {
-		items = append(items, v2Draft(s, &all[i]))
+		if changeZonesAllowed(r, all[i].ResourceType, all[i].Content, "read") {
+			items = append(items, v2Draft(s, &all[i]))
+		}
 	}
 	writeV2JSON(w, http.StatusOK, DraftList{Items: items, NextCursor: nil})
 }
@@ -154,6 +159,9 @@ func GetDraft(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Get(id)
 	if err != nil {
 		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	if !allowDraft(w, r, d, "read") {
 		return
 	}
 	// A client that reads a draft must be able to carry the exact version it

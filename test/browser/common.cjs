@@ -70,6 +70,25 @@ function launchOpts() {
   return opts;
 }
 
+// On a loaded runner the login request may finish after a fixed delay.
+// Require a real response, the SPA redirect and a mounted application shell.
+async function submitLogin(page, submit = () => page.locator('button[type="submit"], .t-button--theme-primary').first().click()) {
+  const [reply] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/auth/login'),
+    submit()
+  ]);
+  if (!reply.ok()) throw new Error('Sign-in failed with HTTP ' + reply.status());
+  await page.waitForURL(url => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/login'));
+  await page.locator('.td-shell').first().waitFor({ state: 'visible' });
+}
+
+async function loginSeeded(page) {
+  await page.goto(BASE + '/login', { waitUntil: 'networkidle' });
+  await page.locator('input').nth(0).fill(USER);
+  await page.locator('input').nth(1).fill(PASS);
+  await submitLogin(page);
+}
+
 // --- Harness correctness helpers -------------------------------------------
 //
 // Four rounds of this project produced FALSE DEFECTS because the probe was
@@ -139,6 +158,59 @@ async function remoteTableError(page, timeout = 6000) {
   return { text, hasRetry };
 }
 
+// Remove only the uniquely named token created by this isolated run. Check
+// both the delete result and a fresh list, without logging a token value.
+async function checkAndRemoveTestToken(page, name, secret) {
+  return page.evaluate(async ({ name, secret }) => {
+    const headers = {
+      Authorization: 'Bearer ' + sessionStorage.getItem('token'),
+      'X-CSRF-Token': sessionStorage.getItem('csrf_token') || ''
+    };
+    const list = async () => {
+      const reply = await fetch('/api/v1/tokens', { headers, cache: 'no-store' });
+      if (!reply.ok) throw new Error('Token list returned HTTP ' + reply.status);
+      const { data } = await reply.json();
+      if (!Array.isArray(data)) throw new Error('Expected a list of API tokens');
+      return data;
+    };
+    const rows = (await list()).filter(t => t.name === name);
+    if (rows.length !== 1 || !rows[0].id) return { redacted: false, removed: false };
+    const redacted = Boolean(secret) && !JSON.stringify(rows[0]).includes(secret);
+    const id = rows[0].id;
+    const reply = await fetch('/api/v1/tokens/' + encodeURIComponent(id), { method: 'DELETE', headers });
+    const removed = reply.ok && !(await list()).some(t => t.id === id);
+    return { redacted, removed };
+  }, { name, secret });
+}
+
+async function waitForExceptionPage(page, path) {
+  const code = page.locator('.exception-wrap .exception-code');
+  await code.waitFor({ state: 'visible' });
+  if ((await code.innerText()).trim() !== path.slice(1)) throw new Error('Unexpected error page for ' + path);
+  await page.locator('.exception-wrap .t-button').waitFor({ state: 'visible' });
+}
+
+// Navigation can finish before the first list fetch, especially when a
+// route is lazy-loaded. Also wait for any secondary table on the page.
+async function waitForRemoteTable(page) {
+  await page.locator('.remote-table[aria-busy="false"] .t-table').first().waitFor({ state: 'visible' });
+  await page.waitForFunction(() => !document.querySelector('.remote-table[aria-busy="true"]'));
+}
+
+// A route can finish navigating before its lazy view mounts. Wait for both
+// the requested title and an actual table, then take one DOM snapshot.
+async function checkSeededTable(page, step, path, title) {
+  await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
+  await page.locator('.t-table').first().waitFor({ state: 'visible' });
+  await page.waitForFunction(value => document.body.innerText.includes(value), title);
+  const { titled, tables, legacy } = await page.evaluate(value => ({
+    titled: document.body.innerText.includes(value),
+    tables: document.querySelectorAll('.t-table').length,
+    legacy: document.querySelectorAll('.n-data-table, .n-modal, .n-form-item, .n-progress, .n-statistic, .n-tabs, .n-drawer').length
+  }), title);
+  step(path + ' renders TDesign', titled && tables > 0 && !legacy, `tables=${tables} naive=${legacy}`);
+}
+
 module.exports = {
   BASE,
   USER,
@@ -147,6 +219,12 @@ module.exports = {
   EXEC: chromiumPath(),
   shot,
   launchOpts,
+  submitLogin,
+  loginSeeded,
+  checkSeededTable,
+  checkAndRemoveTestToken,
+  waitForRemoteTable,
+  waitForExceptionPage,
   assertAuthenticated,
   failOnly,
   visibleDialog,

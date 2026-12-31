@@ -101,6 +101,7 @@ func (m *Manager) CreateScopedReservation(scopeID, ip string, ident Identity, ho
 			Hostname: hostname, Enabled: true,
 		}, nil
 	case err == nil:
+		_ = tx.Rollback()
 		m.auditConflict(scopeID, ident, ip, "identity_has_another_address")
 		return nil, fmt.Errorf("%w: identity already resolves to %s", ErrIdentityConflict, existingIP)
 	case !errors.Is(err, sql.ErrNoRows):
@@ -112,6 +113,7 @@ func (m *Manager) CreateScopedReservation(scopeID, ip string, ident Identity, ho
 		SELECT reservation_id FROM dhcp_reservation_identity
 		WHERE scope_id = ? AND ip_address = ? LIMIT 1`, scopeID, ip).Scan(&otherID)
 	if err == nil {
+		_ = tx.Rollback()
 		m.auditConflict(scopeID, ident, ip, "address_has_another_identity")
 		return nil, fmt.Errorf("%w: address %s already belongs to another identity", ErrIdentityConflict, ip)
 	}
@@ -126,6 +128,7 @@ func (m *Manager) CreateScopedReservation(scopeID, ip string, ident Identity, ho
 		VALUES (?, ?, ?, ?, ?, 1)`,
 		id, scopeID, string(ident.Type), ident.Key, ip); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			_ = tx.Rollback()
 			m.auditConflict(scopeID, ident, ip, "concurrent_identity_claim")
 			return nil, fmt.Errorf("%w: concurrent claim for this identity", ErrIdentityConflict)
 		}
@@ -154,9 +157,9 @@ func (m *Manager) GetScopedReservation(scopeID string, ident Identity) (*Reserva
 	r := &Reservation{}
 	var hostname sql.NullString
 	err := m.db.QueryRow(`
-		SELECT reservation_id, scope_id, ip_address, identity_type, client_key, enabled
-		FROM dhcp_reservation_identity
-		WHERE scope_id = ? AND identity_type = ? AND client_key = ? AND enabled = 1`,
+		SELECT i.reservation_id,i.scope_id,i.ip_address,COALESCE(r.mac_address,''),r.hostname,i.enabled
+    FROM dhcp_reservation_identity i LEFT JOIN dhcp_reservations r ON r.id=i.reservation_id
+    WHERE i.scope_id=? AND i.identity_type=? AND i.client_key=? AND i.enabled=1`,
 		scopeID, string(ident.Type), ident.Key).
 		Scan(&r.ID, &r.ScopeID, &r.IPAddress, &r.MACAddress, &hostname, &r.Enabled)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -180,6 +183,13 @@ func (m *Manager) GetLegacyReservationByScopeMAC(scopeID, mac string) (*Reservat
 	r, err := m.GetReservationByMAC(mac)
 	if err != nil || r == nil || r.ScopeID != scopeID {
 		return nil, err
+	}
+	var scoped bool
+	if err := m.db.QueryRow("SELECT EXISTS(SELECT 1 FROM dhcp_reservation_identity WHERE reservation_id=?)", r.ID).Scan(&scoped); err != nil {
+		return nil, err
+	}
+	if scoped {
+		return nil, nil
 	}
 	return r, nil
 }

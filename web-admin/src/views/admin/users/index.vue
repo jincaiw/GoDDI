@@ -3,7 +3,8 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
+import AccessPreview from '@/components/AccessPreview.vue';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -30,6 +31,7 @@ const formRef = ref<FormInstanceFunctions | null>(null);
 const showDialog = ref(false);
 const showRoles = ref(false);
 const submitting = ref(false);
+const selectedForAccess = ref<User | null>(null);
 const editing = ref<User | null>(null);
 const allRoles = ref<Role[]>([]);
 const selectedRoles = ref<string[]>([]);
@@ -44,7 +46,7 @@ const formData = reactive<CreateUserRequest & { enabled: boolean }>({
   enabled: true
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   username: [{ required: true, message: t('admin.users.username') + t('common.required'), type: 'error' }]
 }));
 
@@ -92,7 +94,7 @@ const columns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'op',
     title: t('common.actions'),
-    width: 220,
+    width: 320,
     cell: (h, { row }) => {
       const r = row as User;
       return h(TSpace, { size: 'small' }, () => [
@@ -106,6 +108,9 @@ const columns = computed<PrimaryTableCol[]>(() => [
           },
           () => t('admin.users.assignRoles')
         ),
+        perm.canRead('role') && perm.canWrite('role') && perm.canRead('user')
+          ? h(TLink, { theme: 'primary', onClick: () => { selectedForAccess.value = r; } }, () => t('ddi.accessBadge'))
+          : null,
         h(TLink, { theme: 'danger', disabled: !perm.canDelete('user'), onClick: () => confirmDelete(r.id, r.username) }, () => t('common.delete'))
       ]);
     }
@@ -240,6 +245,7 @@ onMounted(loadRoles);
       </TButton>
     </TCard>
 
+    <AccessPreview v-model="selectedForAccess" />
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listUsers" />
 
     <TDialog

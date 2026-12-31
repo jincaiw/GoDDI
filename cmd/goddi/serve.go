@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +31,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/database"
 	"github.com/jincaiw/GoDDI/internal/dataplane"
 	dhcpinternal "github.com/jincaiw/GoDDI/internal/dhcp"
+	"github.com/jincaiw/GoDDI/internal/dhcp/capacity"
 	"github.com/jincaiw/GoDDI/internal/dhcp/ha"
 	"github.com/jincaiw/GoDDI/internal/dhcp/lease"
 	"github.com/jincaiw/GoDDI/internal/dhcp/option"
@@ -43,7 +44,6 @@ import (
 	"github.com/jincaiw/GoDDI/internal/dns/client"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssec"
 	"github.com/jincaiw/GoDDI/internal/dns/dnssecvalidate"
-	"github.com/jincaiw/GoDDI/internal/dns/dnsview"
 	"github.com/jincaiw/GoDDI/internal/dns/dynamic_update"
 	"github.com/jincaiw/GoDDI/internal/dns/filter"
 	"github.com/jincaiw/GoDDI/internal/dns/forwarder"
@@ -66,10 +66,6 @@ import (
 
 // runServer initializes and starts the GoDDI server.
 func runServer(configPath string) error {
-	// reloadDHCPIndex republishes the WAL lease index after the DHCP replica
-	// changes (see the OnApplied hook below). It is assigned once the WAL store
-	// exists.
-	reloadDHCPIndex := func() {}
 	cfg, err := loadRuntimeConfig(configPath)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
@@ -398,22 +394,8 @@ func runServer(configPath string) error {
 	// Declared here so the periodic secondary refresh can be started after the
 	// background context exists, further down.
 	var secondarySync *transfer.SecondarySync
-	// viewStore is shared with the data-plane apply callback so a published
-	// view change is picked up when the DNS domain is applied.
-	var viewStore *dnsview.Store
 	if servesDNS {
 		dnsSrv = dnsserver.New(cfg, dnsCache, filterEngine, fwdGroup, condManager, queryLog, zoneStore)
-
-		// Split-horizon views. A load failure is logged but does not stop the
-		// server: with no views loaded the resolver answers every zone as
-		// before, which is safer than refusing to serve DNS because a view
-		// table could not be read.
-		viewStore = dnsview.NewStore()
-		if err := viewStore.Load(dnsDataDB); err != nil {
-			slog.Warn("dns_server: could not load views; serving without view restrictions",
-				"error", err)
-		}
-		dnsSrv.SetViewStore(viewStore)
 
 		// DNSSEC validation. The anchors are parsed at startup and refused if
 		// malformed: a dropped anchor would leave the resolver verifying nothing
@@ -514,9 +496,6 @@ func runServer(configPath string) error {
 		if !servesDHCP {
 			dnsDomains = append(dnsDomains, dataplane.DomainFacts)
 		}
-		// The DHCP lease store may be opened later in this function than the
-		// runner, so the hook is registered as a variable instead of a direct
-		// reference.
 		runner := dataplane.NewRunner(
 			dataplane.NewReplicator(db.DB, dnsStore),
 			dataplane.RunnerConfig{
@@ -531,21 +510,8 @@ func runServer(configPath string) error {
 				PushRecords: true,
 				Quota:       dataPlaneQuota(cfg),
 				OnApplied: func(d dataplane.Domain, changedPrimaryZones []string) {
-					if d == dataplane.DomainDHCP {
-						// A scope added, edited or removed through the console
-						// reaches this plane through the sync loop, not the WAL.
-						// Without republishing the pool snapshot the store keeps
-						// answering "scope not found in memory index" until a
-						// restart, which looks like a broken console.
-						reloadDHCPIndex()
-					}
 					if d == dataplane.DomainDNS {
 						zoneStore.ReloadNow()
-						if viewStore != nil {
-							if err := viewStore.Load(dnsDataDB); err != nil {
-								slog.Warn("dns_server: could not reload views", "error", err)
-							}
-						}
 						if len(changedPrimaryZones) > 0 {
 							zonesToNotify := append([]string(nil), changedPrimaryZones...)
 							go func() {
@@ -666,6 +632,7 @@ func runServer(configPath string) error {
 	// renew their addresses" two different events.
 	var dhcpStore *dataplane.Store
 	var dhcpRunner *dataplane.Runner
+	var walLeaseStore *lease.WALLeaseStore
 	var haRepl *ha.Replicator
 	var haMirror *ha.Mirror
 	// autoFailoverCh carries "this standby decided to promote" to the shutdown
@@ -781,6 +748,15 @@ func runServer(configPath string) error {
 				// machine's bindings as this one's, and would race the
 				// primary's own push to the same rows. A fenced node is not
 				// serving, so it has nothing current to report either.
+				// Only this runner commits to the database used by the allocator.
+				// Prime runs before the WAL opens and loads that initial snapshot.
+				OnApplied: func(d dataplane.Domain, _ []string) {
+					if d == dataplane.DomainDHCP && walLeaseStore != nil {
+						if err := walLeaseStore.RefreshPools(context.Background()); err != nil {
+							slog.Warn("dataplane: DHCP pool refresh failed, allocation will retry", "error", err)
+						}
+					}
+				},
 				PushLeases: !standsAside,
 				Quota:      dataPlaneQuota(cfg),
 			})
@@ -891,7 +867,7 @@ func runServer(configPath string) error {
 	// before the client is told it may use the address. A DHCP-only process
 	// therefore holds no handle to a zone table it must not write to.
 	var dhcpSrv *dhcpserver.Server
-	var walLeaseStore *lease.WALLeaseStore
+	var dhcpListening atomic.Bool
 	if servesDHCP && !standsAside {
 		if cfg.DHCP.LeaseStore == "wal" {
 			// HA-safe shape: a standby sets standsAside and never reaches this
@@ -923,11 +899,6 @@ func runServer(configPath string) error {
 				return fmt.Errorf("opening WAL lease store: %w", serr)
 			}
 			walLeaseStore = store
-			reloadDHCPIndex = func() {
-				if err := store.ReloadFromDB(context.Background()); err != nil {
-					slog.Warn("dataplane: could not republish the lease index after a DHCP change", "error", err)
-				}
-			}
 			dhcpSrv = dhcpserver.NewWithLeaseStore(store, dhcpStore.DB, cfg.DHCP.Interfaces, dhcpEventLogger)
 			slog.Info("DHCP lease store: event-sourced WAL", "wal", walPath)
 		} else {
@@ -977,17 +948,20 @@ func runServer(configPath string) error {
 	// the default config, and Config.Validate refuses it without lab_only and
 	// with lease_store=wal (the WAL/MemoryIndex path is IPv4 only).
 	var dhcp6Srv *dhcpserver6.Server
+	var dhcp6Listening *atomic.Bool
 	if cfg.ServesDHCP() && cfg.DHCPv6.Enabled {
 		store6, err6 := dhcpserver6.NewSQLStore(db.DB, dhcpStore.DB)
 		if err6 != nil {
 			return fmt.Errorf("initialize DHCPv6 store: %w", err6)
 		}
-		id6, err6 := dhcpserver6.NewServerID(net.HardwareAddr{0x02, 0, 0, 0, 0, 0x01})
+		id6, err6 := store6.ServerID(context.Background())
 		if err6 != nil {
 			return fmt.Errorf("initialize DHCPv6 server id: %w", err6)
 		}
+		dhcp6Listening = new(atomic.Bool)
 		dhcp6Srv = &dhcpserver6.Server{
-			ID: id6, Store: store6,
+			Listening: dhcp6Listening,
+			ID:        id6, Store: store6,
 			Lifetimes: dhcpserver6.DefaultLifetimes(),
 		}
 		slog.Warn("DHCPv6 R3 lab mode enabled; this is not a production release",
@@ -1004,6 +978,14 @@ func runServer(configPath string) error {
 	//
 	// When this process is the data plane too, the console is given the
 	// authoritative store and nothing changes for the operator.
+	var poolMonitor *capacity.Monitor
+	if dhcpStore != nil && dhcpSrv != nil {
+		limits, err := capacity.ParseLimits(os.Getenv("GODDI_DHCP_LOW_FREE"), os.Getenv("GODDI_DHCP_LOW_SECONDS"))
+		if err != nil {
+			return err
+		}
+		poolMonitor = capacity.New(dhcpStore.DB, limits)
+	}
 	if controlPlane {
 		leaseMgrDB, logDB, leaseViewIsReplica := db.DB, db.DB, true
 		if dhcpStore != nil && dhcpStore.DB != nil {
@@ -1013,7 +995,15 @@ func runServer(configPath string) error {
 			slog.Info("DHCP console: lease view is a replica; lease changes are refused here",
 				"reason", "lease state is owned by the data plane, which runs in another process")
 		}
+		var activeLeaseDB *sql.DB
+		if !leaseViewIsReplica && walLeaseStore == nil {
+			activeLeaseDB = leaseMgrDB
+		}
 		handler.InitDHCPServices(&handler.DHCPServiceContainer{
+			ActiveLeaseDB:    activeLeaseDB,
+			IPv4Listening:    &dhcpListening,
+			IPv6Listening:    dhcp6Listening,
+			PoolMonitor:      poolMonitor,
 			DB:               db.DB,
 			LogDB:            logDB,
 			ScopeMgr:         scope.NewManager(db.DB),
@@ -1642,7 +1632,7 @@ func runServer(configPath string) error {
 	// are started, so a listener that never comes up is reported through the
 	// same path as everything else instead of only in the startup log --
 	// the closures read the two variables the start attempts below fill in.
-	var dnsStartErr, dhcpStartErr error
+	var dnsStartFailed, dhcpStartFailed atomic.Bool
 
 	if controlPlane {
 		// The control plane keeps no local copy, so the only honest question
@@ -1699,7 +1689,7 @@ func runServer(configPath string) error {
 
 	if servesDNS {
 		handler.SetPlaneProbe("dns", func() handler.PlaneStatus {
-			if dnsStartErr != nil {
+			if dnsStartFailed.Load() {
 				return handler.PlaneStatus{
 					Level:   handler.LevelFailing,
 					Reasons: []string{"dns_listener_failed_to_start"},
@@ -1709,9 +1699,12 @@ func runServer(configPath string) error {
 		})
 	}
 
-	if servesDHCP {
+	if servesDHCP || dhcp6Srv != nil {
 		handler.SetPlaneProbe("dhcp", func() handler.PlaneStatus {
-			if dhcpStartErr != nil {
+			if dhcp6Listening != nil && !dhcp6Listening.Load() {
+				return handler.PlaneStatus{Level: handler.LevelFailing, Reasons: []string{"dhcpv6_listener_unavailable"}}
+			}
+			if dhcpStartFailed.Load() {
 				return handler.PlaneStatus{
 					Level:   handler.LevelFailing,
 					Reasons: []string{"dhcp_listener_failed_to_start"},
@@ -1772,7 +1765,7 @@ func runServer(configPath string) error {
 			for _, u := range usage {
 				out = append(out, metrics.DHCPScopeSample{
 					Scope: u.Scope,
-					Held:  u.Held,
+					Held:  u.Held, Active: u.Active, Pool: u.Pool,
 					Ratio: u.Ratio,
 				})
 			}
@@ -1958,7 +1951,7 @@ func runServer(configPath string) error {
 			// Recorded rather than marked here: the probe registered above
 			// turns it into a failing readiness, which is what an operator
 			// and an orchestrator both read.
-			dnsStartErr = err
+			dnsStartFailed.Store(true)
 			slog.Error("failed to start DNS server, running in degraded mode", "error", err)
 		}
 	}
@@ -1966,45 +1959,33 @@ func runServer(configPath string) error {
 	// Start DHCP server if enabled.
 	if servesDHCP && dhcpSrv != nil {
 		if err := dhcpSrv.Start(context.Background()); err != nil {
-			dhcpStartErr = err
+			dhcpStartFailed.Store(true)
 			slog.Error("failed to start DHCP server, running in degraded mode", "error", err)
+		} else {
+			dhcpListening.Store(true)
+			defer dhcpListening.Store(false)
 		}
 	}
 
-	// Start DHCPv6 lab listener if enabled. It binds the standard port 547 on
-	// the explicit interfaces; no host network or production v6 is touched.
-	if dhcp6Srv != nil {
-		if err := dhcp6Srv.ListenAndServe(context.Background(), cfg.DHCPv6.Interfaces); err != nil {
-			dhcpStartErr = err
-			slog.Error("failed to start DHCPv6 server, running in degraded mode", "error", err)
-		}
+	if poolMonitor != nil && !dhcpStartFailed.Load() {
+		done := make(chan struct{})
+		go func() { defer close(done); poolMonitor.Run(backgroundCtx) }()
+		defer func() { backgroundCancel(); <-done }()
 	}
-
-	// Wait for interrupt signal.
+	// Only the shutdown loop consumes signals. The IPv6 reader and expiry
+	// worker share a context and must stop before the serving store closes.
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-	// Nothing swept v6 bindings, so an address stayed out of the candidate pool
-	// for ever once its valid lifetime passed and the pool leaked one address per
-	// lease. The v4 server runs the same cadence in its own expiry loop; this is
-	// the v6 counterpart.
+	defer signal.Stop(quit)
 	if dhcp6Srv != nil {
+		done := make(chan struct{})
 		go func() {
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					if n, err := dhcp6Srv.ExpireBindings(); err != nil {
-						slog.Error("DHCPv6: failed to expire bindings", "error", err)
-					} else if n > 0 {
-						slog.Info("DHCPv6: expired bindings returned to the pool", "count", n)
-					}
-				case <-quit:
-					return
-				}
+			defer close(done)
+			if err := dhcp6Srv.ListenAndServe(backgroundCtx, cfg.DHCPv6.Interfaces); err != nil {
+				slog.Error("DHCPv6 listener unavailable, running in degraded mode", "error", err)
 			}
 		}()
+		defer func() { backgroundCancel(); <-done }()
 	}
 
 	select {
@@ -2053,6 +2034,7 @@ func runServer(configPath string) error {
 	if dhcpSrv != nil {
 		slog.Info("shutting down DHCP server...")
 		ctx, cancel := newCtx()
+		dhcpListening.Store(false)
 		if err := dhcpSrv.Shutdown(ctx); err != nil {
 			slog.Error("DHCP server shutdown error", "error", err)
 		}

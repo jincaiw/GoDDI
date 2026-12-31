@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { recentLogWindow } from '@/utils/datetime';
 import { computed, h, onMounted, ref } from 'vue';
 import { usePermission } from '@/composables/usePermission';
 import { useI18n } from 'vue-i18n';
@@ -7,11 +8,13 @@ import {
   getDNSStats,
   getDashboardStats,
   getDashboardTop,
-  type HourlyDNSStats,
+  type HourlyDNSStats, type DashboardStats,
   type StatsResponse,
   type TopStats
 } from '@/service/api/goddi/dns';
-import { listAuditLogs } from '@/service/api/goddi/logs';
+import { getDataPlaneStatus } from '@/service/api/goddi/dataplane';
+import {ipamStatusLabel} from '@/composables/useIpamLifecycle';
+import { listAuditLogs, type AuditLog } from '@/service/api/goddi/logs';
 import ConfigReplicationAlert from '@/components/ConfigReplicationAlert.vue';
 import DashboardSparkline from '@/components/DashboardSparkline.vue';
 import DashboardTrend from '@/components/DashboardTrend.vue';
@@ -23,6 +26,22 @@ defineOptions({ name: 'DashboardPage' });
 const { t, locale } = useI18n();
 
 const stats = ref({ dnsQueries: 0, cacheHitRate: 0, activeLeases: 0, ipamUsage: 0 });
+const summary = ref<DashboardStats>();
+const pending=ref<number>();
+const capacity=computed(()=>summary.value?.capacity);
+const low=computed(()=>summary.value?.lowest_free);
+const statusDetails=computed(() => {
+ const c=capacity.value?.ipv4;
+ if(!c)return [];
+ return (['used','static','dhcp','reserved','gateway','excluded','conflict','unknown','available'] as const).map(status=>({status,count:c[status],label:ipamStatusLabel(t,status)}));
+});
+async function loadPending(){
+ try{
+  const {planes}=await getDataPlaneStatus();
+  const counts=planes.flatMap(plane=>Object.values(plane.details?.pending??{}));
+  pending.value=counts.length ? counts.reduce((n,v)=>n+v,0) : undefined;
+ }catch{pending.value=undefined}
+}
 const chartReady = ref(false);
 const chartData = ref<{ hours: string[]; queries: number[] }>({ hours: [], queries: [] });
 const dashboardError = ref('');
@@ -134,9 +153,14 @@ const domainData = computed(() =>
   topStats.value.top_domains.map((item, index) => ({ rankIndex: index + 1, name: item.name, count: item.count }))
 );
 
+function auditAction(value: string) {
+  const key = `logs.audit.actionValues.${value.toLowerCase()}`;
+  const out = t(key);
+  return out === key ? value : out;
+}
 const eventColumns = computed<PrimaryTableCol[]>(() => [
   { colKey: 'username', title: t('logs.audit.user'), width: 110 },
-  { colKey: 'action', title: t('logs.audit.action'), width: 110 },
+  { colKey: 'action', title: t('logs.audit.action'), width: 130, cell: (_h, { row }) => auditAction(String(row.action)) },
   { colKey: 'resource_type', title: t('logs.audit.resource'), width: 130 },
   {
     colKey: 'created_at',
@@ -152,7 +176,7 @@ const eventColumns = computed<PrimaryTableCol[]>(() => [
   }
 ]);
 
-const recentEvents = ref<unknown[]>([]);
+const recentEvents = ref<AuditLog[]>([]);
 
 const permission = usePermission();
 const showStats = computed(() => permission.canRead('settings'));
@@ -166,15 +190,16 @@ async function loadAll() {
     showStats.value ? getDashboardStats() : null,
     showAudit.value ? listAuditLogs({ page: 1, page_size: 10 }) : null,
     showStats.value && loadTop(),
-    showStats.value && loadLongTermStats()
+    showStats.value && loadLongTermStats(), showStats.value && loadPending()
   ]);
 
   if (dashboardResult.status === 'fulfilled' && dashboardResult.value) {
     const d = dashboardResult.value;
+    summary.value=d;
     stats.value.dnsQueries = d.dns_queries_today;
     stats.value.cacheHitRate = Math.round(d.cache_hit_rate);
     stats.value.activeLeases = d.active_leases;
-    stats.value.ipamUsage = Math.round(d.ipam_usage);
+    stats.value.ipamUsage = Math.round(d.ipam_usage*10)/10;
 
     const hourlyData = d.recent_dns_stats as HourlyDNSStats[];
     if (hourlyData && hourlyData.length > 0) {
@@ -202,7 +227,14 @@ onMounted(loadAll);
 
 <template>
   <div class="td-page dashboard-base">
-    <h1 class="overview-title">{{ t('route.dashboard') }}</h1>
+    <div class="overview-head">
+      <h1 class="overview-title">{{ t('route.dashboard') }}</h1>
+      <nav class="shortcuts" :aria-label="t('route.dashboard')">
+        <RouterLink v-if="permission.canRead('ipam')" to="/ipam/addresses">{{ t('ddi.ipamShortcut') }}</RouterLink>
+        <RouterLink v-if="permission.canRead('dhcp')" to="/dhcp/leases">{{ t('ddi.dhcpShortcut') }}</RouterLink>
+        <RouterLink v-if="permission.canRead('dns')" :to="{path:'/logs/dns', query:recentLogWindow()}">{{ t('ddi.dnsShortcut') }}</RouterLink>
+      </nav>
+    </div>
     <ConfigReplicationAlert v-if="showStats" />
     <TAlert
       v-if="dashboardError || topError || statsError || auditError"
@@ -218,7 +250,7 @@ onMounted(loadAll);
 
 
     <TRow v-if="showStats" :gutter="[16, 16]" class="row-container">
-      <TCol :xs="6" :xl="3">
+      <TCol v-if="permission.canRead('dns')" :xs="6" :xl="3">
         <TCard :title="t('dashboard.dnsQueriesToday')" :bordered="false" class="dashboard-item dashboard-item--main-color">
           <div class="dashboard-item-top"><span>{{ stats.dnsQueries.toLocaleString('en-US') }}</span></div>
           <div class="dashboard-item-left"><span v-if="!chartData.queries.some(Boolean)" class="dashboard-item-icon"><TIcon name="internet" /></span><DashboardSparkline v-else :values="chartData.queries" type="line" /></div>
@@ -230,9 +262,10 @@ onMounted(loadAll);
               </div>
             </div>
           </template>
+          <RouterLink class="metric-link" to="/logs/dns" :aria-label="t('dashboard.dnsQueriesToday')"></RouterLink>
         </TCard>
       </TCol>
-      <TCol :xs="6" :xl="3">
+      <TCol v-if="permission.canRead('dns')" :xs="6" :xl="3">
         <TCard :title="t('dashboard.cacheHitRate')" :bordered="false" class="dashboard-item">
           <div class="dashboard-item-top"><span>{{ stats.cacheHitRate }}%</span></div>
           <div class="dashboard-item-left"><span v-if="!cacheSeries.some(Boolean)" class="dashboard-item-icon"><TIcon name="chart-pie" /></span><DashboardSparkline v-else :values="cacheSeries" type="bar" /></div>
@@ -244,22 +277,59 @@ onMounted(loadAll);
               </div>
             </div>
           </template>
+          <RouterLink class="metric-link" to="/dns/cache" :aria-label="t('dashboard.cacheHitRate')"></RouterLink>
         </TCard>
       </TCol>
-      <TCol :xs="6" :xl="3">
+      <TCol v-if="permission.canRead('dhcp')" :xs="6" :xl="3">
         <TCard :title="t('dashboard.activeLeases')" :bordered="false" class="dashboard-item">
-          <div class="dashboard-item-top"><span>{{ stats.activeLeases.toLocaleString('en-US') }}</span></div>
+          <div class="dashboard-item-top"><span>{{ summary?.leases_known?stats.activeLeases.toLocaleString(locale):'—' }}</span></div>
           <div class="dashboard-item-left"><span class="dashboard-item-icon"><TIcon name="desktop" /></span></div>
+          <RouterLink class="metric-link" to="/dhcp/leases?status=active" :aria-label="t('dashboard.activeLeases')"></RouterLink>
         </TCard>
       </TCol>
-      <TCol :xs="6" :xl="3">
-        <TCard :title="t('dashboard.ipamUsage')" :bordered="false" class="dashboard-item">
-          <div class="dashboard-item-top"><span>{{ stats.ipamUsage }}%</span></div>
+      <TCol v-if="permission.canRead('ipam')" :xs="6" :xl="3">
+        <TCard :title="t('ddi.usedV4')" :bordered="false" class="dashboard-item">
+          <div class="dashboard-item-top"><span>{{ capacity?.ipv4.total ? stats.ipamUsage+'%' : '—' }}</span></div>
           <div class="dashboard-item-left"><span class="dashboard-item-icon"><TIcon name="layers" /></span></div>
+          <RouterLink class="metric-link" to="/ipam/addresses" :aria-label="t('dashboard.ipamUsage')"></RouterLink>
         </TCard>
       </TCol>
     </TRow>
 
+    <section v-if="showStats" class="capacity-strip">
+      <div v-if="permission.canRead('ipam')" class="capacity-main">
+        <div class="capacity-title">
+          <RouterLink to="/ipam/subnets">{{ t('ddi.capacity') }}</RouterLink>
+          <span v-if="capacity">{{ t('ddi.allocated') }} {{ capacity.assigned }} / {{ capacity.ipv4.total }}</span>
+        </div>
+        <template v-if="capacity">
+          <div class="capacity-list">
+            <RouterLink :to="{path:'/ipam/addresses',query:{status:'available'}}">{{ t('ddi.available') }} <b>{{ capacity.ipv4.available }}</b></RouterLink>
+            <RouterLink :to="{path:'/ipam/addresses',query:{status:'reserved'}}">{{ t('ipam.addresses.statusReserved') }} <b>{{ capacity.ipv4.reserved }}</b></RouterLink>
+            <RouterLink :to="{path:'/ipam/addresses',query:{status:'conflict'}}" :class="{risk:capacity.ipv4.conflict>0}">{{ t('ddi.ipConflict') }} <b>{{ capacity.ipv4.conflict }}</b></RouterLink>
+          </div>
+          <details class="by-status">
+            <summary>{{ t('ddi.statusHelp') }}</summary>
+            <div class="capacity-list">
+              <RouterLink v-for="item in statusDetails" :key="item.status" :to="{path:'/ipam/addresses',query:{status:item.status}}">{{ item.label }} {{ item.count }}</RouterLink>
+            </div>
+            <p v-if="capacity.ipv6_prefixes">{{ t('ddi.prefixes') }} {{ capacity.ipv6_prefixes }} · {{ t('ddi.occupied') }} {{ capacity.ipv6_occupied }} / {{ capacity.ipv6_total }}</p>
+          </details>
+        </template>
+        <span v-else>{{ t('ddi.unavailable') }}</span>
+      </div>
+      <div v-if="permission.canRead('dhcp')" class="capacity-main">
+        <div class="capacity-title"><RouterLink to="/dhcp/scopes">{{ t('ddi.minFree') }}</RouterLink></div>
+        <template v-if="low">
+          <div class="capacity-list">
+            <RouterLink :to="{path:'/logs/dhcp',query:{scope_id:low.id,...recentLogWindow()}}">{{ low.name }}</RouterLink>
+            <span :class="{risk: low.available<3}">{{ t('ddi.poolCount') }} <b>{{ low.available }} / {{ low.total }}</b></span>
+          </div>
+        </template>
+        <span v-else>{{ summary?.pools_known?t('ddi.noPool'):t('ddi.unavailable') }}</span>
+        <RouterLink class="by-status" to="/settings/dataplane">{{ t('ddi.pending') }} {{ pending??'—' }}</RouterLink>
+      </div>
+    </section>
     <!-- MiddleChart: full-width DNS analytics card. -->
     <TCard v-if="showStats" :bordered="false" class="dashboard-chart-card row-container">
       <template #title>
@@ -347,6 +417,21 @@ onMounted(loadAll);
 
 .dashboard-base { display: flex; flex-direction: column; gap: 16px; }
 .dashboard-error { margin-bottom: 8px; }
+.overview-head,.shortcuts,.capacity-title,.capacity-list{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
+.overview-head,.capacity-title{justify-content:space-between}
+.shortcuts a,.capacity-title a,.capacity-list a,.by-status{color:var(--td-brand-color);text-decoration:none}
+.capacity-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:16px;width:100%}
+.capacity-main{background:var(--td-bg-color-container);border:1px solid var(--td-component-border);padding:16px 20px;border-radius:var(--td-radius-large);min-width:0;overflow-wrap:anywhere}
+.capacity-title a{color:var(--td-text-color-primary);font-weight:600;font-size:16px}
+.capacity-list{margin:10px 0}
+.capacity-list a{color:var(--td-text-color-secondary)}
+.capacity-list b{color:var(--td-text-color-primary);font-variant-numeric:tabular-nums}
+.capacity-list .risk,.capacity-list .risk b{color:var(--td-error-color)}
+.by-status{display:block;font-size:13px;margin-top:8px;cursor:pointer}
+.capacity-list a:hover,.shortcuts a:hover,.capacity-title a:hover,.by-status:hover{text-decoration:underline}
+.dashboard-item{position:relative}
+.metric-link{position:absolute;inset:0;border-radius:inherit;z-index:1}
+.metric-link:focus-visible,.metric-link:hover{outline:2px solid var(--td-brand-color);outline-offset:-2px}
 .row-container { width: 100%; }
 
 /* TRow gutters inset every col 8px per side, so gutter rows end 8px short of

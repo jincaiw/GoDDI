@@ -343,13 +343,21 @@ func (s *Service) loadRelease(id int64) (*Release, error) {
 
 // ListReleases returns queued release events for operations visibility.
 func (s *Service) ListReleases(status string, limit int) ([]Release, error) {
+	return s.ListVisibleReleases(status, limit, Visibility{})
+}
+
+func (s *Service) ListVisibleReleases(status string, limit int, visibility Visibility) ([]Release, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	query := releaseSelect
+	query := releaseSelect + " WHERE 1=1"
 	var args []any
+	if q, params := visibility.predicate(false); q != "" {
+		query += " AND " + q
+		args = append(args, params...)
+	}
 	if status != "" {
-		query += " WHERE status = ?"
+		query += " AND status = ?"
 		args = append(args, status)
 	}
 	query += " ORDER BY id DESC LIMIT ?"
@@ -452,6 +460,10 @@ func (s *Service) RetryPartial(rt ResourceType, id string) (int, error) {
 // manual database edit to recover -- which is exactly the kind of operational
 // trap this project is trying to remove.
 func (s *Service) RetryFailed(rt ResourceType, id string) (int, error) {
+	return s.RetryVisible(rt, id, Visibility{})
+}
+
+func (s *Service) RetryVisible(rt ResourceType, id string, visibility Visibility) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, fmt.Errorf("configver: begin retry: %w", err)
@@ -463,6 +475,11 @@ func (s *Service) RetryFailed(rt ResourceType, id string) (int, error) {
 		SET status = ?, attempts = 0, next_attempt_at = datetime('now'), last_error = ''
 		WHERE status = ?`)
 	args := []any{ReleasePending, ReleaseFailed}
+	acl, params := visibility.predicate(true)
+	if acl != "" {
+		query.WriteString(" AND " + acl)
+		args = append(args, params...)
+	}
 	if rt != "" {
 		query.WriteString(" AND resource_type = ?")
 		args = append(args, rt)
@@ -481,11 +498,22 @@ func (s *Service) RetryFailed(rt ResourceType, id string) (int, error) {
 	// The revisions failed alongside their release must return to a state the
 	// release worker will act on, or the queue would drain while the revision
 	// stayed permanently marked failed.
-	if _, err := tx.Exec(`UPDATE config_revisions
-		SET status = ?, error = '', updated_at = datetime('now')
-		WHERE status = ?
-		  AND id IN (SELECT revision_id FROM config_release_outbox WHERE status = ?)`,
-		StatusStaged, StatusFailed, ReleasePending); err != nil {
+	revisionQuery := `UPDATE config_revisions SET status=?,error='',updated_at=datetime('now') WHERE status=?
+	AND id IN (SELECT revision_id FROM config_release_outbox WHERE status=?`
+	revisionArgs := []any{StatusStaged, StatusFailed, ReleasePending}
+	if acl != "" {
+		revisionQuery += " AND " + acl
+		revisionArgs = append(revisionArgs, params...)
+	}
+	if rt != "" {
+		revisionQuery += " AND resource_type=?"
+		revisionArgs = append(revisionArgs, rt)
+	}
+	if id != "" {
+		revisionQuery += " AND resource_id=?"
+		revisionArgs = append(revisionArgs, id)
+	}
+	if _, err := tx.Exec(revisionQuery+")", revisionArgs...); err != nil {
 		return 0, fmt.Errorf("configver: reset failed revisions: %w", err)
 	}
 

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
 )
 
 // ExpireFactsBatch is the explicit migration seam for the existing batch
@@ -71,7 +73,7 @@ func (w *FactsMutationWriter) ExpireFactsBatch(ctx context.Context, source strin
 		// renewed or released between the read above and this write. Only a row
 		// this statement actually expires earns a fact and an audit entry.
 		res, err := tx.ExecContext(ctx, `UPDATE dhcp_leases SET status=?
-			WHERE id=? AND status IN (?, ?, ?) AND julianday(lease_end) <= julianday('now')`,
+			WHERE id=? AND status IN (?, ?, ?) AND `+leasepolicy.ExpiredSQL,
 			string(LeaseStatusExpired), before.ID,
 			string(LeaseStatusActive), string(LeaseStatusOffered), string(LeaseStatusConflict))
 		if err != nil {
@@ -116,7 +118,7 @@ func (w *FactsMutationWriter) ExpireFactsBatch(ctx context.Context, source strin
 func expiredCandidates(ctx context.Context, db *sql.DB) ([]*Lease, error) {
 	rows, err := db.QueryContext(ctx, `SELECT id, scope_id, ip_address, mac_address, hostname, client_id,
 		lease_start, lease_end, status, last_seen, generation FROM dhcp_leases
-		WHERE status IN (?, ?, ?) AND julianday(lease_end) <= julianday('now')`,
+		WHERE status IN (?, ?, ?) AND `+leasepolicy.ExpiredSQL,
 		string(LeaseStatusActive), string(LeaseStatusOffered), string(LeaseStatusConflict))
 	if err != nil {
 		return nil, fmt.Errorf("lease facts expiry: select candidates: %w", err)

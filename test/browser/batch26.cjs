@@ -2,7 +2,7 @@
 // DNS cache flush, the login form, the session list, and the job list. Each
 // flow is driven through the real UI against the real API.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, USER, PASS, shot, launchOpts, submitLogin } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -16,15 +16,18 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   await p.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
   await p.locator('input').nth(0).fill(USER);
   await p.locator('input').nth(1).fill('definitely-wrong-password');
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1400);
+  const [denied] = await Promise.all([
+    p.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/v1/auth/login'),
+    p.locator('button[type="submit"], .t-button--theme-primary').first().click()
+  ]);
+  step('UI46 wrong password is rejected', denied.status() === 401);
+  await p.locator('.login-error').waitFor({ state: 'visible' });
   step('UI46 wrong password stays on login', p.url().includes('/login'));
   const failText = await p.locator('body').innerText();
   step('UI46 failure is explained', /密码|password|失败|failed|错误|invalid/i.test(failText), failText.slice(0, 160).replace(/\n/g, '|'));
   step('UI46 no token issued', (await p.evaluate(() => sessionStorage.getItem('token'))) === null);
   await p.locator('input').nth(1).fill(PASS);
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await submitLogin(p);
   step('UI46 correct password signs in', !p.url().includes('/login'));
   const token = await p.evaluate(() => sessionStorage.getItem('token'));
   const csrf = await p.evaluate(() => sessionStorage.getItem('csrf_token') || '');
@@ -115,8 +118,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('input').nth(0).fill(made.name);
     await p.locator('input').nth(1).fill('AdminPass-0123456789');
-    await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-    await p.waitForTimeout(1600);
+    await submitLogin(p);
     step('read-only login', !p.url().includes('/login'));
     await p.goto(BASE + '/dns/cache', { waitUntil: 'networkidle' });
     await p.waitForTimeout(1100);

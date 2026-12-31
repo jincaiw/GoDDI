@@ -3,7 +3,7 @@
 // i18n key, gates the install action on permission, survives empty and error
 // reads, fits 1024px, and translates on a language switch.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.cjs');
 
 const STATUS_BODY = {
   enforcement: 'disabled', status: 'unlicensed', allow_writes: true,
@@ -17,11 +17,7 @@ const STATUS_BODY = {
   p.on('pageerror', (e) => errs.push('PAGEERROR: ' + e.message));
   const step = (n, ok, x = '') => console.log(`${ok ? 'PASS' : 'FAIL'} | ${n}${x ? ' | ' + x : ''}`);
 
-  await p.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-  await p.locator('input').nth(0).fill(USER);
-  await p.locator('input').nth(1).fill(PASS);
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await loginSeeded(p);
   step('logged in', !p.url().includes('/login'));
 
   await p.goto(BASE + '/settings/license', { waitUntil: 'networkidle' });
@@ -37,7 +33,7 @@ const STATUS_BODY = {
   // Error state must surface, not render a silent blank page.
   await p.route('**/api/v1/system/license*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}' }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.locator('.td-page-alert').waitFor({ state: 'visible' });
   const errBody = await p.locator('body').innerText();
   step('UI40 error surfaces', /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0);
   await p.unroute('**/api/v1/system/license*');
@@ -48,7 +44,7 @@ const STATUS_BODY = {
     body: JSON.stringify({ code: 0, message: 'success', data: { ...STATUS_BODY, status: 'suspended' } })
   }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.getByText('suspended', { exact: true }).waitFor({ state: 'visible' });
   const unknownBody = await p.locator('body').innerText();
   step('UI40 unknown status shows raw value, not a raw key',
     /suspended/i.test(unknownBody) && !/statusValues\.|settings\.license\./.test(unknownBody));
@@ -94,10 +90,9 @@ const STATUS_BODY = {
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('input').nth(0).fill(made.name);
     await p.locator('input').nth(1).fill('AdminPass-0123456789');
-    await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-    await p.waitForTimeout(1600);
+    await submitLogin(p);
     await p.goto(BASE + '/settings/license', { waitUntil: 'networkidle' });
-    await p.waitForTimeout(1100);
+    await p.getByText(/enforcement is not configured/i).first().waitFor({ state: 'visible' });
     step('UI40 read-only sees no install action',
       (await p.locator('button', { hasText: /安装许可证|Install Licence/i }).count()) === 0);
     await p.evaluate(async ({ tok, csrf, userID, roleID }) => {

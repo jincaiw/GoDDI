@@ -3,9 +3,10 @@ import { computed, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { Link as TLink, MessagePlugin, Space as TSpace, Switch as TSwitch, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePersistedRef } from '@/composables/usePersistedRef';
+import MigrationWizard from '@/components/MigrationWizard.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
   batchDeleteDNSZones,
@@ -75,7 +76,7 @@ const isSpecialType = computed(() => formData.type === 'allowed' || formData.typ
 // reaching the API, where the error surfaces as a generic 400.
 const ZONE_NAME_PATTERN = /^([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,63}\.?$/i;
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [
     { required: true, message: t('dns.zones.zoneName') + t('common.required'), type: 'error' },
     {
@@ -331,10 +332,13 @@ async function handleBatchDeleteConfirm() {
   <div class="td-page">
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('dns.zones.title') }}</h2>
-      <TButton v-if="perm.canWrite('dns')" theme="primary" @click="openCreate">
-        <template #icon><TIcon name="add" /></template>
-        {{ t('dns.zones.createZone') }}
-      </TButton>
+      <TSpace size="small">
+        <TButton v-if="perm.canWrite('dns')" theme="primary" @click="openCreate">
+          <template #icon><TIcon name="add" /></template>
+          {{ t('dns.zones.createZone') }}
+        </TButton>
+        <MigrationWizard initial="records" @applied="tableRef?.reload()" />
+      </TSpace>
     </TCard>
 
     <TCard :bordered="false" class="filter-bar">

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { namedDeleteBody } from '@/utils/confirm';
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref,watch } from 'vue';
+import {useRoute,useRouter} from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import AddressDetailDrawer from '@/components/ipam/AddressDetailDrawer.vue';
+import MigrationWizard from '@/components/MigrationWizard.vue';
 import { usePermission } from '@/composables/usePermission';
 import { ipamStatusLabel, ipamStatusTheme } from '@/composables/useIpamLifecycle';
 import {
@@ -35,6 +37,30 @@ const subnetOptions = ref<Array<{ label: string; value: string }>>([]);
 const showDetail = ref(false);
 const detailSpaceId = ref('');
 const detailIp = ref('');
+const route=useRoute();
+const router=useRouter();
+const spaceFilter=ref('');
+watch(()=>route.fullPath,()=>{
+ if(route.path!=='/ipam/addresses')return;
+ const {space,ip,search,status}=route.query;
+ spaceFilter.value=typeof space==='string'?space:'';
+ searchQuery.value=typeof ip==='string'?ip:typeof search==='string'?search:'';
+ statusFilter.value=typeof status==='string'?status:undefined;
+ detailSpaceId.value=spaceFilter.value;
+ detailIp.value=typeof ip==='string'?ip:'';
+ showDetail.value=Boolean(detailSpaceId.value&&detailIp.value);
+},{immediate:true});
+watch(showDetail,visible=>{
+ if(!visible&&route.path==='/ipam/addresses'&&route.query.ip){
+   const query={...route.query,search:searchQuery.value};
+   void router.replace({query:{...query,ip:undefined}});
+ }
+});
+function clearSpace(){
+ spaceFilter.value='';
+ void router.replace({query:{search:searchQuery.value||undefined,status:statusFilter.value}});
+}
+
 
 const allocateForm = reactive<AllocateIPRequest>({
   subnet_id: '',
@@ -47,20 +73,15 @@ const allocateForm = reactive<AllocateIPRequest>({
   description: ''
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   subnet_id: [{ required: true, message: t('ipam.subnets.title') + t('common.required'), type: 'error' }]
 }));
 
-const statusOptions = computed(() => [
-  { label: t('ipam.addresses.statusUsed'), value: 'used' },
-  { label: t('ipam.addresses.statusFree'), value: 'available' },
-  { label: t('ipam.addresses.statusReserved'), value: 'reserved' },
-  { label: t('ipam.addresses.statusConflict'), value: 'conflict' }
-]);
-
+const statusOptions = computed(() => ['used','available','reserved','static','dhcp','gateway','excluded','conflict','unknown'].map(value=>({value,label:ipamStatusLabel(t,value)})));
 
 const params = computed<Record<string, unknown>>(() => {
   const p: Record<string, unknown> = {};
+  if(spaceFilter.value) p.space_id=spaceFilter.value;
   if (searchQuery.value) p.search = searchQuery.value;
   if (statusFilter.value) p.status = statusFilter.value;
   return p;
@@ -81,6 +102,8 @@ const columns = computed<PrimaryTableCol[]>(() => [
       return h(TTag, { size: 'small', theme: ipamStatusTheme(s), variant: 'light' }, () => ipamStatusLabel(t, s));
     }
   },
+  {colKey:'space_name',title:t('ddi.space'),ellipsis:true},
+  {colKey:'subnet_cidr',title:t('ddi.subnet'),minWidth:155,ellipsis:true},
   { colKey: 'hostname', title: t('ipam.addresses.hostname'), ellipsis: true },
   { colKey: 'mac_address', title: t('ipam.addresses.mac'), ellipsis: true },
   { colKey: 'description', title: t('common.description'), ellipsis: true },
@@ -108,8 +131,13 @@ function openDetail(row: IPAMAddress) {
 
 async function loadSubnets() {
   try {
-    const result = await listIPAMSubnets({ page: 1, page_size: 100 });
-    subnetOptions.value = result.data.map(s => ({ label: `${s.name} (${s.cidr})`, value: s.id }));
+    const options: typeof subnetOptions.value=[];
+    for(let page=1;;page++){
+     const {data,meta}=await listIPAMSubnets({page,page_size:100});
+     options.push(...data.map(s=>({label:`${s.name} (${s.cidr})`, value:s.id})));
+     if(!data.length||options.length>=meta.total)break;
+    }
+    subnetOptions.value=options;
   } catch {
     // Subnet picker is optional for the list; it will simply be empty.
   }
@@ -127,6 +155,7 @@ function openAllocate() {
     location: '',
     description: ''
   });
+  void loadSubnets();
   showAllocate.value = true;
 }
 
@@ -167,7 +196,7 @@ function confirmRelease(id: string) {
   });
 }
 
-void loadSubnets();
+
 </script>
 
 <template>
@@ -179,12 +208,14 @@ void loadSubnets();
           <template #icon><TIcon name="add" /></template>
           {{ t('ipam.addresses.allocate') }}
         </TButton>
+        <MigrationWizard initial="addresses" @applied="tableRef?.reload()" />
         <TButton variant="outline" @click="tableRef?.reload()">{{ t('common.refresh') }}</TButton>
       </TSpace>
     </TCard>
 
     <TCard :bordered="false" class="filter-bar">
       <TSpace size="small">
+        <TButton v-if="spaceFilter" variant="outline" @click="clearSpace">{{ t('ddi.allSpaces') }}</TButton>
         <TInput
           v-model="searchQuery"
           clearable

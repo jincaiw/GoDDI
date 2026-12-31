@@ -25,6 +25,7 @@ import (
 // sensitiveQueryKeys are lower-case query parameter names whose values must
 // be redacted from the access log to avoid leaking secrets in URLs.
 var sensitiveQueryKeys = map[string]bool{
+	"code": true, "state": true, "id_token": true, "access_token": true,
 	"token":    true,
 	"key":      true,
 	"password": true,
@@ -244,6 +245,10 @@ func JWTAuth(jwtMgr *auth.JWTManager, sessionMgr *auth.SessionManager) func(http
 				session, err := sessionMgr.GetSessionByID(claims.SessionID)
 				if err != nil {
 					writeAuthError(r, w, "会话不存在或已失效")
+					return
+				}
+				if session.UserID != claims.UserID {
+					writeAuthError(r, w, "会话身份无效")
 					return
 				}
 				if time.Now().After(session.ExpiresAt) {

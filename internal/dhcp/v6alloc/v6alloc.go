@@ -12,12 +12,10 @@ import (
 	"fmt"
 	"math/big"
 	"net/netip"
+	"slices"
 
 	"github.com/jincaiw/GoDDI/internal/dhcp/v6pool"
 )
-
-// maxBits is the width of an IPv6 address.
-const maxBits = 128
 
 // ErrExhausted means every candidate in the pool is already taken.
 var ErrExhausted = errors.New("pool has no free candidate")
@@ -33,196 +31,124 @@ type Range struct {
 	Hi netip.Addr
 }
 
-// NextAddress returns the lowest address in pool that no taken range covers.
-//
-// The answer starts at the pool's start and skips forward past each taken
-// range, so the cost is proportional to the number of taken ranges rather than
-// to the size of the pool.
+// NextAddress returns the first address outside the pool exclusions and
+// occupied ranges. Both address and prefix allocation use the same sweep.
 func NextAddress(pool v6pool.Pool, taken []Range) (netip.Addr, error) {
-	// Exclusions are part of the pool contract, not an optional argument the
-	// caller may forget. Treat them exactly like already-taken ranges.
-	taken = withExclusions(pool, taken)
 	if pool.Kind != v6pool.KindAddress {
-		return netip.Addr{}, fmt.Errorf("%w: pool %s is %s, not an address pool",
-			ErrNotIPv6, pool.ID, pool.Kind)
+		return netip.Addr{}, fmt.Errorf("pool %s is not an address pool", pool.ID)
 	}
-	if !pool.Start.Is6() || !pool.End.Is6() {
-		return netip.Addr{}, ErrNotIPv6
-	}
-	if compare(pool.Start, pool.End) > 0 {
-		return netip.Addr{}, fmt.Errorf("pool %s start %s is after end %s", pool.ID, pool.Start, pool.End)
-	}
-
-	candidate := pool.Start
-	// Ranges arrive in arbitrary order; sorting by low bound lets one pass skip
-	// forward without revisiting anything.
-	for _, r := range sorted(taken) {
-		if compare(candidate, r.Lo) < 0 {
-			// The candidate is below this range and every later range, so it
-			// is free.
-			break
-		}
-		if compare(candidate, r.Hi) <= 0 {
-			// The candidate is inside a taken range: jump past its end.
-			next, ok := increment(r.Hi)
-			if !ok || compare(next, pool.End) > 0 {
-				return netip.Addr{}, fmt.Errorf("%w: pool %s", ErrExhausted, pool.ID)
-			}
-			candidate = next
-		}
-	}
-	if compare(candidate, pool.End) > 0 {
-		return netip.Addr{}, fmt.Errorf("%w: pool %s", ErrExhausted, pool.ID)
-	}
-	return candidate, nil
+	return first(pool, taken, 128)
 }
 
-// NextPrefix returns the lowest delegatable prefix base in pool that no taken
-// range covers.
-//
-// Candidates are whole prefixes of the pool's delegated length, so the search
-// steps by that size. A taken range that starts inside a candidate prefix makes
-// that whole prefix unavailable, because handing out a prefix that overlaps an
-// existing claim would tell two clients they own the same address.
 func NextPrefix(pool v6pool.Pool, taken []Range) (netip.Prefix, error) {
-	taken = withExclusions(pool, taken)
 	if pool.Kind != v6pool.KindPrefixDelegation {
-		return netip.Prefix{}, fmt.Errorf("pool %s is %s, not a prefix_delegation pool",
-			pool.ID, pool.Kind)
+		return netip.Prefix{}, fmt.Errorf("pool %s is not a prefix pool", pool.ID)
 	}
-	if !pool.Start.Is6() || !pool.End.Is6() {
-		return netip.Prefix{}, ErrNotIPv6
+	a, err := first(pool, taken, pool.Delegated)
+	if err != nil {
+		return netip.Prefix{}, err
 	}
-	if pool.Delegated <= 0 || pool.Delegated > maxBits {
-		return netip.Prefix{}, fmt.Errorf("pool %s has an unusable delegated length %d",
-			pool.ID, pool.Delegated)
-	}
-	if compare(pool.Start, pool.End) > 0 {
-		return netip.Prefix{}, fmt.Errorf("pool %s start %s is after end %s", pool.ID, pool.Start, pool.End)
-	}
-
-	candidate := pool.Start
-	for {
-		if compare(candidate, pool.End) > 0 {
-			return netip.Prefix{}, fmt.Errorf("%w: pool %s", ErrExhausted, pool.ID)
-		}
-		tail := prefixTail(candidate, pool.Delegated)
-		if !overlapsAny(candidate, tail, taken) {
-			return netip.PrefixFrom(candidate, pool.Delegated), nil
-		}
-		// Skip this candidate and everything up to the end of the range that
-		// blocked it, so a large taken range costs one step, not many.
-		next := nextBaseAfter(candidate, pool.Delegated, taken, tail)
-		if !next.IsValid() {
-			return netip.Prefix{}, fmt.Errorf("%w: pool %s", ErrExhausted, pool.ID)
-		}
-		candidate = next
-	}
+	return netip.PrefixFrom(a, pool.Delegated), nil
 }
 
-// overlapsAny reports whether the inclusive interval [lo, hi] touches any taken
-// range.
-func overlapsAny(lo, hi netip.Addr, taken []Range) bool {
-	for _, r := range taken {
-		if compare(lo, r.Hi) <= 0 && compare(r.Lo, hi) <= 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// nextBaseAfter returns the next candidate base strictly above base, skipping
-// every taken range that touches the candidate prefix.
-//
-// The candidate is `base` with tail `tail`. If a taken range reaches into it,
-// the whole prefix is unavailable, so the next candidate is the first aligned
-// base above that range's end. If nothing touches it, the next candidate is one
-// step further.
-func nextBaseAfter(base netip.Addr, bits int, taken []Range, tail netip.Addr) netip.Addr {
-	step := new(big.Int).Lsh(big.NewInt(1), uint(maxBits-bits))
-	cur := addrInt(base)
-	end := addrInt(tail)
-	for _, r := range sorted(taken) {
-		lo, hi := addrInt(r.Lo), addrInt(r.Hi)
-		if end.Cmp(lo) < 0 {
-			// The range starts above this candidate, and ranges are ordered, so
-			// no later range can touch it either.
-			break
-		}
-		if cur.Cmp(hi) > 0 {
-			// The range is entirely below this candidate.
-			continue
-		}
-		// The range touches the candidate: move to the first aligned base
-		// above the range's end.
-		aligned := alignUp(new(big.Int).Add(hi, big.NewInt(1)), step)
-		if aligned.Cmp(cur) > 0 {
-			cur = aligned
-		}
-	}
-	if cur.Cmp(addrInt(base)) == 0 {
-		// Nothing blocked this candidate, so step forward by one prefix.
-		cur.Add(cur, step)
-	}
-	if cur.BitLen() > maxBits {
+// Last returns the inclusive upper bound without iterating over host addresses.
+func Last(p netip.Prefix) netip.Addr {
+	if !p.IsValid() || !p.Addr().Is6() || p.Addr().Is4In6() {
 		return netip.Addr{}
 	}
-	return intAddr(cur)
-}
-
-// prefixTail returns the highest address inside the prefix of length bits whose
-// base is addr.
-func prefixTail(addr netip.Addr, bits int) netip.Addr {
-	full := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), uint(maxBits)), big.NewInt(1))
-	host := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), uint(maxBits-bits)), big.NewInt(1))
-	return intAddr(new(big.Int).Or(addrInt(addr), host).And(new(big.Int).Or(addrInt(addr), host), full))
-}
-
-// alignUp rounds v up to the next multiple of step.
-func alignUp(v, step *big.Int) *big.Int {
-	rem := new(big.Int).Mod(v, step)
-	if rem.Sign() == 0 {
-		return v
+	raw := p.Addr().As16()
+	for i := p.Bits() / 8; i < 16; i++ {
+		raw[i] |= byte(0xff >> max(p.Bits()-8*i, 0))
 	}
-	return new(big.Int).Add(v, new(big.Int).Sub(step, rem))
+	return netip.AddrFrom16(raw)
 }
 
-// sorted returns the ranges ordered by low bound. The caller's slice is not
-// modified.
-func sorted(taken []Range) []Range {
-	out := make([]Range, len(taken))
-	copy(out, taken)
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && compare(out[j].Lo, out[j-1].Lo) < 0; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
+func valid(a netip.Addr) bool { return a.Is6() && !a.Is4In6() && a.Zone() == "" }
+
+// visitGaps visits free spans of complete child prefixes. A single occupied
+// address blocks its whole child. Sorting once also handles overlapping
+// holds, reservations and assignments without counting any of them twice.
+func visitGaps(start, end netip.Addr, bits int, taken []Range, visit func(netip.Addr, netip.Addr) bool) error {
+	if !valid(start) || !valid(end) {
+		return ErrNotIPv6
+	}
+	if bits < 1 || bits > 128 || end.Less(start) || netip.PrefixFrom(start, bits).Masked().Addr() != start || Last(netip.PrefixFrom(end, bits)) != end {
+		return v6pool.ErrUnalignedPrefix
+	}
+	ordered := slices.Clone(taken)
+	for _, r := range ordered {
+		if !valid(r.Lo) || !valid(r.Hi) || r.Hi.Less(r.Lo) {
+			return fmt.Errorf("invalid occupied IPv6 interval")
 		}
 	}
-	return out
-}
-
-// increment returns addr+1, and false when the address space is exhausted.
-func increment(addr netip.Addr) (netip.Addr, bool) {
-	v := addrInt(addr)
-	v.Add(v, big.NewInt(1))
-	if v.BitLen() > maxBits {
-		return netip.Addr{}, false
+	slices.SortFunc(ordered, func(a, b Range) int { return a.Lo.Compare(b.Lo) })
+	next := start
+	for _, r := range ordered {
+		if r.Hi.Less(next) {
+			continue
+		}
+		if r.Lo.Compare(end) > 0 {
+			break
+		}
+		lo := netip.PrefixFrom(r.Lo, bits).Masked().Addr()
+		if next.Less(lo) && !visit(next, lo.Prev()) {
+			return nil
+		}
+		hi := Last(netip.PrefixFrom(r.Hi, bits))
+		if !hi.Less(end) {
+			return nil
+		}
+		next = hi.Next()
 	}
-	return intAddr(v), true
+	visit(next, end)
+	return nil
 }
 
-func addrInt(addr netip.Addr) *big.Int {
-	b := addr.As16()
-	return new(big.Int).SetBytes(b[:])
+func first(pool v6pool.Pool, taken []Range, bits int) (netip.Addr, error) {
+	if !valid(pool.Start) || !valid(pool.End) {
+		return netip.Addr{}, ErrNotIPv6
+	}
+	if bits < 1 || bits > 128 || netip.PrefixFrom(pool.End, bits).Masked().Addr() != pool.End {
+		return netip.Addr{}, v6pool.ErrUnalignedPrefix
+	}
+	var result netip.Addr
+	err := visitGaps(pool.Start, Last(netip.PrefixFrom(pool.End, bits)), bits, withExclusions(pool, taken), func(lo, _ netip.Addr) bool {
+		result = lo
+		return false
+	})
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	if !result.IsValid() {
+		return netip.Addr{}, fmt.Errorf("%w: pool %s", ErrExhausted, pool.ID)
+	}
+	return result, nil
 }
 
-func intAddr(v *big.Int) netip.Addr {
-	var b [16]byte
-	v.FillBytes(b[:])
-	return netip.AddrFrom16(b)
-}
-
-func compare(a, b netip.Addr) int {
-	return addrInt(a).Cmp(addrInt(b))
+// Available returns an exact count and a bounded sample. The count can
+// exceed uint64. The sample is independent of the size of the address space.
+func Available(parent netip.Prefix, bits int, taken []Range, limit int) (*big.Int, []netip.Prefix, error) {
+	if !parent.IsValid() || bits <= parent.Bits() || bits > 128 || limit < 0 || limit > 100 {
+		return nil, nil, fmt.Errorf("invalid child length or sample limit")
+	}
+	count := new(big.Int)
+	sample := make([]netip.Prefix, 0, limit)
+	err := visitGaps(parent.Masked().Addr(), Last(parent), bits, taken, func(lo, hi netip.Addr) bool {
+		a, b := lo.As16(), hi.As16()
+		span := new(big.Int).Sub(new(big.Int).SetBytes(b[:]), new(big.Int).SetBytes(a[:]))
+		span.Add(span, big.NewInt(1))
+		count.Add(count, span.Rsh(span, uint(128-bits)))
+		for len(sample) < limit && lo.IsValid() && !hi.Less(lo) {
+			p := netip.PrefixFrom(lo, bits)
+			sample = append(sample, p)
+			lo = Last(p).Next()
+		}
+		return true
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return count, sample, nil
 }
 
 // withExclusions appends the pool's declared exclusions to the taken ranges.
@@ -235,18 +161,10 @@ func withExclusions(pool v6pool.Pool, taken []Range) []Range {
 	out = append(out, taken...)
 	for _, ex := range pool.Exclusions {
 		if pool.Kind == v6pool.KindPrefixDelegation && pool.Delegated > 0 {
-			out = append(out, Range{Lo: ex.Lo, Hi: lastAddr(ex.Hi, pool.Delegated)})
+			out = append(out, Range{Lo: ex.Lo, Hi: Last(netip.PrefixFrom(ex.Hi, pool.Delegated))})
 			continue
 		}
 		out = append(out, Range{Lo: ex.Lo, Hi: ex.Hi})
 	}
 	return out
-}
-
-// lastAddr returns the tail of the prefix whose base is addr.
-func lastAddr(addr netip.Addr, bits int) netip.Addr {
-	if bits <= 0 || bits > maxBits {
-		return addr
-	}
-	return prefixTail(addr, bits)
 }

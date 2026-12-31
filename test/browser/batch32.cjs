@@ -5,7 +5,7 @@
 // that the endpoint is served; the risk-range and fence-evidence endpoints stay
 // unmounted and the page still says so for those two.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -14,15 +14,25 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   p.on('pageerror', (e) => errs.push('PAGEERROR: ' + e.message));
   const step = (n, ok, x = '') => console.log(`${ok ? 'PASS' : 'FAIL'} | ${n}${x ? ' | ' + x : ''}`);
 
-  await p.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-  await p.locator('input').nth(0).fill(USER);
-  await p.locator('input').nth(1).fill(PASS);
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await loginSeeded(p);
   step('logged in', !p.url().includes('/login'));
 
-  await p.goto(BASE + '/cluster', { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1300);
+  const empty = /尚未注册任何节点|No nodes are registered/i;
+  const unavailable = /无法读取节点清单|Could not load the node inventory/i;
+  const noPeer = /单机（无对端）|Solo \(no peer\)/i;
+  const refresh = p.getByRole('button', { name: /刷新|Refresh/i }).first();
+  const requests = [];
+  p.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname.startsWith('/api/v2/cluster/')) requests.push(url.pathname);
+  });
+  await p.goto(BASE + '/cluster', { waitUntil: 'domcontentloaded' });
+  await p.getByText(noPeer).first().waitFor();
+  await p.getByText(empty).first().waitFor();
+  step('UI32 status provides both cursors without a redundant replication read',
+    requests.filter(path => path.endsWith('/status')).length === 1 &&
+    requests.filter(path => path.endsWith('/nodes')).length === 1 &&
+    !requests.includes('/api/v2/cluster/replication-status'), requests.join(', '));
   const body = await p.locator('body').innerText();
   step('UI32 page renders', /双机运行|Cluster/i.test(body));
   step('UI32 role shown', /角色|Role/i.test(body));
@@ -52,7 +62,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   const respP = p.waitForResponse((r) => r.url().includes('/api/v2/cluster/status') && r.status() === 200);
   await p.reload({ waitUntil: 'networkidle' });
   await respP;
-  await p.waitForTimeout(700);
+  await p.getByText(/c{6,}/).first().waitFor();
   const served = await p.locator('body').innerText();
   step('UI32 reports the served epoch', /7/.test(served), served.slice(0, 200).replace(/\n/g, '|'));
   step('UI32 degraded renders as a known value', /降级|Degraded/i.test(served));
@@ -60,55 +70,76 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('UI32 blocked bind renders', /已阻止|Blocked/i.test(served));
   await p.unroute('**/api/v2/cluster/status');
 
-  // The inventory comes from the server: a registered node must appear as a row.
-  await p.route('**/api/v2/cluster/nodes', (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({
-      items: [{ id: '11111111-2222-3333-4444-555555555555', role: 'primary',
-        address: '10.9.9.9', certificateFingerprint: '', revision: '0' }],
-      nextCursor: null
-    })
-  }));
-  await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(900);
-  const withNode = await p.locator('body').innerText();
-  step('UI32 registered node renders', /10\.9\.9\.9/.test(withNode), withNode.slice(0, 200).replace(/\n/g, '|'));
+  // Hold the inventory open while the status returns. No empty-state claim
+  // is valid until a successful list response has actually arrived.
+  let releaseInventory;
+  const hold = new Promise(resolve => { releaseInventory = resolve; });
+  await p.route('**/api/v2/cluster/nodes', async route => {
+    await hold;
+    await route.fulfill({
+      status: 200,
+      json: {
+        items: [{ id: '11111111-2222-3333-4444-555555555555', role: 'primary',
+          address: '10.9.9.9', certificateFingerprint: '', revision: '0' }],
+        nextCursor: null
+      }
+    });
+  });
+  try {
+    await Promise.all([
+      p.waitForRequest('**/api/v2/cluster/nodes'),
+      p.reload({ waitUntil: 'domcontentloaded' })
+    ]);
+    await p.getByText(noPeer).first().waitFor();
+    step('UI32 pending inventory does not claim no nodes or failure',
+      !(await p.getByText(empty).count()) && !(await p.getByText(unavailable).count()));
+  } finally {
+    releaseInventory();
+  }
+  const nodeRow = p.getByRole('row').filter({ hasText: '10.9.9.9' }).first();
+  await nodeRow.waitFor();
+  const withNode = await nodeRow.innerText();
+  step('UI32 registered node renders', /10\.9\.9\.9/.test(withNode));
   step('UI32 node role is localized', /主|Primary/i.test(withNode));
   step('UI32 absent fingerprint says so', /未观测到|Not observed/i.test(withNode));
   await p.unroute('**/api/v2/cluster/nodes');
 
-  // An inventory that fails must not blank the HA facts above it.
-  await p.route('**/api/v2/cluster/nodes', (route) => route.fulfill({
-    status: 500, contentType: 'application/json', body: '{"code":500}'
-  }));
-  await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(900);
+  // A failed refresh must not retain the old node or erase the status.
+  await p.route('**/api/v2/cluster/nodes', route => route.fulfill({ status: 500, json: { code: 500 } }));
+  await refresh.click();
+  await p.getByText(unavailable).first().waitFor();
+  await p.getByText(noPeer).first().waitFor();
   const afterFail = await p.locator('body').innerText();
-  step('UI32 inventory failure keeps the status section', /双机运行|Cluster/i.test(afterFail));
-  step('UI32 inventory failure shows the empty state', /尚未注册任何节点|No nodes are registered/i.test(afterFail));
+  step('UI32 inventory failure keeps the status section', noPeer.test(afterFail));
+  step('UI32 failed inventory states unavailability without stale or empty claims',
+    unavailable.test(afterFail) && !empty.test(afterFail) && !/10\.9\.9\.9/.test(afterFail));
   await p.unroute('**/api/v2/cluster/nodes');
+  await refresh.click();
+  await p.getByText(empty).first().waitFor();
+  step('UI32 real empty inventory recovers on refresh', !(await p.getByText(unavailable).count()));
 
   // Error state must surface, not render a blank page.
   await p.route('**/api/v2/cluster/status', (route) => route.fulfill({
     status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}'
   }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(900);
+  await p.locator('.td-page-alert').first().waitFor();
+  await p.getByText(empty).first().waitFor();
+  step('UI32 inventory remains readable if status fails', !(await p.getByText(noPeer).count()));
   const errBody = await p.locator('body').innerText();
   step('UI32 error surfaces', /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0);
   await p.unroute('**/api/v2/cluster/status');
 
   await p.setViewportSize({ width: 1024, height: 768 });
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(900);
+  await p.getByText(noPeer).first().waitFor();
+  await p.getByText(empty).first().waitFor();
   step('UI32 no overflow at 1024px', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await p.setViewportSize({ width: 1440, height: 900 });
 
   await p.locator('button[aria-label="切换语言"], button[aria-label="Switch Language"]').first().click();
-  await p.waitForTimeout(300);
-  const english = p.getByText('English', { exact: true }).first();
-  if (await english.count()) await english.click();
-  await p.waitForTimeout(900);
+  await p.getByText('English', { exact: true }).first().click();
+  await p.getByText('Node inventory', { exact: true }).first().waitFor();
   const enBody = await p.locator('body').innerText();
   step('UI32 English renders', /Cluster|Role|Fence/i.test(enBody) && !/cluster\.(status|nodes)\./.test(enBody));
   step('UI32 English inventory renders', /Node inventory/i.test(enBody));

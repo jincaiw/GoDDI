@@ -25,7 +25,7 @@ func ListDNSRecords(w http.ResponseWriter, r *http.Request) {
 	zoneID := chi.URLParam(r, "zoneId")
 	page, pageSize := response.ParsePagination(r)
 
-	filter := zone.RecordFilter{
+	filter := zone.RecordFilter{Viewer: ZoneSubject(r),
 		Page:     page,
 		PageSize: pageSize,
 		ZoneID:   zoneID,
@@ -84,6 +84,7 @@ func CreateDNSRecord(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	opts.Caller = ZoneSubject(r)
 	record, err := getRecordManager().CreateRecord(zoneID, opts)
 	if err != nil {
 		response.BadRequest(w, err.Error())
@@ -233,7 +234,7 @@ func BatchCreateRecords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Per-zone permission intersection (Technitium parity).
-	if allowed, err := getZoneManager().ZonePermissionAllows(req.ZoneID, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "modify"); err == nil && !allowed {
+	if allowed, err := getZoneManager().ZonePermissionAllows(req.ZoneID, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "modify"); err != nil || !allowed {
 		response.Forbidden(w, "区域权限不足")
 		return
 	}
@@ -279,7 +280,7 @@ func BatchDeleteRecords(w http.ResponseWriter, r *http.Request) {
 	denied := 0
 	for _, id := range req.IDs {
 		if rec, err := getRecordManager().GetRecord(id); err == nil {
-			if allowed, err := zm.ZonePermissionAllows(rec.ZoneID, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "delete"); err == nil && !allowed {
+			if allowed, err := zm.ZonePermissionAllows(rec.ZoneID, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "delete"); err != nil || !allowed {
 				denied++
 			}
 		}

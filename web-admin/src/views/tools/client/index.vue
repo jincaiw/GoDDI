@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Link as TLink, MessagePlugin } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import {
   createDNSRecord,
   executeDNSQuery,
@@ -32,7 +32,7 @@ const importFormRef = ref<FormInstanceFunctions | null>(null);
 const zoneOptions = ref<Array<{ label: string; value: string }>>([]);
 const importForm = reactive({ zone_id: '', name: '', type: 'A', value: '', ttl: 3600 });
 
-const importRules = computed(() => ({
+const importRules = computed<FormRules>(() => ({
   zone_id: [{ required: true, message: t('dns.zones.title') + t('common.required'), type: 'error' }],
   name: [{ required: true, message: t('dns.records.recordName') + t('common.required'), type: 'error' }],
   value: [{ required: true, message: t('dns.records.recordValue') + t('common.required'), type: 'error' }]

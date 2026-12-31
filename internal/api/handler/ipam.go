@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jincaiw/GoDDI/internal/api/response"
@@ -17,6 +19,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/ipam"
 	"github.com/jincaiw/GoDDI/internal/ipam/address"
+	"github.com/jincaiw/GoDDI/internal/ipam/lifecycle"
 	"github.com/jincaiw/GoDDI/internal/ipam/space"
 	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 	"github.com/jincaiw/GoDDI/internal/rbac"
@@ -100,6 +103,17 @@ func respondIPAMError(w http.ResponseWriter, r *http.Request, err error, fallbac
 	}
 }
 
+// An omitted filter keeps the managers' active-only default. "all" is a
+// list selector, never a state that can be written to either resource.
+func ipamLifecycleFilter(w http.ResponseWriter, query url.Values) (string, bool) {
+	state := query.Get("lifecycle_state")
+	if len(query["lifecycle_state"]) > 1 || (state != "" && state != "all" && !lifecycle.Valid(state)) {
+		response.BadRequest(w, "lifecycle_state must be active, retired or all")
+		return "", false
+	}
+	return state, true
+}
+
 // --- Space Handlers ---
 
 // ListIPAMSpaces lists IPAM spaces with pagination.
@@ -109,12 +123,18 @@ func ListIPAMSpaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	query := r.URL.Query()
+	state, ok := ipamLifecycleFilter(w, query)
+	if !ok {
+		return
+	}
 	page, pageSize := response.ParsePagination(r)
 
 	filter := space.SpaceFilter{
-		Name:     r.URL.Query().Get("name"),
-		Page:     page,
-		PageSize: pageSize,
+		LifecycleState: state,
+		Name:           query.Get("name"),
+		Page:           page,
+		PageSize:       pageSize,
 	}
 
 	spaces, total, err := IPAMServices.SpaceMgr.ListSpaces(filter)
@@ -289,17 +309,23 @@ func ListIPAMSubnets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	query := r.URL.Query()
+	state, ok := ipamLifecycleFilter(w, query)
+	if !ok {
+		return
+	}
 	page, pageSize := response.ParsePagination(r)
 
 	filter := subnet.SubnetFilter{
-		SpaceID:  r.URL.Query().Get("space_id"),
-		Name:     r.URL.Query().Get("name"),
-		CIDR:     r.URL.Query().Get("cidr"),
-		Location: r.URL.Query().Get("location"),
-		Page:     page,
-		PageSize: pageSize,
+		LifecycleState: state,
+		SpaceID:        query.Get("space_id"),
+		Name:           query.Get("name"),
+		CIDR:           query.Get("cidr"),
+		Location:       query.Get("location"),
+		Page:           page,
+		PageSize:       pageSize,
 	}
-	if vlanStr := r.URL.Query().Get("vlan_id"); vlanStr != "" {
+	if vlanStr := query.Get("vlan_id"); vlanStr != "" {
 		if v, err := strconv.Atoi(vlanStr); err == nil {
 			filter.VLANID = &v
 		}
@@ -919,13 +945,12 @@ type addressViewAccessKey struct{}
 func WithIPAMAddressViewPermissions(rbacMgr *rbac.RBACManager) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			userID := rbac.GetUserID(r.Context())
 			access := ipam.AddressViewAccess{}
 			for _, resource := range []string{"dns", "dhcp"} {
 				if token := rbac.GetAPIToken(r.Context()); token != nil && !auth.TokenScopeAllows(token.Scope, resource, "read") {
 					continue
 				}
-				allowed, err := rbacMgr.CheckPermission(userID, resource, "read")
+				allowed, err := rbacMgr.RequestPermission(r, resource, "read")
 				if err != nil {
 					response.InternalErrorWithLog(w, "权限检查失败", err)
 					return
@@ -1322,4 +1347,62 @@ func ExportIPAMData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.BadRequest(w, "不支持的导出类型或格式")
+}
+
+// IPAMAddressEvents requires both IPAM and DHCP read permission.
+func IPAMAddressEvents(w http.ResponseWriter, r *http.Request) {
+	if IPAMServices == nil || IPAMServices.Linkage == nil || IPAMServices.AddressMgr == nil {
+		response.InternalError(w, "IPAM unavailable")
+		return
+	}
+	q := r.URL.Query()
+	at, err := time.Parse(time.RFC3339Nano, q.Get("at"))
+	space, ip := q.Get("space_id"), q.Get("ip")
+	if err != nil || space == "" || ip == "" || at.After(time.Now().Add(time.Minute)) {
+		response.BadRequest(w, "expected space_id, ip and a past RFC3339 timestamp")
+		return
+	}
+	addr, err := IPAMServices.AddressMgr.GetAddressBySpaceIP(space, ip)
+	if err != nil || addr == nil {
+		response.BadRequest(w, "address not found in this space")
+		return
+	}
+	records, err := IPAMServices.Linkage.AddressEvents(r.Context(), space, ip, at)
+	if err != nil {
+		response.InternalErrorWithLog(w, "cannot read address history", err)
+		return
+	}
+	plan, err := IPAMServices.Linkage.PlanAt(r.Context(), space, addr.IPAddress, at)
+	if err != nil {
+		response.InternalErrorWithLog(w, "cannot read address plan", err)
+		return
+	}
+	access, _ := r.Context().Value(addressViewAccessKey{}).(ipam.AddressViewAccess)
+	var publications []ipam.PublicationChange
+	if access.DNS && DNSServices != nil && DNSServices.DB != nil {
+		candidates, err := IPAMServices.Linkage.PublicationChanges(r.Context(), addr.IPAddress, at)
+		if err != nil {
+			response.InternalErrorWithLog(w, "cannot read DNS history", err)
+			return
+		}
+		publications = make([]ipam.PublicationChange, 0)
+		zm := getZoneManager()
+		zones := map[string]bool{}
+		for _, candidate := range candidates {
+			allowed, checked := zones[candidate.ZoneID]
+			if !checked {
+				allowed, err = zm.ZonePermissionAllows(candidate.ZoneID, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "view")
+				if err != nil {
+					response.InternalErrorWithLog(w, "cannot check zone access", err)
+					return
+				}
+				zones[candidate.ZoneID] = allowed
+			}
+			if allowed {
+				publications = append(publications, candidate)
+			}
+		}
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	response.OK(w, map[string]any{"at": at.UTC(), "plan": plan, "publications": publications, "events": records[:min(len(records), 50)], "truncated": len(records) > 50})
 }

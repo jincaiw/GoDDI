@@ -1,4 +1,4 @@
-import { getList, getRaw, post, del } from './client'
+import { get, getList, getRaw, post, del } from './client'
 
 export interface Backup {
   id: string
@@ -38,3 +38,31 @@ export async function downloadBackup(id: string) {
   const fileName = encodedName ? decodeURIComponent(encodedName) : `goddi-backup-${id}.json`
   return { blob: response.data as Blob, fileName }
 }
+
+export interface BackupDrill {
+  id: string
+  started: string
+  status: 'passed' | 'failed'
+  gaps: string[]
+  duration_ms: number
+}
+
+export interface BackupCoverage {
+  version: string
+  type: string
+  digest: string
+  checksum: 'verified' | 'unknown' | 'mismatch'
+  included: string[]
+  excluded: string[]
+  last?: BackupDrill
+}
+
+export interface HostCheck {
+  operation: 'pair' | 'takeover' | 'recovery' | 'restore' | 'upgrade' | 'notification'
+  missing: string[]
+  last?: { at: string; stage: string; status: string; reference: string; job?: string; http: number }
+}
+
+export const inspectBackup = (id: string) => get<BackupCoverage>(`/system/backups/${id}/coverage`)
+export const rehearseBackup = (id: string, digest: string) => post<BackupDrill>(`/system/backups/${id}/rehearse`, { digest })
+export const hostReadiness = () => get<HostCheck[]>('/ddi/host-readiness')

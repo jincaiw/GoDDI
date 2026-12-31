@@ -2,6 +2,8 @@ package handler
 
 import (
 	"database/sql"
+	"github.com/jincaiw/GoDDI/internal/auth"
+	"github.com/jincaiw/GoDDI/internal/rbac"
 	"net/http"
 	"sync"
 
@@ -38,12 +40,46 @@ func InitSystemServices(svc *SystemServiceContainer) {
 // --- Dashboard Handlers ---
 
 // GetDashboard handles GET /api/v1/dashboard
-func GetDashboard(w http.ResponseWriter, r *http.Request) {
-	if SystemServices == nil || SystemServices.DB == nil {
-		response.InternalError(w, "系统服务未初始化")
-		return
-	}
+func GetDashboard(mgr *rbac.RBACManager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if SystemServices == nil || SystemServices.DB == nil {
+			response.InternalError(w, "系统服务未初始化")
+			return
+		}
 
-	handler := metrics.DashboardDataHandler(SystemServices.DB, SystemServices.Version)
-	handler(w, r)
+		access := metrics.DashboardAccess{IPAM: CanRead(r, mgr, "ipam")}
+		if CanRead(r, mgr, "dhcp") && DHCPServices != nil && DHCPServices.LeaseMgr != nil {
+			access.LowestFree = func() (*metrics.PoolHeadroom, error) {
+				usage, err := DHCPServices.LeaseMgr.ScopeUtilization()
+				if err != nil {
+					return nil, err
+				}
+				var low *metrics.PoolHeadroom
+				for _, u := range usage {
+					n := max(0, u.Pool-u.Held)
+					if u.Pool > 0 && (low == nil || n < low.Available) {
+						low = &metrics.PoolHeadroom{ID: u.Scope, Name: u.Name, Total: u.Pool, Available: n}
+					}
+				}
+				return low, nil
+			}
+			access.CountActive = func() (int64, error) {
+				return DHCPServices.LeaseMgr.CountActive("")
+			}
+		}
+		metrics.DashboardDataHandler(SystemServices.DB, SystemServices.Version, access)(w, r)
+	}
+}
+
+// CanRead honors both token scope and the current role. Optional parts of
+// combined read models must never exceed access to the underlying resource.
+func CanRead(r *http.Request, mgr *rbac.RBACManager, resource string) bool {
+	if mgr == nil {
+		return false
+	}
+	if t := rbac.GetAPIToken(r.Context()); t != nil && !auth.TokenScopeAllows(t.Scope, resource, "read") {
+		return false
+	}
+	allowed, err := mgr.RequestPermission(r, resource, "read")
+	return err == nil && allowed
 }

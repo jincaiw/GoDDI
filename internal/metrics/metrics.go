@@ -125,6 +125,17 @@ var (
 		Help: "Number of distinct addresses unavailable to the DHCP allocator in each scope (active/offered/conflict leases and enabled reservations).",
 	}, []string{"scope"})
 
+	// Keep goddi_dhcp_leases_active as the historical occupied count for existing dashboards.
+	DHCPActiveBindings = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "goddi_dhcp_active_bindings", Help: "Active DHCP bindings per enabled scope.",
+	}, []string{"scope"})
+	DHCPAvailableAddresses = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "goddi_dhcp_available_addresses", Help: "Remaining addresses in the dynamic allocation range.",
+	}, []string{"scope"})
+
+	DHCPPoolIncident = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "goddi_dhcp_pool_incident", Help: "Low-free-address incident confirmed by the serving plane. Remains 1 through failed samples.",
+	}, []string{"scope"})
 	DHCPScopeUsageRatio = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "goddi_dhcp_scope_usage_ratio",
 		Help: "DHCP scope address usage ratio (0.0-1.0).",
@@ -542,7 +553,9 @@ type DHCPScopeSample struct {
 	// Scope is the scope identifier, used as the label.
 	Scope string
 	// Held is the number of addresses the pool cannot hand out.
-	Held int
+	Held   int
+	Active int
+	Pool   int
 	// Ratio is Held over the pool size.
 	Ratio float64
 }
@@ -886,6 +899,9 @@ func InitMetrics() {
 			UpstreamConsecutiveFailures,
 			DHCPLeasesActive,
 			DHCPScopeUsageRatio,
+			DHCPAvailableAddresses,
+			DHCPPoolIncident,
+			DHCPActiveBindings,
 			DHCPScopeUtilizationScrapeError,
 			DHCPScopeUtilizationLastSuccessTimestampSeconds,
 			SecondaryZoneSyncFailures,
@@ -1046,6 +1062,12 @@ func sampleProviders() {
 				current[s.Scope] = struct{}{}
 				DHCPLeasesActive.WithLabelValues(s.Scope).Set(float64(s.Held))
 				DHCPScopeUsageRatio.WithLabelValues(s.Scope).Set(s.Ratio)
+				DHCPActiveBindings.WithLabelValues(s.Scope).Set(float64(s.Active))
+				if s.Pool > 0 {
+					DHCPAvailableAddresses.WithLabelValues(s.Scope).Set(float64(max(0, s.Pool-s.Held)))
+				} else {
+					DHCPAvailableAddresses.DeleteLabelValues(s.Scope)
+				}
 			}
 			for scope := range dhcpScopeLabels {
 				if _, ok := current[scope]; ok {
@@ -1053,6 +1075,8 @@ func sampleProviders() {
 				}
 				DHCPLeasesActive.DeleteLabelValues(scope)
 				DHCPScopeUsageRatio.DeleteLabelValues(scope)
+				DHCPAvailableAddresses.DeleteLabelValues(scope)
+				DHCPActiveBindings.DeleteLabelValues(scope)
 			}
 			dhcpScopeLabels = current
 		}

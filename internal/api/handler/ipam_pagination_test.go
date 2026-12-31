@@ -12,12 +12,14 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/jincaiw/GoDDI/internal/ipam/space"
+	"github.com/jincaiw/GoDDI/internal/ipam/subnet"
 )
 
 func spacePage(t *testing.T, page, pageSize string) (names []string, total int, pages int) {
@@ -105,5 +107,83 @@ func TestListSpacesPageTwoShowsTheNextRowsNotAReSlice(t *testing.T) {
 	page3, _, _ := spacePage(t, "3", "10")
 	if len(page3) != 0 {
 		t.Fatalf("page 3 has %d rows, want none", len(page3))
+	}
+}
+
+func TestIPAMListLifecycleFilters(t *testing.T) {
+	db := newControlPlaneTestDB(t)
+	t.Cleanup(func() { db.Close() })
+	spaces, subnets := space.NewManager(db), subnet.NewManager(db)
+	withIPAMServices(t, &IPAMServiceContainer{DB: db, SpaceMgr: spaces, SubnetMgr: subnets})
+
+	// Retirement renames spaces so the original name can be reused. Match stable IDs.
+	ids := map[string]map[string]string{"spaces": {}, "subnets": {}}
+	for i, name := range []string{"current", "archived"} {
+		parent, err := spaces.CreateSpace(name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sn, err := subnets.CreateSubnet(parent.ID, name, fmt.Sprintf("192.0.2.%d/30", i*4), subnet.SubnetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids["spaces"][name], ids["subnets"][name] = parent.ID, sn.ID
+		if name == "archived" {
+			if err := subnets.RetireSubnet(sn.ID, "operator", "test"); err != nil {
+				t.Fatal(err)
+			}
+			if err := spaces.RetireSpace(parent.ID, "operator", "test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	for path, list := range map[string]http.HandlerFunc{"spaces": ListIPAMSpaces, "subnets": ListIPAMSubnets} {
+		t.Run(path, func(t *testing.T) {
+			active, retired := ids[path]["current"], ids[path]["archived"]
+			for _, tc := range []struct {
+				query string
+				want  map[string]string
+			}{
+				{"", map[string]string{active: "active"}},
+				{"lifecycle_state=active", map[string]string{active: "active"}},
+				{"lifecycle_state=retired", map[string]string{retired: "retired"}},
+				{"lifecycle_state=all", map[string]string{active: "active", retired: "retired"}},
+				{"lifecycle_state=all&name=archived", map[string]string{retired: "retired"}},
+				{"lifecycle_state=retired&name=current", map[string]string{}},
+				{"lifecycle_state=unknown", nil},
+				{"lifecycle_state=all&lifecycle_state=active", nil},
+			} {
+				t.Run(tc.query, func(t *testing.T) {
+					rec := httptest.NewRecorder()
+					list(rec, httptest.NewRequest(http.MethodGet, "/api/v1/ipam/"+path+"?"+tc.query, nil))
+					if tc.want == nil {
+						if rec.Code != http.StatusBadRequest {
+							t.Errorf("ambiguous or invalid lifecycle returned %d, want 400", rec.Code)
+						}
+						return
+					}
+					var page struct {
+						Data []struct {
+							ID    string `json:"id"`
+							State string `json:"lifecycle_state"`
+						} `json:"data"`
+						Meta struct {
+							Total int `json:"total"`
+						} `json:"meta"`
+					}
+					if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil || page.Data == nil {
+						t.Fatalf("unexpected list response %d: %s", rec.Code, rec.Body)
+					}
+					got := make(map[string]string)
+					for _, row := range page.Data {
+						got[row.ID] = row.State
+					}
+					if page.Meta.Total != len(tc.want) || len(page.Data) != len(tc.want) || !maps.Equal(got, tc.want) {
+						t.Errorf("rows %v, total %d, want %v", got, page.Meta.Total, tc.want)
+					}
+				})
+			}
+		})
 	}
 }

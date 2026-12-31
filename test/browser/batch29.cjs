@@ -4,7 +4,7 @@
 // reason, refuses to render an unknown enum as a raw i18n key, survives empty
 // and error reads, fits 1024px and translates on a language switch.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -13,11 +13,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   p.on('pageerror', (e) => errs.push('PAGEERROR: ' + e.message));
   const step = (n, ok, x = '') => console.log(`${ok ? 'PASS' : 'FAIL'} | ${n}${x ? ' | ' + x : ''}`);
 
-  await p.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-  await p.locator('input').nth(0).fill(USER);
-  await p.locator('input').nth(1).fill(PASS);
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await loginSeeded(p);
   step('logged in', !p.url().includes('/login'));
   const token = await p.evaluate(() => sessionStorage.getItem('token'));
   const csrf = await p.evaluate(() => sessionStorage.getItem('csrf_token') || '');
@@ -37,7 +33,8 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   step('UI45 a real job was created', made.status === 202 || made.status === 200, `status=${made.status}`);
 
   await p.goto(BASE + '/settings/jobs', { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1300);
+  const jobRow = p.locator('.t-table tbody tr').filter({ hasText: /[0-9a-f]{8}-[0-9a-f]{4}/ }).first();
+  await jobRow.waitFor({ state: 'visible' });
   const body = await p.locator('body').innerText();
   step('UI45 page lists recorded jobs', (await p.locator('.t-table tbody tr').count()) > 0, body.slice(0, 200).replace(/\n/g, '|'));
   step('UI45 lifecycle and commit state shown separately',
@@ -64,7 +61,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   }));
   await p.reload({ waitUntil: 'networkidle' });
   await responsePromise;
-  await p.waitForTimeout(800);
+  await p.getByText('quarantined', { exact: true }).first().waitFor({ state: 'visible' });
   const unknown = await p.locator('body').innerText();
   step('UI45 unknown enums fall back to raw values',
     /quarantined/.test(unknown) && /half-applied/.test(unknown) &&
@@ -78,7 +75,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     body: '{"items":[],"nextCursor":null}'
   }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.getByText(/暂无任务|No jobs yet/i).first().waitFor({ state: 'visible' });
   const emptyBody = await p.locator('body').innerText();
   step('UI45 empty state renders', /暂无任务|No jobs yet/i.test(emptyBody));
   await p.unroute('**/api/v2/jobs*');
@@ -88,22 +85,20 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}'
   }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.locator('.td-page-alert').first().waitFor();
   const errBody = await p.locator('body').innerText();
   step('UI45 error surfaces', /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0);
   await p.unroute('**/api/v2/jobs*');
 
   await p.setViewportSize({ width: 1024, height: 768 });
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await jobRow.waitFor({ state: 'visible' });
   step('UI45 no overflow at 1024px', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await p.setViewportSize({ width: 1440, height: 900 });
 
   await p.locator('button[aria-label="切换语言"], button[aria-label="Switch Language"]').first().click();
-  await p.waitForTimeout(300);
-  const english = p.getByText('English', { exact: true }).first();
-  if (await english.count()) await english.click();
-  await p.waitForTimeout(900);
+  await p.getByText('English', { exact: true }).first().click();
+  await p.getByRole('heading', { level: 2, name: 'Jobs', exact: true }).waitFor({ state: 'visible' });
   const enBody = await p.locator('body').innerText();
   step('UI45 English renders', /Jobs|Commit state/i.test(enBody) && !/settings\.jobs\./.test(enBody));
 

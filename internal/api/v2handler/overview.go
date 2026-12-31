@@ -1,7 +1,6 @@
 package v2handler
 
 import (
-	"database/sql"
 	"net/http"
 	"strconv"
 	"sync"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
+	"github.com/jincaiw/GoDDI/internal/rbac"
 )
 
 // Cursor is the HA watermark pair the contract requires inside HaStatus.
@@ -92,32 +92,35 @@ func overviewDiskFree(path string) *string {
 	return &v
 }
 
-// overviewActiveLeases counts the leases this node currently holds. A build
-// with no lease store reports null, not zero: "no store" and "no leases" are
-// different facts and an operator reading the dashboard must see which one.
-func overviewActiveLeases(db *sql.DB) *string {
-	if db == nil {
+// overviewActiveLeases leaves the field null if the local lease reader
+// cannot establish a count. A control replica is not a live observation.
+func overviewActiveLeases(svc *handler.DHCPServiceContainer) *string {
+	if svc == nil || svc.LeasesAreReplica || svc.LeaseMgr == nil {
 		return nil
 	}
-	var n int64
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'`).Scan(&n); err != nil {
+	n, err := svc.LeaseMgr.CountActive("")
+	if err != nil {
 		return nil
 	}
 	v := strconv.FormatInt(n, 10)
 	return &v
 }
 
-// GetOverview handles GET /api/v2/overview.
-//
-// Every field is either observed here or reported as null. The build has no
-// DNS query-rate meter, so dnsQps is null rather than a fabricated 0; the
-// data-plane readiness comes from the same source /ready uses.
-func GetOverview(w http.ResponseWriter, r *http.Request) {
-	var leaseDB *sql.DB
-	if handler.DNSServices != nil {
-		leaseDB = handler.DNSServices.DB
+// GetOverview handles GET /api/v2/overview. Settings access alone does not
+// grant visibility into DHCP bindings.
+func GetOverview(mgr *rbac.RBACManager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		getOverview(w, r, handler.CanRead(r, mgr, "dhcp"))
 	}
+}
+
+func getOverview(w http.ResponseWriter, r *http.Request, readLeases bool) {
+	var leases *string
+	svc := handler.DHCPServices
+	if readLeases {
+		leases = overviewActiveLeases(svc)
+	}
+	listening := svc != nil && !svc.LeasesAreReplica && svc.IPv4Listening != nil && svc.IPv4Listening.Load()
 
 	overviewHAMu.RLock()
 	provider := overviewHAProvider
@@ -127,7 +130,7 @@ func GetOverview(w http.ResponseWriter, r *http.Request) {
 		Role: "solo", State: "healthy", Epoch: "0",
 		Local:      Cursor{LeaseSeq: "0", FactsSeq: "0", LeaseHash: emptySHA256, FactsHash: emptySHA256},
 		Peer:       nil,
-		CanBind:    true,
+		CanBind:    listening,
 		ObservedAt: time.Now().UTC().Format(time.RFC3339),
 		OwnerProof: "unknown", FenceState: "not_required", ConfigState: "unknown",
 	}
@@ -141,14 +144,14 @@ func GetOverview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dnsReady := false
-	if handler.DNSServices != nil && handler.DNSServices.DB != nil {
-		dnsReady = true
+	if dns := handler.DNSServices; dns != nil && dns.DNSServer != nil {
+		dnsReady = dns.DNSServer.IsRunning()
 	}
 	overview := Overview{
 		DNSReady:      dnsReady,
-		DHCPCanBind:   ha.CanBind,
+		DHCPCanBind:   listening && ha.CanBind,
 		DNSQPS:        nil,
-		ActiveLeases:  overviewActiveLeases(leaseDB),
+		ActiveLeases:  leases,
 		DiskFreeBytes: overviewDiskFree("."),
 		HA:            ha,
 	}

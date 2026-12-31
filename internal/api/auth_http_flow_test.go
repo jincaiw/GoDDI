@@ -991,6 +991,16 @@ func TestAPITokenRevocationKillsTheTokenImmediately(t *testing.T) {
 		t.Fatalf("DELETE token = %d, want 200: %s", st, body)
 	}
 
+	// The console re-reads the list after removing the last entry. A null
+	// value or a missing data field is not a list.
+	st, body = adminCall(http.MethodGet, "/api/v1/tokens", nil)
+	var listed struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &listed); err != nil || st != http.StatusOK || listed.Data == nil || len(listed.Data) != 0 {
+		t.Fatalf("GET /tokens after revocation: HTTP %d, expected an empty array, err=%v", st, err)
+	}
+
 	// The revoked token is dead immediately.
 	if st, _ := getJSON(t, srv.URL+"/api/v1/dns/zones", created.Data.Token); st != http.StatusUnauthorized {
 		t.Fatalf("revoked token GET /dns/zones = %d, want 401", st)

@@ -3,7 +3,7 @@ import { namedDeleteBody } from '@/utils/confirm';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, MessagePlugin, Switch as TSwitch, Tag as TTag, Link as TLink } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import { usePermission } from '@/composables/usePermission';
 import {
@@ -41,7 +41,7 @@ function actionLabel(value: string): string {
   return out === key ? value : out;
 }
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   source_cidr: [{ required: true, message: t('dns.security.sourceCidr') + t('common.required'), type: 'error' }]
 }));

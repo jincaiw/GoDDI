@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import ToolDrawer from '@/components/ToolDrawer.vue';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
+import { formatAPITime } from '@/utils/datetime';
+import { dhcpLeaseStatusLabel } from '@/composables/useDhcpStatusLabels';
+import AddressEvidence from '@/components/ipam/AddressEvidence.vue';
 import SectionTitle from '@/components/ipam/SectionTitle.vue';
 import { ipamStatusLabel, ipamStatusTheme } from '@/composables/useIpamLifecycle';
 import {
@@ -35,9 +39,29 @@ const loadFailed = ref('');
 const title = computed(() => (props.ip ? `${t('ipam.detail.title')} · ${props.ip}` : t('ipam.detail.title')));
 
 
+const conflicts:Record<string,string> = {
+  'status is conflict: two parties claim this address': 'ddi.conflictIP',
+  'a client reported this address was already in use by another device': 'ddi.conflictClient',
+  'address is allocated to DHCP but no lease holds it': 'ddi.conflictNoLease',
+  'last DHCP observation says in use but no lease remains': 'ddi.conflictNoLease',
+  'address is available but a DHCP reservation claims it': 'ddi.conflictReserve',
+  'address is configured static but a DHCP lease holds it': 'ddi.conflictHold',
+  'allocated address has no DNS name': 'ddi.noPublished',
+  'DHCP allocation has a DNS name but no live lease': 'ddi.conflictDNS'
+};
+function conflictLabel(text: string) {
+  if (conflicts[text]) return t(conflicts[text]);
+  if (text.startsWith('reservation is for ')) return t('ddi.conflictMAC')+' · '+text.split(' ')[3]+' / '+text.split(' ').pop();
+  if (text.includes('DHCP leases hold')) return t('ddi.conflictMulti')+' · '+text.split('(').pop()?.replace(/\)$/,'');
+  if (text.includes('but DHCP is holding')) return t('ddi.conflictHold');
+  if (text.includes('but DHCP scope')) return t('ddi.conflictPool')+' · '+text.split('"')[1];
+  return text;
+}
+const actions: Record<string,string> = { transition:'ddi.transition', allocate:'ddi.assign', observe:'ddi.observation',metadata:'ddi.metadata' };
 function historyTitle(entry: AddressHistoryEntry) {
-  if (entry.old_status && entry.new_status) return `${entry.action}: ${ipamStatusLabel(t, entry.old_status)} → ${ipamStatusLabel(t, entry.new_status)}`;
-  return entry.new_status ? `${entry.action}: ${ipamStatusLabel(t, entry.new_status)}` : entry.action;
+  const action = actions[entry.action] ? t(actions[entry.action]) : entry.action;
+  if (entry.old_status && entry.new_status) return `${action}: ${ipamStatusLabel(t, entry.old_status)} → ${ipamStatusLabel(t, entry.new_status)}`;
+  return entry.new_status ? `${action}: ${ipamStatusLabel(t, entry.new_status)}` : action;
 }
 
 const dnsColumns = computed<PrimaryTableCol[]>(() => [
@@ -105,9 +129,9 @@ const leaseColumns = computed<PrimaryTableCol[]>(() => [
     colKey: 'status',
     title: t('common.status'),
     width: 110,
-    cell: (h, { row }) => h(TTag, { size: 'small', variant: 'light' }, () => ipamStatusLabel(t, String((row as LeaseSummary).status)))
+    cell: (h, { row }) => h(TTag, { size: 'small', variant: 'light' }, () => dhcpLeaseStatusLabel(t, String((row as LeaseSummary).status)))
   },
-  { colKey: 'lease_end', title: t('ipam.detail.leaseEnd'), width: 180 }
+  { colKey: 'lease_end', title: t('ipam.detail.leaseEnd'), width: 180, cell:(_h,{row})=>formatAPITime((row as LeaseSummary).lease_end) }
 ]);
 
 const reservationColumns = computed<PrimaryTableCol[]>(() => [
@@ -128,27 +152,32 @@ const reservationColumns = computed<PrimaryTableCol[]>(() => [
   }
 ]);
 
+let sequence=0;
 async function load() {
+  const current=++sequence;
   if (!props.spaceId || !props.ip) return;
   loading.value = true;
   loadFailed.value = '';
   try {
-    view.value = await getIPAMAddressView(props.spaceId, props.ip);
+    const result=await getIPAMAddressView(props.spaceId,props.ip);
+    if (current===sequence) view.value=result;
   } catch (err: unknown) {
+    if(current!==sequence) return;
     // Keep the failure in the body: a blank drawer looks like an address with
     // nothing attached, which is a different answer.
     view.value = null;
     loadFailed.value = err instanceof Error ? err.message : t('common.failed');
   } finally {
-    loading.value = false;
+    if(current===sequence) loading.value = false;
   }
 }
 
 watch(
   () => [show.value, props.spaceId, props.ip] as const,
   ([visible]) => {
+    sequence++;
+    view.value=null;
     if (visible) {
-      view.value = null;
       void load();
     }
   },
@@ -157,7 +186,7 @@ watch(
 </script>
 
 <template>
-  <TDrawer v-model:visible="show" :header="title" size="700px" placement="right" :footer="false">
+  <ToolDrawer v-model:visible="show" :header="title" size="min(700px, 100vw)">
     <TLoading :loading="loading" size="small">
       <template v-if="view">
         <TAlert
@@ -169,7 +198,7 @@ watch(
         <!-- The four subsystems can disagree about one address; report it. -->
         <TAlert v-if="view.conflicts.length > 0" theme="warning" :title="t('ipam.detail.conflicts')" class="mb-4">
           <ul class="conflict-list">
-            <li v-for="(conflict, index) in view.conflicts" :key="index">{{ conflict }}</li>
+            <li v-for="(conflict, index) in view.conflicts" :key="index">{{ conflictLabel(conflict) }}</li>
           </ul>
         </TAlert>
 
@@ -191,12 +220,14 @@ watch(
           <TDescriptionsItem :label="t('ipam.addresses.owner')">{{ view.address.owner || '—' }}</TDescriptionsItem>
           <TDescriptionsItem :label="t('ipam.addresses.device')">{{ view.address.device || '—' }}</TDescriptionsItem>
           <TDescriptionsItem :label="t('ipam.addresses.location')">{{ view.address.location || '—' }}</TDescriptionsItem>
-          <TDescriptionsItem :label="t('ipam.detail.lastSeen')">{{ view.address.last_seen || '—' }}</TDescriptionsItem>
+          <TDescriptionsItem :label="t('ipam.detail.lastSeen')">{{ formatAPITime(view.address.last_seen, '—') }}</TDescriptionsItem>
           <TDescriptionsItem :label="t('common.description')" :span="2">
             {{ view.address.description || '—' }}
           </TDescriptionsItem>
         </TDescriptions>
 
+        <TAlert v-if="view.access.dns || view.access.dhcp" :theme="view.shared_ip?'warning':'info'" :message="t(view.shared_ip?'ddi.shared':'ddi.related')" />
+        <AddressEvidence :space-id="spaceId" :ip="ip" :dns="view.access.dns" :dhcp="view.access.dhcp" />
         <template v-if="view.access.dns">
           <SectionTitle :text="t('ipam.detail.dnsRecords')" :count="view.dns_records.length" />
           <TEmpty v-if="view.dns_records.length === 0" size="small" class="section-empty" :description="t('ipam.detail.dnsRecordsEmpty')" />
@@ -244,7 +275,7 @@ watch(
           <TTimelineItem
             v-for="(entry, index) in view.history"
             :key="index"
-            :label="entry.created_at"
+            :label="formatAPITime(entry.created_at)"
           >
             <div class="history-title">{{ historyTitle(entry) }}</div>
             <div v-if="entry.changed_by" class="history-meta">{{ t('ipam.detail.changedBy') }}: {{ entry.changed_by }}</div>
@@ -261,7 +292,7 @@ watch(
       </TAlert>
       <TEmpty v-else-if="!loading" :description="t('ipam.detail.nothingToShow')" />
     </TLoading>
-  </TDrawer>
+  </ToolDrawer>
 </template>
 
 <style scoped>

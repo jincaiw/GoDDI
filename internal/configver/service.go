@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jincaiw/GoDDI/internal/dns/zone"
 )
 
 // ErrResourceNotFound means the resource named by a publish does not exist.
@@ -422,8 +423,28 @@ func (s *Service) Current(rt ResourceType, id string) (*Revision, error) {
 	return s.GetByNumber(rt, id, n)
 }
 
+// Visibility constrains zone-backed revisions and release receipts. Internal
+// jobs use the zero value. API callers supply either NoDNS or a live viewer.
+type Visibility struct {
+	NoDNS  bool
+	Viewer *zone.Subject
+}
+
+func (v Visibility) predicate(modify bool) (string, []any) {
+	const other = "resource_type NOT IN ('dns_zone','dns_records')"
+	if v.NoDNS {
+		return other, nil
+	}
+	if v.Viewer == nil {
+		return "", nil
+	}
+	p, args := v.Viewer.RevisionViewPredicate(modify)
+	return "(" + other + " OR " + p + ")", args
+}
+
 // ListFilter narrows a revision listing.
 type ListFilter struct {
+	Visibility   Visibility
 	ResourceType ResourceType
 	ResourceID   string
 	Status       Status
@@ -436,6 +457,10 @@ func (s *Service) List(f ListFilter) ([]Revision, int64, error) {
 	var where []string
 	var args []any
 
+	if q, params := f.Visibility.predicate(false); q != "" {
+		where = append(where, q)
+		args = append(args, params...)
+	}
 	if f.ResourceType != "" {
 		where = append(where, "resource_type = ?")
 		args = append(args, f.ResourceType)

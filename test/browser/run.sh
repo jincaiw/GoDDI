@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the 24 browser/static regression suites against an already-running isolated
+# Run the browser/static regression suites against an already-running isolated
 # GoDDI server. Never point this at production: the suites create and delete
 # test rows in the configured database.
 #
@@ -29,15 +29,14 @@ if [ "${GODDI_SKIP_RESET:-0}" != "1" ]; then
   fi
 fi
 
-suites="${GODDI_SUITES:-docs contracts i18n theme h2-report-ref keyboard route-audit batch16 batch17 batch18 batch19 batch20 batch21 batch22 batch23 batch24 batch25 batch26 batch27 batch28 batch29 batch30 batch31 batch32 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy}"
+suites="${GODDI_SUITES:-docs contracts i18n theme h2-report-ref keyboard route-audit batch16 batch17 batch18 batch19 batch20 batch21 batch22 batch23 batch24 batch25 batch26 batch27 batch28 batch29 batch30 batch31 batch32 smoke batch2 batch3 batch4 batch5 batch6 batch7 batch8 batch9 batch10 batch11 batch12 batch13 batch14 batch15 legacy batch33}"
 
 total=0
 failed=0
 for s in $suites; do
   out=$(node "$s.cjs" 2>&1)
   code=$?
-  n=$(printf '%s\n' "$out" | grep -c 'FAIL')
-  if [ "$code" -ne 0 ] && [ "$n" -eq 0 ]; then n=1; fi
+  read -r _ n _ < <(awk -v exit_code="$code" -f results.awk <<< "$out") || exit 1
   total=$((total + n))
   if [ "$n" -gt 0 ] || [ "$code" -ne 0 ]; then
     failed=1

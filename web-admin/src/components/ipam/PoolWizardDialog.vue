@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MessagePlugin, Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
+import { ipamStatusLabel } from '@/composables/useIpamLifecycle';
 import { usePermission } from '@/composables/usePermission';
 import SectionTitle from '@/components/ipam/SectionTitle.vue';
 import { ApiError } from '@/service/api/goddi/client';
@@ -37,8 +38,18 @@ const loadFailed = ref('');
 /** True when the create was refused because the plan no longer describes disk. */
 const stale = ref(false);
 
-/** A conflicting plan cannot advance in the UI; the API enforces this too. */
-const hasBlockingErrors = computed(() => (plan.value?.conflicts.length ?? 0) > 0);
+// A stale or superseded fingerprint must be reviewed again before confirmation.
+const canReview = computed(
+  () => Boolean(
+    !loading.value &&
+    !stale.value &&
+    draft.value &&
+    plan.value?.fingerprint &&
+    plan.value.subnet_id === props.subnetId &&
+    !plan.value.conflicts?.length
+  )
+);
+let generation = 0;
 
 const routerSourceText = computed(() => {
   switch (plan.value?.router_source) {
@@ -51,12 +62,34 @@ const routerSourceText = computed(() => {
   }
 });
 
-/** The API returns backend-authored prose. Localize the one stable warning
- *  by shape; unknown future warnings stay visible verbatim rather than being
- *  hidden behind a guess. */
+// The review step shows the draft that will actually be sent. Both steps
+// use the same labels, order and small-screen layout for shared fields.
+const scopeDetails = computed(() => {
+  const source = plan.value;
+  if (!source) return [];
+  const proposed = step.value === 'confirm' ? draft.value : null;
+  const fields = [
+    { label: t('ipam.subnets.cidr'), value: proposed?.subnet || source.cidr },
+    { label: t('ipam.pool.range'), value: `${proposed?.start_ip || source.start_ip} – ${proposed?.end_ip || source.end_ip}` },
+    { label: t('ipam.pool.router'), value: (proposed ? proposed.router : source.router) || '—' },
+    proposed
+      ? { label: t('ipam.pool.mask'), value: proposed.subnet_mask || '—' }
+      : { label: t('ipam.pool.routerSource'), value: routerSourceText.value },
+    { label: t('ipam.pool.leaseTime'), value: draft.value?.lease_time ?? '—' },
+    { label: t('ipam.pool.fingerprint'), value: shortFingerprint(source.fingerprint) }
+  ];
+  if (proposed) fields.unshift({ label: t('common.name'), value: name.value || proposed.name || source.subnet_name });
+  return fields;
+});
+
+/** Localize known server warnings. Preserve unrecognized messages. */
 function planMessage(text: string) {
   let m = text.match(/^no address is marked gateway, so the plan proposes (\S+) /);
   if (m) return t('ipam.pool.gatewayConventionWarning', { ip: m[1] });
+  m = text.match(/^the proposed range contains (\d+) address\(es\) /);
+  if (m) return t('ipam.pool.excludedHint', { count: m[1] });
+  m = text.match(/^the gateway (\S+) is inside the proposed range/);
+  if (m) return t('ipam.pool.gatewayRangeWarning', { ip: m[1] });
   m = text.match(/^scope "(.+)" already hands out (\S+)\.\.(\S+), which overlaps the proposed (\S+)\.\.(\S+)$/);
   if (m) {
     return t('ipam.pool.scopeOverlapConflict', {
@@ -81,12 +114,12 @@ function shortFingerprint(value: string) {
 }
 
 const excludedColumns = computed<PrimaryTableCol[]>(() => [
-  { colKey: 'ip', title: t('common.name'), width: 150 },
+  { colKey: 'ip', title: t('ipam.addresses.ip'), width: 150 },
   {
     colKey: 'status',
     title: t('common.status'),
     width: 110,
-    cell: (h, { row }) => h(TTag, { size: 'small', variant: 'light' }, () => String((row as PlanAddress).status))
+    cell: (h, { row }) => h(TTag, { size: 'small', variant: 'light' }, () => ipamStatusLabel(t, (row as PlanAddress).status))
   },
   {
     colKey: 'hostname',
@@ -115,30 +148,31 @@ function reset() {
 
 async function load() {
   if (!props.subnetId) return;
+  const request = ++generation;
   loading.value = true;
   loadFailed.value = '';
   stale.value = false;
   try {
     const result = await getIPAMPoolPlan(props.subnetId);
+    if (request !== generation) return;
     plan.value = result.plan;
     draft.value = result.draft;
     // The draft's name is the subnet's; a poor identifier once two scopes
     // come from the same subnet.
     if (!name.value) name.value = result.draft?.name || result.plan.subnet_name;
   } catch (err: unknown) {
-    // A plan that failed to load must not look like a plan with nothing in it.
+    if (request !== generation) return;
     plan.value = null;
     draft.value = null;
     loadFailed.value = err instanceof Error ? err.message : t('common.failed');
   } finally {
-    loading.value = false;
+    if (request === generation) loading.value = false;
   }
 }
 
 async function create() {
-  if (!perm.canWrite('dhcp') || !plan.value || !draft.value) return;
+  if (creating.value || !canReview.value || !perm.canWrite('dhcp') || !plan.value || !draft.value) return;
   creating.value = true;
-  stale.value = false;
   try {
     await createDHCPScope({
       name: name.value || draft.value.name || plan.value.subnet_name,
@@ -169,7 +203,6 @@ async function create() {
     if (err instanceof ApiError && err.status === 409) {
       stale.value = true;
       step.value = 'plan';
-      void MessagePlugin.warning(t('ipam.pool.stale'));
       return;
     }
     void MessagePlugin.error(err instanceof Error ? err.message : t('common.failed'));
@@ -178,17 +211,30 @@ async function create() {
   }
 }
 
-watch(show, visible => {
-  if (visible) {
-    reset();
-    void load();
-  }
-});
+watch(
+  [show, () => props.subnetId],
+  ([visible]) => {
+    // Closing or changing subnets invalidates any outstanding plan response.
+    generation += 1;
+    if (visible) {
+      reset();
+      void load();
+    }
+  },
+  { immediate: true }
+);
 </script>
 
 <template>
-  <TDialog v-model:visible="show" :header="t('ipam.pool.title')" width="780px" :footer="false">
-    <TAlert v-if="subnetLabel" theme="info" :message="`${t('ipam.subnets.title')}: ${subnetLabel}`" class="mb-4" />
+  <TDialog
+    v-model:visible="show"
+    :header="t('ipam.pool.title')"
+    width="780px"
+    :close-btn="!creating"
+    :close-on-esc-keydown="!creating"
+    :close-on-overlay-click="!creating"
+  >
+    <p v-if="subnetLabel" class="subnet-context">{{ subnetLabel }}</p>
 
     <TLoading :loading="loading" size="small">
       <!-- A plan that could not be read is not an empty plan. -->
@@ -203,11 +249,11 @@ watch(show, visible => {
           class="mb-4"
         />
         <!-- World moved between plan and create; only useful action is look again. -->
-        <TAlert v-if="stale" theme="warning" :title="t('ipam.pool.stale')" :message="t('ipam.pool.staleHint')" class="mb-4" />
+        <TAlert v-if="stale" role="alert" theme="warning" :title="t('ipam.pool.stale')" :message="t('ipam.pool.staleHint')" class="mb-4" />
 
-        <TSteps :current="step === 'plan' ? 1 : 2" size="small" class="mb-4">
-          <TStep :title="t('ipam.pool.stepPlan')" />
-          <TStep :title="t('ipam.pool.stepConfirm')" />
+        <TSteps :current="step" size="small" class="mb-4">
+          <TStepItem value="plan" :title="t('ipam.pool.stepPlan')" />
+          <TStepItem value="confirm" :title="t('ipam.pool.stepConfirm')" />
         </TSteps>
 
         <!-- Step 1: what IPAM says about the pool this subnet would become. -->
@@ -222,28 +268,26 @@ watch(show, visible => {
               <li v-for="(warning, index) in plan.warnings" :key="index">{{ planMessage(warning) }}</li>
             </ul>
           </TAlert>
+        </template>
+        <TAlert v-else theme="info" :message="t('ipam.pool.confirmHint')" class="mb-4" />
 
-          <TDescriptions :column="2" bordered size="small" class="mb-4">
-            <TDescriptionsItem :label="t('ipam.subnets.cidr')" :span="2">{{ plan.cidr }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.range')" :span="2">
-              {{ plan.start_ip }} – {{ plan.end_ip }}
-            </TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.detail.router')">{{ plan.router || '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.routerSource')">{{ routerSourceText }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.leaseTime')">{{ draft?.lease_time ?? '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.fingerprint')">
-              <TTag variant="light">{{ shortFingerprint(plan.fingerprint) }}</TTag>
-            </TDescriptionsItem>
-          </TDescriptions>
+        <dl class="scope-details">
+          <div v-for="field in scopeDetails" :key="field.label">
+            <dt>{{ field.label }}</dt>
+            <dd>{{ field.value }}</dd>
+          </div>
+        </dl>
+
+        <template v-if="step === 'plan'">
+          <TForm label-align="left" label-width="64px">
+            <TFormItem :label="t('common.name')">
+              <TInput v-model="name" :placeholder="draft?.name || plan.subnet_name" />
+            </TFormItem>
+          </TForm>
 
           <SectionTitle :text="t('ipam.pool.excluded')" :count="plan.excluded.length" />
-          <!--
- A DHCP scope has no exclusion list: this is what the allocator
-               will still hand out, not a safety net.
--->
           <p v-if="plan.excluded.length === 0" class="empty">{{ t('ipam.pool.excludedEmpty') }}</p>
           <template v-else>
-            <TAlert theme="warning" :message="t('ipam.pool.excludedHint')" class="mb-2" />
             <TTable
               size="small"
               :columns="excludedColumns"
@@ -254,83 +298,87 @@ watch(show, visible => {
               hover
             />
           </template>
-
-          <TForm label-align="top" class="mt-4">
-            <TFormItem :label="t('common.name')">
-              <TInput v-model="name" :placeholder="draft?.name || plan.subnet_name" />
-            </TFormItem>
-          </TForm>
-        </template>
-
-        <!-- Step 2: the scope itself, which is what gets approved. -->
-        <template v-else>
-          <TAlert theme="info" :message="t('ipam.pool.confirmHint')" class="mb-4" />
-          <TDescriptions :column="2" bordered size="small">
-            <TDescriptionsItem :label="t('common.name')" :span="2">
-              {{ name || draft?.name || plan.subnet_name }}
-            </TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.subnets.cidr')" :span="2">{{ draft?.subnet || plan.cidr }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.range')" :span="2">
-              {{ draft?.start_ip }} – {{ draft?.end_ip }}
-            </TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.mask')">{{ draft?.subnet_mask || '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.detail.router')">{{ draft?.router || '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.leaseTime')">{{ draft?.lease_time ?? '—' }}</TDescriptionsItem>
-            <TDescriptionsItem :label="t('ipam.pool.fingerprint')">
-              <TTag variant="light">{{ shortFingerprint(plan.fingerprint) }}</TTag>
-            </TDescriptionsItem>
-          </TDescriptions>
         </template>
       </template>
     </TLoading>
 
-    <div class="dialog-actions">
-      <TButton v-if="step === 'plan'" variant="outline" @click="close">{{ t('common.cancel') }}</TButton>
-      <TButton v-else variant="outline" :disabled="creating" @click="step = 'plan'">{{ t('ipam.pool.back') }}</TButton>
+    <template #footer>
+      <div class="dialog-actions">
+        <TButton v-if="step === 'plan'" variant="outline" @click="close">{{ t('common.cancel') }}</TButton>
+        <TButton v-else variant="outline" :disabled="creating" @click="step = 'plan'">{{ t('ipam.pool.back') }}</TButton>
 
-      <!-- Re-planning only when there is something to re-plan. -->
-      <TButton v-if="stale || loadFailed" variant="outline" :loading="loading" @click="load()">
-        {{ t('ipam.pool.replan') }}
-      </TButton>
+        <!-- Re-planning only when there is something to re-plan. -->
+        <TButton v-if="stale || loadFailed" variant="outline" :loading="loading" @click="load()">
+          {{ t('ipam.pool.replan') }}
+        </TButton>
 
-      <TButton
-        v-if="step === 'plan'"
-        theme="primary"
-        :disabled="!plan || hasBlockingErrors || !!loadFailed"
-        @click="step = 'confirm'"
-      >
-        {{ t('ipam.pool.next') }}
-      </TButton>
-      <TButton v-else theme="primary" :loading="creating" :disabled="!perm.canWrite('dhcp')" @click="create">
-        {{ t('ipam.pool.create') }}
-      </TButton>
-    </div>
+        <TButton
+          v-if="step === 'plan'"
+          theme="primary"
+          :disabled="!canReview"
+          @click="step = 'confirm'"
+        >
+          {{ t('ipam.pool.next') }}
+        </TButton>
+        <TButton v-else theme="primary" :loading="creating" :disabled="!canReview || !perm.canWrite('dhcp')" @click="create">
+          {{ t('ipam.pool.create') }}
+        </TButton>
+      </div>
+    </template>
   </TDialog>
 </template>
 
 <style scoped>
+.subnet-context {
+  margin: 0 0 16px;
+  color: var(--td-text-color-secondary);
+  font: var(--td-font-body-medium);
+  overflow-wrap: anywhere;
+}
 .mb-4 {
   margin-bottom: 14px;
 }
-.mb-2 {
-  margin-bottom: 10px;
-}
-.mt-4 {
-  margin-top: 18px;
-}
 .empty {
   margin: 0 0 18px;
-  color: var(--td-text-color-placeholder);
+  color: var(--td-text-color-secondary);
   font-size: 13px;
 }
 .list {
   margin: 0;
   padding-left: 18px;
 }
+.scope-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.scope-details dt {
+  color: var(--td-text-color-secondary);
+  font: var(--td-font-body-small);
+}
+.scope-details dd {
+  margin: 2px 0 0;
+  color: var(--td-text-color-primary);
+  font: var(--td-font-body-medium);
+  font-variant-numeric: tabular-nums;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .scope-details {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+  }
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
-  margin-top: 20px;
+  flex-wrap: wrap;
 }
 </style>

@@ -10,7 +10,7 @@ GoDDI 是一套紧凑、自托管的 DDI 管理平台，在同一个 Web 控制�
 - DHCP 地址池、保留地址、选项、租约和活动日志
 - IPAM 地址空间、子网、IP 地址、分配状态和导入导出
 - 用户、角色、用户组、权限、API 令牌、TOTP、会话和审计日志
-- 全量数据备份恢复、系统设置、健康检查和 Prometheus 指标
+- 配置快照、覆盖检查、隔离恢复演练、健康检查和 Prometheus 指标
 - 支持英文、简体中文及响应式布局的 Vue 3 控制台
 - SQLite WAL 模式，适合低运维成本的单节点部署
 
@@ -22,14 +22,26 @@ GoDDI 是一套紧凑、自托管的 DDI 管理平台，在同一个 Web 控制�
 
 ![备份管理](docs/images/backup.png)
 
-## v0.25.1 功能边界
+## v0.29.0 新增功能
 
-GoDDI v0.25.1 是一套基于 SQLite/WAL 的自托管 DDI 平台。管理控制台已按 TDesign Vue Next Starter 主题全面重构，替换此前的 Naive UI 前端，同时保持全部路由、API 调用与业务流程可用；并保留 v0.24.x 的安全与质量更新与受支持的 Alpine 运行镜像。生产能力边界如下：
+[发行文件和校验值](https://github.com/jincaiw/GoDDI/releases/tag/v0.29.0) · [升级说明](CHANGELOG.md#v0290--2026-12-31)
 
-- **已实现**：权威与递归 DNS、DHCP 处理、IPAM、配置版本、备份恢复、监控指标、Web 控制台，以及 DoT/DoH/DoQ 监听器配置。真实 DoT/DoH/DoQ 客户端握手仍需部署环境验证。
-- **实验性/不完整**：DHCP HA 尚未通过 GA 认证；DNSSEC 签名（RRSIG/DNSKEY）与 NSEC/NSEC3 否定证明已实现并测试，完整公网签名链与 DS 管理仍需部署环境验证。
-- **预留 API（`501 Not Implemented`）**：SSO、通用多节点集群协调、应用扩展运行时。
-- **需要部署环境验收（`external-validation-required`）**：真实 secondary 的 IXFR 互操作、多主机 fencing 与网络分区、控制数据库长时间故障恢复、密钥和掉电恢复、Prometheus 告警投递，以及目标硬件容量/稳定性。未完成测量前不承诺 RPO、RTO 或容量指标。
+- 按 IP、名称、MAC 或租约 ID 搜索，选择地址空间后直达对应设备。按时间回看地址归属，并在权限范围内查看 DNS 和 DHCP 依据。
+- 分开查看 IPAM 可分配余量、有效租约和池内占用。将租约转保留前先核对身份和冲突。按范围查看草案影响，预览分支网段时不会下发配置。
+- 为地址、保留或 DNS 记录映射 CSV 列，检查冲突后再确认批次。授权资产观测与地址分配分开记录。
+- 分开查看权威区域签名与本地递归校验状态。预览包含 DNS 区域在内的实际权限。默认使用本地账号，可选的 OIDC 登录需要显式绑定身份并实时核验用户组。
+- 检查快照覆盖范围并在隔离环境演练恢复。配置快照不包含在线租约、主机密钥和其他运行状态。发起受控操作前可检查主机条件。
+
+详见[配置参考](docs/CONFIG-REFERENCE.md)、[当前状态](docs/STATUS.md)和[实测台账](docs/audit/IMPLEMENTATION-STATUS.md)。
+
+### 部署边界
+
+- DHCPv6 IA_NA 和 IA_PD 仅供隔离实验。中继、动态 DNS 和故障切换需分别验证。DHCP HA 和跨主机围栏仍需现场验收。
+- 旧 SSO 管理接口、通用集群管理及应用扩展运行时返回 `501 Not Implemented`。可选 OIDC 登录使用独立入口。
+- 配对、接管、恢复、还原、升级和通知送达需要可信主机服务。请求已受理不能证明执行成功。真实通知回执、外部身份源、辅助 DNS 互通、DNSSEC 委派链以及加密 DNS 握手都需现场验证。
+- DoT/DoH/DoQ 监听器支持加密 DNS。使用目标证书完成真实客户端握手前，部署状态为 `external-validation-required`（待外部验证）。
+- IPv4 租约转保留、保留批量导入和地址池草案直接影响检查需要本机 SQLite 租约服务。控制库副本和 WAL 异步投影无法独立确认归属。
+- 恢复时间、恢复点和持续容量需在目标硬件上测量。
 
 内置管理面 TLS 监听器可用但默认关闭；在共享网络上传输凭据前，应启用 TLS 或使用 HTTPS 反向代理。
 
@@ -37,13 +49,29 @@ GoDDI v0.25.1 是一套基于 SQLite/WAL 的自托管 DDI 平台。管理控制�
 
 ### Linux 单文件部署
 
-下载发行版二进制：
+**v0.29.0** · [Linux amd64](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/goddi-v0.29.0-linux-amd64) · [Linux arm64](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/goddi-v0.29.0-linux-arm64) · [SHA-256 校验值](https://github.com/jincaiw/GoDDI/releases/download/v0.29.0/SHA256SUMS-v0.29.0.txt)
+
+以下脚本按当前架构下载，校验通过后再安装。
 
 ```bash
-curl -fL -o goddi \
-  https://github.com/jincaiw/GoDDI/releases/download/v0.25.1/goddi-v0.25.1-linux-amd64
-chmod +x goddi
-sudo install -m 0755 goddi /usr/local/bin/goddi
+(
+  set -eu
+  version=v0.29.0
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) exit 1 ;;
+  esac
+  file="goddi-$version-linux-$arch"
+  base="https://github.com/jincaiw/GoDDI/releases/download/$version"
+  tmp=$(mktemp -d)
+  trap 'rm -f -- "$tmp/$file" "$tmp/SHA256SUMS-$version.txt"; rmdir -- "$tmp"' EXIT
+  cd "$tmp"
+  curl -q -fLO "$base/$file"
+  curl -q -fLO "$base/SHA256SUMS-$version.txt"
+  awk -v f="$file" '$2 == f' "SHA256SUMS-$version.txt" | sha256sum --check --strict
+  sudo install -m 0755 "$file" /usr/local/bin/goddi
+)
 ```
 
 GoDDI 使用 DNS、DHCP 特权端口。快速体验可使用 root 运行；生产环境建议仅授予必要的 Linux capabilities：

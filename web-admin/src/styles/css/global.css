@@ -53,6 +53,12 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* The component defaults can resolve to a serif face on systems without
+   PingFang, YaHei or Arial Regular. Use the console's local font stack. */
+html:root {
+  --td-font-family: var(--app-font-family);
+}
+
 :root.dark {
   --shell-sidebar-bg: var(--td-bg-color-container);
   --shell-header-bg: var(--td-bg-color-container);
@@ -107,8 +113,11 @@ html {
   box-shadow: 0 -1px 0 var(--td-component-stroke, var(--app-border));
 }
 
-.t-drawer {
-  max-width: min(720px, calc(100vw - 32px));
+/* The outer drawer is the full-screen focus and mask layer. Constrain
+   the sliding panel itself, otherwise wide tools lose their leading edge. */
+.t-drawer,
+.t-drawer__content-wrapper {
+  max-width: 100vw;
   max-height: 100vh;
   max-height: calc(var(--app-overlay-height, 100dvh));
 }
@@ -673,11 +682,8 @@ html .t-card__subtitle {
   :root {
     --app-gutter: 12px;
   }
-  .t-dialog,
-  .t-drawer {
-    max-width: calc(100vw - (var(--app-gutter, 16px) * 2));
-  }
   .t-dialog {
+    max-width: calc(100vw - (var(--app-gutter, 16px) * 2));
     max-height: calc(var(--app-overlay-height, 100dvh) - (var(--app-gutter, 16px) * 2));
   }
   .td-page-header .t-card__body {

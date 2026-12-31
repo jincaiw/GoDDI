@@ -2,7 +2,7 @@
 // error handling, real submit, permission gating, narrow viewport and a
 // language switch.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, USER, PASS, shot, launchOpts, submitLogin } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -20,8 +20,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('input').nth(0).fill(name);
     await p.locator('input').nth(1).fill(pass);
-    await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-    await p.waitForTimeout(1600);
+    await submitLogin(p);
     return !p.url().includes('/login');
   };
 
@@ -66,8 +65,8 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
 
   // Error state: a failing read must surface, not render a blank page.
   await p.route('**/api/v1/system/settings*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}' }));
-  await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await p.locator('.t-message').first().waitFor();
   const errBody = await p.locator('body').innerText();
   step('error state surfaces', /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0, errBody.slice(0, 160));
   await p.unroute('**/api/v1/system/settings*');

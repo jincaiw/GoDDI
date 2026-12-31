@@ -5,7 +5,6 @@ import { MessagePlugin, Tag as TTag } from 'tdesign-vue-next';
 import { formatAPITime } from '@/utils/datetime';
 import {
   getClusterNodes,
-  getClusterReplicationStatus,
   getClusterStatus,
   type ClusterHaStatus,
   type ClusterNode,
@@ -25,9 +24,10 @@ defineOptions({ name: 'ClusterStatusPage' });
 
 const { t } = useI18n();
 const status = ref<ClusterHaStatus | null>(null);
-const replication = ref<ClusterHaStatus | null>(null);
-const nodes = ref<ClusterNode[]>([]);
-const loading = ref(false);
+const nodes = ref<ClusterNode[] | null>(null);
+const loadingStatus = ref(false);
+const loadingNodes = ref(false);
+const loading = computed(() => loadingStatus.value || loadingNodes.value);
 const error = ref('');
 
 // An unknown enum value must fall back to the raw value, never a raw i18n key.
@@ -39,25 +39,39 @@ function label(prefix: string, value: string): string {
 
 const isSolo = computed(() => status.value?.role === 'solo');
 
-async function load() {
-  loading.value = true;
+// The status response already contains both cursors. Keep inventory failures
+// independent so the operator can still see the current role and watermarks.
+async function loadStatus() {
+  loadingStatus.value = true;
   error.value = '';
+  status.value = null;
   try {
     status.value = await getClusterStatus();
-    replication.value = await getClusterReplicationStatus();
-    // A failure here must not blank the HA facts above it: the inventory is one
-    // section, not the page. The list stays empty and the section says why.
-    try {
-      nodes.value = (await getClusterNodes()).items;
-    } catch {
-      nodes.value = [];
-    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('common.failed');
     void MessagePlugin.error(error.value);
   } finally {
-    loading.value = false;
+    loadingStatus.value = false;
   }
+}
+
+async function loadNodes() {
+  loadingNodes.value = true;
+  nodes.value = null;
+  try {
+    const { items } = await getClusterNodes();
+    if (Array.isArray(items)) nodes.value = items;
+  } catch {
+    // Only a successful, empty array means there are no registered nodes.
+    nodes.value = null;
+  } finally {
+    loadingNodes.value = false;
+  }
+}
+
+async function load() {
+  if (loading.value) return;
+  await Promise.all([loadStatus(), loadNodes()]);
 }
 
 function peerCursor(role: 'lease' | 'facts') {
@@ -81,7 +95,7 @@ onMounted(load);
 
     <TAlert v-if="error" theme="error" :message="error" class="td-page-alert" />
 
-    <TCard :bordered="false" :loading="loading">
+    <TCard :bordered="false" :loading="loadingStatus">
       <TDescriptions v-if="status" :column="2" bordered size="medium">
         <TDescriptionsItem :label="t('cluster.status.role')">
           <TTag :theme="isSolo ? 'default' : 'success'" variant="light">{{ label('cluster.status.roles', status.role) }}</TTag>
@@ -119,14 +133,21 @@ onMounted(load);
           {{ formatAPITime(status.observedAt) }}
         </TDescriptionsItem>
       </TDescriptions>
-      <TEmpty v-else-if="!loading && !error" :description="t('common.noData')" />
+      <TEmpty v-else-if="!loadingStatus && !error" :description="t('common.noData')" />
     </TCard>
 
-    <TCard :bordered="false">
+    <TCard :bordered="false" :loading="loadingNodes" :aria-busy="loadingNodes">
       <h3 class="td-section-title">{{ t('cluster.nodes.title') }}</h3>
       <p class="td-page-desc">{{ t('cluster.nodes.description') }}</p>
+      <TAlert
+        v-if="!loadingNodes && nodes === null"
+        theme="error"
+        :message="t('cluster.nodes.unavailable')"
+        class="td-page-alert"
+        role="alert"
+      />
       <TTable
-        v-if="nodes.length"
+        v-else-if="nodes?.length"
         row-key="id"
         :data="nodes"
         :columns="[
@@ -141,7 +162,7 @@ onMounted(load);
           {{ row.certificateFingerprint || t('cluster.nodes.noFingerprint') }}
         </template>
       </TTable>
-      <TEmpty v-else :description="t('cluster.nodes.empty')" />
+      <TEmpty v-else-if="nodes?.length === 0" :description="t('cluster.nodes.empty')" />
     </TCard>
 
     <TCard :bordered="false">

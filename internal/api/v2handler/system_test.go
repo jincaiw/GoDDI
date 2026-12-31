@@ -10,7 +10,10 @@ import (
 
 	"github.com/jincaiw/GoDDI/internal/api/handler"
 	"github.com/jincaiw/GoDDI/internal/api/v2handler"
+	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/configdraft"
+	"github.com/jincaiw/GoDDI/internal/dns/dnssecvalidate"
+	dnsserver "github.com/jincaiw/GoDDI/internal/dns/server"
 	"github.com/jincaiw/GoDDI/internal/system"
 )
 
@@ -96,9 +99,7 @@ func TestPresentationMapsLocaleAndUsesTheContractZone(t *testing.T) {
 	}
 }
 
-// The resolver reports the values in effect, and dnssecValidation is false
-// when no zone is signed: claiming true would assert a protection that is not
-// engaged.
+// Missing runtime evidence must never imply active DNSSEC validation.
 func TestResolverReportsTheValuesInEffect(t *testing.T) {
 	store := newZoneServices(t)
 	db := newControlServices(t)
@@ -106,7 +107,7 @@ func TestResolverReportsTheValuesInEffect(t *testing.T) {
 	handler.SystemServices = &handler.SystemServiceContainer{DB: db, SettingsMgr: system.NewManager(db)}
 	t.Cleanup(func() { handler.SystemServices = previous })
 
-	// One unsigned zone: nothing is validated.
+	// A zone with no local runtime evidence.
 	seedZone(t, store, "unsigned.test.", "primary", 300, 1)
 
 	rec := httptest.NewRecorder()
@@ -130,7 +131,7 @@ func TestResolverReportsTheValuesInEffect(t *testing.T) {
 		t.Fatalf("resolver has %d properties, want the 6 declared: %v", len(raw), raw)
 	}
 	if raw["dnssecValidation"] != false {
-		t.Fatalf("dnssecValidation = %v, want false with no signed zone", raw["dnssecValidation"])
+		t.Fatalf("dnssecValidation = %v, want false with no runtime evidence", raw["dnssecValidation"])
 	}
 	if raw["revision"] != "0" {
 		t.Fatalf("revision = %v", raw["revision"])
@@ -318,4 +319,43 @@ func TestGetPresentationReportsThePublishedTimeZone(t *testing.T) {
 	if got := get(); got.TimeZone != "Asia/Shanghai" {
 		t.Fatalf("an invalid stored zone was emitted: %+v", got)
 	}
+}
+
+func TestResolverRuntimeIndependentOfZoneSigning(t *testing.T) {
+	store := newZoneServices(t)
+	id := seedZone(t, store, "test.", "primary", 300, 1)
+	cfg := &config.Config{}
+	cfg.DNS.Recursion.Enabled = true
+	srv := dnsserver.New(cfg, nil, nil, nil, nil, nil, nil)
+	handler.DNSServices.DNSServer = srv
+	if err := srv.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Shutdown(t.Context()) }()
+	check := func(want bool, state string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		v2handler.GetResolver(rec, httptest.NewRequest(http.MethodGet, "/api/v2/dns/resolver", nil))
+		var got struct {
+			Validation bool `json:"dnssecValidation"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Validation != want || rec.Header().Get("X-GoDDI-Resolver-State") != state || rec.Header().Get("X-GoDDI-Observed-At") == "" {
+			t.Fatalf("state=%v body=%s err=%v", rec.Header(), rec.Body.String(), err)
+		}
+	}
+	for _, signed := range []bool{false, true} {
+		if _, err := store.DB.Exec("UPDATE dns_zones SET dnssec_enabled=? WHERE id=?", signed, id); err != nil {
+			t.Fatal(err)
+		}
+		srv.SetTrustAnchors(nil)
+		check(false, "running")
+		srv.SetTrustAnchors([]dnssecvalidate.TrustAnchor{{Zone: "test."}})
+		check(true, "running")
+	}
+	srv.SetRecursionEnabled(false)
+	check(false, "running")
+	if err := srv.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "stopped")
 }

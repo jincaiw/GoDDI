@@ -14,6 +14,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/api/response"
 	"github.com/jincaiw/GoDDI/internal/audit"
 	"github.com/jincaiw/GoDDI/internal/auth"
+	"github.com/jincaiw/GoDDI/internal/federation"
 	"github.com/jincaiw/GoDDI/internal/rbac"
 )
 
@@ -26,6 +27,7 @@ func logAuditError(action string, err error) {
 
 // Handlers holds all dependencies for API handlers.
 type Handlers struct {
+	OIDC      *federation.Service
 	db        *sql.DB
 	jwtMgr    *auth.JWTManager
 	sessMgr   *auth.SessionManager
@@ -181,9 +183,9 @@ func (h *Handlers) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !enabled {
+	if !enabled || !h.LocalAllowed(userID, req.Username) {
 		_ = h.rateLimit.RecordFailedLogin(req.Username, sourceIP)
-		logAuditError("login", h.auditMgr.LogLogin(userID, req.Username, "password", sourceIP, userAgent, false, "用户已禁用"))
+		logAuditError("login", h.auditMgr.LogLogin(userID, req.Username, "password", sourceIP, userAgent, false, "账号停用或未开放本地登录"))
 		// Still perform a verify to keep timing consistent.
 		_, _ = auth.VerifyPassword(passwordHash, req.Password)
 		// Uniform error message: do not distinguish "disabled" from "wrong password".
@@ -279,8 +281,12 @@ func (h *Handlers) Login(w http.ResponseWriter, r *http.Request) {
 		slog.Error("login: update last login failed", "user_id", userID, "error", err)
 	}
 
-	// Audit log
-	logAuditError("login", h.auditMgr.LogLogin(userID, req.Username, "password", sourceIP, userAgent, true, ""))
+	// Record the emergency local path distinctly on federated deployments.
+	reason := ""
+	if h.OIDC != nil {
+		reason = "local recovery login"
+	}
+	logAuditError("login", h.auditMgr.LogLogin(userID, req.Username, "password", sourceIP, userAgent, true, reason))
 
 	// Issue a CSRF token alongside the JWT so browser-style clients can use
 	// it for subsequent mutating requests. The token is derived from the
@@ -304,6 +310,7 @@ func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
 	if token != "" {
 		claims, err := h.jwtMgr.ParseToken(token)
 		if err == nil && claims.SessionID != "" {
+			h.OIDC.Forget(claims.SessionID)
 			_ = h.sessMgr.DeleteSession(claims.SessionID)
 		}
 	}
@@ -666,7 +673,7 @@ func (h *Handlers) DeleteSession(w http.ResponseWriter, r *http.Request) {
 
 	// Check if the current user owns the session or is an admin.
 	if session.UserID != currentUserID {
-		isAdmin, err := h.rbacMgr.CheckPermission(currentUserID, "user", "delete")
+		isAdmin, err := h.rbacMgr.RequestPermission(r, "user", "delete")
 		if err != nil || !isAdmin {
 			response.Forbidden(w, "无权删除此会话")
 			return
@@ -706,23 +713,16 @@ func (h *Handlers) GetCurrentUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get user roles
-	roles, err := h.rbacMgr.GetUserRoles(userID)
-	if err != nil {
-		slog.Error("get_current_user: get user roles failed", "user_id", userID, "error", err)
-		response.InternalError(w, "获取用户角色失败")
-		return
+	access := rbac.CurrentAccess(r.Context())
+	if access == nil {
+		access, err = h.rbacMgr.Resolve(r.Context(), userID, nil, rbac.GetAPIToken(r.Context()))
+		if err != nil {
+			response.InternalError(w, "获取用户权限失败")
+			return
+		}
 	}
-	user["roles"] = roles
-
-	// Get user permissions
-	perms, err := h.rbacMgr.GetUserPermissions(userID)
-	if err != nil {
-		slog.Error("get_current_user: get user permissions failed", "user_id", userID, "error", err)
-		response.InternalError(w, "获取用户权限失败")
-		return
-	}
-	user["permissions"] = perms
+	user["roles"] = access.Roles
+	user["permissions"] = access.Permissions
 
 	response.OK(w, user)
 }
@@ -741,6 +741,10 @@ func (h *Handlers) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if claims.Federated || !h.LocalAllowed(claims.UserID, claims.Username) {
+		response.Unauthorized(w, "Sign in with your identity provider")
+		return
+	}
 	// SEC-05: Validate that the session still exists and has not expired.
 	if claims.SessionID != "" {
 		session, err := h.sessMgr.GetSessionByID(claims.SessionID)

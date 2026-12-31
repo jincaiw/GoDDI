@@ -69,16 +69,7 @@ func ValidateDraft(w http.ResponseWriter, r *http.Request) {
 	// second credential for the same cut.
 	scope := "post-config-validate"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(svc.DB(), boundScope(r, scope), key, digest); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	} else if prior != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Idempotency-Replayed", "true")
-		w.WriteHeader(prior.Status)
-		_, _ = w.Write(prior.Body)
-		return
-	}
+
 	var body validateRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeV2Error(w, http.StatusBadRequest, "a JSON body is required")
@@ -100,6 +91,24 @@ func ValidateDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	draft, err := svc.Get(body.DraftID)
+	if err != nil {
+		writeV2Error(w, http.StatusNotFound, "draft not found")
+		return
+	}
+	if !allowDraft(w, r, draft, "write") {
+		return
+	}
+	if prior, err := findIdempotent(svc.DB(), boundScope(r, scope), key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Idempotency-Replayed", "true")
+		w.WriteHeader(prior.Status)
+		_, _ = w.Write(prior.Body)
+		return
+	}
 	// Validation checks only the cut's identity here; the adapter's own
 	// content rules would be an additional gate. Marking valid means the cut
 	// is well-formed for publication, not that any referenced resource exists.

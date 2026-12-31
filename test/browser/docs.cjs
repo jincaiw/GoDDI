@@ -129,7 +129,40 @@ for (const marker of ['刻意未做的事', '外部阻断', '待独立评审冻�
 // 4. Config documentation parity. Every yaml tag in internal/config must
 // either appear in the sample config.yaml or be explained in
 // docs/CONFIG-REFERENCE.md; and every key in config.yaml must have a matching
-// yaml tag (the loader uses UnmarshalStrict, so a stale sample key breaks
+// yaml tag (the loader uses KnownFields(true), so a stale sample key breaks
 // startup). This keeps the sample config from drifting unnoticed.
 const configDir = path.join(root, 'internal/config');
 const configTags = new Set();
+const envKeys = new Set();
+for (const filename of fs.readdirSync(configDir)) {
+  if (!filename.endsWith('.go') || filename.endsWith('_test.go')) continue;
+  const src = fs.readFileSync(path.join(configDir, filename), 'utf8');
+  for (const match of src.matchAll(/yaml:"([\w-]+)/g)) {
+    if (match[1] !== '-') configTags.add(match[1]);
+  }
+  for (const match of src.matchAll(/(?:setEnv(?:StringSlice|String|Bool|Int)|os\.LookupEnv)\(\s*"(GODDI_[A-Z0-9_]+)"/g)) {
+    envKeys.add(match[1]);
+  }
+}
+const sample = fs.readFileSync(path.join(root, 'config.yaml'), 'utf8');
+const reference = fs.readFileSync(path.join(root, 'docs/CONFIG-REFERENCE.md'), 'utf8');
+const sampleKeys = new Set([...sample.matchAll(/^[ \t]*(?:-[ \t]+)?([\w-]+):/gm)].map(m => m[1]));
+const referenceWords = new Set(reference.match(/[\w-]+/g));
+if (!sampleKeys.size || !configTags.size || !envKeys.size) fail('configuration source scan returned no keys');
+for (const name of sampleKeys) {
+  if (!configTags.has(name)) fail('unrecognized config.yaml key ' + name);
+}
+for (const tag of configTags) {
+  if (!sampleKeys.has(tag) && !referenceWords.has(tag)) fail('undocumented YAML tag ' + tag);
+}
+const envRows = new Set([...reference.matchAll(/^\| `(GODDI_[A-Z0-9_]+)` \|/gm)].map(m => m[1]));
+for (const key of envKeys) {
+  if (!envRows.has(key)) fail('missing environment override ' + key);
+}
+for (const key of envRows) {
+  if (!envKeys.has(key)) fail('obsolete environment override ' + key);
+}
+const stated = reference.match(/^## 6\. 环境变量覆盖全表（(\d+) 项）/m);
+if (!stated || Number(stated[1]) !== envKeys.size) fail('environment table heading should list ' + envKeys.size + ' overrides');
+if (failures) process.exitCode = 1;
+else console.log('PASS | docs | ' + configTags.size + ' YAML tags, ' + envKeys.size + ' environment overrides and all handoff counts');

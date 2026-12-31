@@ -20,6 +20,7 @@ import (
 	"github.com/jincaiw/GoDDI/internal/configdraft"
 	"github.com/jincaiw/GoDDI/internal/configver"
 	"github.com/jincaiw/GoDDI/internal/database"
+	"github.com/jincaiw/GoDDI/internal/federation"
 	"github.com/jincaiw/GoDDI/internal/license"
 	"github.com/jincaiw/GoDDI/internal/metrics"
 	"github.com/jincaiw/GoDDI/internal/rbac"
@@ -53,6 +54,15 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// Create handlers with dependencies.
 	h := handler.NewHandlers(db.DB, cfg.Security.JWTSecret, cfg.Security.EncryptionKey, cfg.Security.LoginRateLimit, cfg.Security.LoginRateWindow)
 
+	// Config validation happens before serving. Fail closed for direct
+	// callers that pass invalid federation policy to NewRouter.
+	provider, providerErr := federation.New(cfg.SSO, nil)
+	if providerErr != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "Invalid identity policy", http.StatusServiceUnavailable)
+		})
+	}
+	h.OIDC = provider
 	// Create RBAC manager for middleware.
 	rbacMgr := rbac.NewRBACManager(db.DB)
 
@@ -126,7 +136,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// whether the token it presented was valid.
 	if cfg.Metrics.Enabled {
 		r.With(middleware.AdminAllowList(cfg.Security.AdminAllowCIDRs)).
-			With(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB)).
+			With(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB), h.CurrentAuthority).
 			Handle(cfg.Metrics.Path, metrics.PrometheusHandler())
 	}
 
@@ -176,13 +186,17 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		// Public routes (no auth required).
 		r.Group(func(r chi.Router) {
 			r.Post("/auth/init", h.InitAdmin)
+			r.Get("/auth/oidc", h.SSOAvailability)
+			r.Get("/auth/oidc/start", h.BeginSSO)
+			r.Get("/auth/oidc/callback", h.SSOCallback)
+			r.Post("/auth/oidc/complete", h.CompleteSSO)
 			r.Post("/auth/login", h.Login)
 			r.Post("/auth/refresh", h.RefreshToken)
 		})
 
 		// Authenticated routes.
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
+			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB), h.CurrentAuthority)
 			r.Use(middleware.CSRFProtection(cfg))
 			r.Use(handler.EnterpriseStaticBodyLimit)
 			// Audit authenticated write operations across every API resource. The
@@ -213,6 +227,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 
 			// Users - with RBAC.
 			r.Route("/users", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "user", "read"), rbac.RequirePermission(rbacMgr, "role", "read"), rbac.RequirePermission(rbacMgr, "role", "write")).Post("/{id}/access-preview", h.PreviewAccess)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/", h.ListUsers)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write")).Post("/", h.CreateUser)
 				r.With(rbac.RequirePermission(rbacMgr, "user", "read")).Get("/{id}", h.GetUser)
@@ -419,10 +434,26 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				})
 			})
 
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/ddi/draft-impact", handler.DraftScopeImpacts)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read")).Get("/ddi/branch-options", handler.BranchOptions)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dns", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/branch-plan", handler.PreviewBranch)
+			r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/dhcp/pool-incidents", handler.PoolIncidents)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/ddi/host-readiness", handler.HostReadiness)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/imports/addresses", handler.MigrateCSV("addresses"))
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/ddi/imports/reservations", handler.MigrateCSV("reservations"))
+			r.With(rbac.RequirePermission(rbacMgr, "dns", "read"), rbac.RequirePermission(rbacMgr, "dns", "write")).Post("/ddi/imports/records", handler.MigrateCSV("records"))
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/ipam/inventory-options", handler.InventoryOptions)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/ddi/imports/assets", handler.MigrateCSV("assets"))
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/ddi/inventory", handler.ReconcileInventory)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "ipam", "write"), rbac.RequirePermission(rbacMgr, "dhcp", "read")).Post("/ddi/inventory/reviews", handler.ReconcileInventory)
+			r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/ipam/ipv6/prefixes", handler.IPv6PrefixPlan)
+			r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/dhcp/v6/bindings", handler.IPv6Bindings)
 			// DHCP Leases.
 			r.Route("/dhcp/leases", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/", handler.ListDHCPLeases)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/{id}", handler.GetDHCPLease)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read")).Get("/{id}/reservation", handler.LeaseReservation)
+				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "write")).Post("/{id}/reservation", handler.LeaseReservation)
 				r.With(rbac.RequirePermission(rbacMgr, "dhcp", "delete")).Delete("/{id}", handler.DeleteDHCPLease)
 			})
 
@@ -494,6 +525,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				// Static segments before "/{id}" so the router does not treat
 				// "view" as an address id.
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), handler.WithIPAMAddressViewPermissions(rbacMgr)).Get("/view", handler.GetIPAMAddressView)
+				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), handler.WithIPAMAddressViewPermissions(rbacMgr)).Get("/history", handler.IPAMAddressEvents)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/{id}", handler.GetIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Put("/{id}", handler.UpdateIPAMAddress)
 				r.With(rbac.RequirePermission(rbacMgr, "ipam", "write")).Post("/{id}/transition", handler.TransitionIPAMAddress)
@@ -521,7 +553,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			// --- Phase 7: Dashboard, Backup, Settings, Tasks ---
 
 			// Dashboard.
-			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/dashboard", handler.GetDashboard)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/dashboard", handler.GetDashboard(rbacMgr))
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/dashboard/top", handler.GetDashboardTop)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/stats", handler.GetStats)
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/stats/top", handler.GetTopStats)
@@ -629,6 +661,8 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			})
 
 			r.Route("/system/backups", func(r chi.Router) {
+				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/{id}/coverage", handler.BackupEvidence)
+				r.With(rbac.RequirePermission(rbacMgr, "backup", "read"), rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/{id}/rehearse", handler.BackupEvidence)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "read")).Get("/", handler.ListBackupsHandler)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/", handler.CreateBackupHandler)
 				r.With(rbac.RequirePermission(rbacMgr, "backup", "write")).Post("/{id}/restore", handler.RestoreBackupHandler)
@@ -691,19 +725,14 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 	// The draft impact view must not invent data-plane counts. Install the
 	// real lease store when this process owns one; otherwise the endpoint
 	// answers 503 instead of claiming there are no leases.
-	if handler.DNSServices != nil && handler.DNSServices.DB != nil {
+	v2handler.SetImpactProvider(nil)
+	if svc := handler.DHCPServices; svc != nil && !svc.LeasesAreReplica && svc.ActiveLeaseDB != nil {
 		v2handler.SetImpactProvider(func() (v2handler.ImpactCounts, error) {
-			var counts v2handler.ImpactCounts
-			err := handler.DNSServices.DB.QueryRow(`SELECT
-				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'active'),
-				(SELECT COUNT(*) FROM resource_hold),
-				(SELECT COUNT(*) FROM dhcp_leases WHERE status = 'conflict')`).
-				Scan(&counts.ActiveLeases, &counts.Held, &counts.Quarantined)
-			return counts, err
+			return v2handler.LeaseImpact(svc.ActiveLeaseDB)
 		})
 	}
 	v2handler.SetSessionDeps(jwtMgr.CSRFKey(), sessMgr)
-	v2handler.SetAuthDeps(v2handler.AuthDeps{
+	v2handler.SetAuthDeps(v2handler.AuthDeps{LocalAllowed: h.LocalAllowed,
 		DB: db.DB, CSRFKey: jwtMgr.CSRFKey(), Sessions: sessMgr,
 		TOTP:       auth.NewTOTPManager(db.DB, "GoDDI", cfg.Security.EncryptionKey),
 		AuditLogin: auditMgr.LogLogin,
@@ -741,7 +770,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		// Reauth and logout need a real subject and session, so they run the
 		// same Authentication and CSRF middleware as the rest of the API.
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
+			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB), h.CurrentAuthority)
 			r.Use(middleware.CSRFProtection(cfg))
 			r.Use(audit.ReadAuditMiddleware(auditMgr))
 			r.Get("/session", v2handler.GetAuthSession)
@@ -765,7 +794,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 		r.Use(handler.EnterpriseStaticProblems)
 		r.Use(middleware.AdminAllowList(cfg.Security.AdminAllowCIDRs))
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB))
+			r.Use(middleware.Authentication(jwtMgr, sessMgr, tokenMgr, db.DB), h.CurrentAuthority)
 			r.Use(middleware.CSRFProtection(cfg))
 			r.Use(audit.AuditMiddleware(auditMgr))
 			r.Use(audit.ReadAuditMiddleware(auditMgr))
@@ -927,7 +956,7 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/system/notification-test", v2handler.ControlOperation("system/notification-test", "routeId", cfg.ClusterCoord.Enabled, clusterCoordinator))
 			controlRoute(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/cluster/fence-evidence", v2handler.ControlOperation("cluster/fence-evidence", "expectedEpoch nodeId kind artifactRef", cfg.ClusterCoord.Enabled, clusterCoordinator))
 			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/license/status", v2handler.GetLicenseStatus)
-			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/overview", v2handler.GetOverview)
+			r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/overview", v2handler.GetOverview(rbacMgr))
 			r.Route("/security", func(r chi.Router) {
 				r.With(rbac.RequirePermission(rbacMgr, "user", "write"),
 					v2handler.RecentMFA(db.DB, 5*time.Minute)).Post("/users", v2handler.CreateSecurityUser)
@@ -990,10 +1019,10 @@ func NewRouter(cfg *config.Config, db *database.DB) http.Handler {
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/publish", v2handler.PublishDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Post("/drafts", v2handler.CreateDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts", v2handler.ListDrafts)
-				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}/impact", v2handler.GetConfigDraftImpact)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/drafts/{id}/impact", v2handler.GetConfigDraftImpact)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/drafts/{id}", v2handler.GetDraft)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "write")).Delete("/drafts/{id}", v2handler.DeleteDraft)
-				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions/{id}/impact", v2handler.GetConfigRevisionImpact)
+				r.With(rbac.RequirePermission(rbacMgr, "settings", "read"), rbac.RequirePermission(rbacMgr, "dhcp", "read"), rbac.RequirePermission(rbacMgr, "ipam", "read")).Get("/revisions/{id}/impact", v2handler.GetConfigRevisionImpact)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions", v2handler.ListRevisions)
 				r.With(rbac.RequirePermission(rbacMgr, "settings", "read")).Get("/revisions/{id}", v2handler.GetRevision)
 			})

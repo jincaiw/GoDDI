@@ -39,7 +39,7 @@ func ListDNSZones(w http.ResponseWriter, r *http.Request) {
 
 	page, pageSize := response.ParsePagination(r)
 
-	filter := zone.ZoneFilter{
+	filter := zone.ZoneFilter{Viewer: ZoneSubject(r),
 		Page:     page,
 		PageSize: pageSize,
 		Type:     r.URL.Query().Get("type"),
@@ -677,7 +677,7 @@ func BatchDeleteDNSZones(w http.ResponseWriter, r *http.Request) {
 	deleted, failed := 0, make([]string, 0)
 	for _, id := range req.IDs {
 		// Per-zone permission intersection (Technitium parity).
-		if allowed, err := mgr.ZonePermissionAllows(id, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "delete"); err == nil && !allowed {
+		if allowed, err := mgr.ZonePermissionAllows(id, rbac.GetUserID(r.Context()), rbac.GetRoleIDs(r.Context()), "delete"); err != nil || !allowed {
 			failed = append(failed, id)
 			continue
 		}

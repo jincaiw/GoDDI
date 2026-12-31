@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import IPv6Explorer from '@/components/IPv6Explorer.vue';
+import ReservationDialog from '@/components/LeaseReservationDialog.vue';
+import {useRoute} from 'vue-router';
 import { namedDeleteBody } from '@/utils/confirm';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -17,8 +20,10 @@ const { t } = useI18n();
 const perm = usePermission();
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
-const searchQuery = ref('');
-const statusFilter = ref<string | undefined>(undefined);
+const selected=ref<DHCPLease|null>(null);
+const route=useRoute();
+const searchQuery = ref(typeof route.query.search==='string'?route.query.search:'');
+const statusFilter = ref<string | undefined>(typeof route.query.status==='string'?route.query.status:undefined);
 
 const statusValues = ['active', 'offered', 'expired', 'released', 'conflict'];
 const statusOptions = statusValues.map(value => ({ label: dhcpLeaseStatusLabel(t, value), value }));
@@ -59,17 +64,14 @@ const columns = computed<PrimaryTableCol[]>(() => [
   {
     colKey: 'op',
     title: t('common.actions'),
-    width: 100,
-    cell: (h, { row }) =>
-      h(
-        TLink,
-        {
-          theme: 'danger',
-          disabled: !perm.canDelete('dhcp'),
-          onClick: () => confirmRelease((row as DHCPLease).id)
-        },
-        () => t('dhcp.leases.release')
-      )
+    width: 200,
+    cell:(h,{row})=>{
+      const l=row as DHCPLease;
+      const actions=[];
+      if (perm.canWrite('dhcp') && l.status==='active') actions.push(h(TLink,{theme:'primary',onClick:()=>{selected.value=l;}},()=>t('ddi.promote')));
+      if (perm.canDelete('dhcp')) actions.push(h(TLink,{theme:'danger',onClick:()=>confirmRelease(l.id)},()=>t('dhcp.leases.release')));
+      return h('div',{style:{display:'flex',gap:'14px'}},actions);
+    }
   }
 ]);
 
@@ -104,6 +106,7 @@ function confirmRelease(id: string) {
       <div class="td-page-title">
         <h2>{{ t('dhcp.leases.title') }}</h2>
       </div>
+      <IPv6Explorer initial="bindings" />
       <TButton variant="outline" @click="tableRef?.reload()">
         <template #icon><TIcon name="refresh" /></template>
         {{ t('common.refresh') }}
@@ -129,6 +132,7 @@ function confirmRelease(id: string) {
       </TSpace>
     </TCard>
 
+    <ReservationDialog v-model:lease="selected" />
     <RemoteTable ref="tableRef" :columns="columns" :fetcher="listDHCPLeases" :params="params" />
   </div>
 </template>

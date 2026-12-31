@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScopeImpacts from '@/components/ScopeImpacts.vue';
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Link as TLink, MessagePlugin, Tag as TTag } from 'tdesign-vue-next';
@@ -24,7 +25,7 @@ import {
 defineOptions({ name: 'ConfigVersionsPage' });
 
 const { t } = useI18n();
-const { canWrite } = usePermission();
+const { canWrite,canRead } = usePermission();
 const writeAllowed = computed(() => canWrite('settings'));
 
 function errorMessage(err: unknown): string {
@@ -173,7 +174,7 @@ const diffTo = ref<number | undefined>(undefined);
 const diffLoading = ref(false);
 const diffError = ref('');
 const fieldChanges = ref<ConfigFieldChange[]>([]);
-const recordDiffRows = ref<RecordDiffRow[]>([]);
+const recordDiffRows = ref<Array<RecordDiffRow & { diffKey: string }>>([]);
 
 const revisionOptions = computed(() =>
   revisionsCache.value.map(r => ({
@@ -212,7 +213,10 @@ async function computeDiff() {
     if (isRecordsType.value) {
       const fromRev = revisionsCache.value.find(r => r.revision === diffFrom.value);
       const toRev = revisionsCache.value.find(r => r.revision === diffTo.value);
-      recordDiffRows.value = diffRecords(fromRev?.content, toRev?.content);
+      recordDiffRows.value = diffRecords(fromRev?.content, toRev?.content).map((row, index) => ({
+        ...row,
+        diffKey: JSON.stringify([row.kind, row.name, row.type, row.value, index])
+      }));
     } else {
       recordDiffRows.value = [];
     }
@@ -333,9 +337,6 @@ const recordDiffColumns = computed<PrimaryTableCol[]>(() => [
     }
   }
 ]);
-function recordDiffKey(row: RecordDiffRow): string {
-  return `${row.kind}:${row.name}:${row.type}:${row.value}`;
-}
 
 // --- Publish (dry run) ------------------------------------------------------
 const contentText = ref('');
@@ -573,6 +574,10 @@ onMounted(() => { void refreshAll(); });
         <TButton theme="primary" @click="handleFilterChange">{{ t('common.search') }}</TButton>
       </TSpace>
 
+      <details v-if="filterType==='dhcp_scope' && filterId.trim() && canRead('dhcp') && canRead('ipam')" class="cv-alert">
+        <summary>{{ t('ddi.impactScope') }}</summary>
+        <ScopeImpacts :scope="filterId.trim()" />
+      </details>
       <TAlert v-if="revisionsError" theme="error" :message="revisionsError" class="cv-alert" />
       <RemoteTable
         ref="revisionTable"
@@ -613,7 +618,7 @@ onMounted(() => { void refreshAll(); });
               v-if="recordDiffRows.length"
               :columns="recordDiffColumns"
               :data="recordDiffRows"
-              :row-key="recordDiffKey"
+              row-key="diffKey"
               size="small"
               bordered
             />

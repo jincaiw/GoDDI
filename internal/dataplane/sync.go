@@ -87,6 +87,9 @@ var dhcpTables = []table{
 		"id", "scope_id", "ip_address", "mac_address", "hostname", "description",
 		"enabled", "created_at", "updated_at",
 	}},
+	{name: "dhcp_reservation_identity", key: "reservation_id", mode: replaceWhole, columns: []string{
+		"reservation_id", "scope_id", "identity_type", "client_key", "ip_address", "enabled", "created_at",
+	}},
 	{name: "dhcp_options", key: "id", mode: replaceWhole, columns: []string{
 		"id", "scope_id", "reservation_id", "code", "value", "priority",
 		"created_at", "updated_at",
@@ -99,12 +102,15 @@ var dhcpTables = []table{
 }
 
 var dnsTables = []table{
+	{name: "dns_views", key: "id", mode: replaceWhole, columns: []string{
+		"id", "name", "source_cidrs", "priority", "revision",
+	}},
 	{name: "dns_zones", key: "id", mode: replaceWhole, columns: []string{
 		"id", "name", "type", "enabled", "dnssec_enabled", "default_ttl",
 		"soa_mname", "soa_rname", "serial", "refresh", "retry", "expire",
 		"minimum", "transfer_policy", "update_policy", "acl", "catalog",
 		"nsec3_iterations", "nsec3_salt", "nsec3_optout", "last_sync_at",
-		"last_sync_attempt_at", "sync_failure_count", "created_at", "updated_at",
+		"last_sync_attempt_at", "sync_failure_count", "created_at", "updated_at", "view_id",
 	}},
 	// Records are the one table with two authors, so they are the one table
 	// that is not replaced wholesale. See replaceControlAuthored.
@@ -195,7 +201,7 @@ var ErrControlUnavailable = fmt.Errorf("control database unavailable")
 // SyncResult reports what one sync pass did.
 type SyncResult struct {
 	// Applied is true when the store was rewritten. A sync that finds the
-	// revision unchanged does no work at all: no read of the tables, no
+	// revision and projection unchanged does no work at all: no table scan, no
 	// transaction, no lock on the store the request path is using.
 	Applied bool
 	// Revision is the control revision the store now reflects.
@@ -217,7 +223,16 @@ type SyncResult struct {
 	Duration time.Duration
 }
 
-// Sync copies a domain's configuration if the control-plane revision moved.
+// projectionVersion changes when a local replica needs additional fields
+// from an unchanged control revision. Version zero predates this marker.
+func (d Domain) projectionVersion() int {
+	if d == DomainDNS {
+		return 1 // Zone view IDs and their source selectors.
+	}
+	return 0
+}
+
+// Sync copies a domain when the control revision or the local projection changes.
 func (r *Replicator) Sync(ctx context.Context, d Domain) (SyncResult, error) {
 	var res SyncResult
 	if r.control == nil {
@@ -231,7 +246,7 @@ func (r *Replicator) Sync(ctx context.Context, d Domain) (SyncResult, error) {
 		return res, fmt.Errorf("dataplane: unknown replication domain %q", d)
 	}
 
-	local, err := r.localRevision(d)
+	local, current, err := r.localRevision(d)
 	if err != nil {
 		return res, err
 	}
@@ -260,7 +275,7 @@ func (r *Replicator) Sync(ctx context.Context, d Domain) (SyncResult, error) {
 		return res, err
 	}
 	res.Revision = remote
-	if remote == local {
+	if current && remote == local {
 		return res, nil
 	}
 
@@ -295,17 +310,17 @@ func (r *Replicator) Sync(ctx context.Context, d Domain) (SyncResult, error) {
 	return res, nil
 }
 
-func (r *Replicator) localRevision(d Domain) (int64, error) {
-	var rev int64
-	err := r.store.QueryRow(
-		`SELECT source_revision FROM dataplane_sync_state WHERE domain = ?`, string(d)).Scan(&rev)
+func (r *Replicator) localRevision(d Domain) (revision int64, current bool, err error) {
+	var version int
+	err = r.store.QueryRow(
+		`SELECT source_revision, projection_version FROM dataplane_sync_state WHERE domain = ?`, string(d)).Scan(&revision, &version)
 	if err == sql.ErrNoRows {
-		return 0, nil
+		return 0, d.projectionVersion() == 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("dataplane: reading local %s revision: %w", d, err)
+		return 0, false, fmt.Errorf("dataplane: reading local %s revision: %w", d, err)
 	}
-	return rev, nil
+	return revision, version == d.projectionVersion(), nil
 }
 
 // readAll materialises a control-plane table. The cursor is fully drained and
@@ -511,12 +526,13 @@ func (r *Replicator) apply(d Domain, tables []table, rows map[string][][]interfa
 	}
 
 	if _, err := tx.Exec(`
-		INSERT INTO dataplane_sync_state (domain, source_revision, synced_at, last_error)
-		VALUES (?, ?, datetime('now'), '')
+		INSERT INTO dataplane_sync_state (domain, source_revision, projection_version, synced_at, last_error)
+		VALUES (?, ?, ?, datetime('now'), '')
 		ON CONFLICT(domain) DO UPDATE SET
-			source_revision = excluded.source_revision,
-			synced_at       = excluded.synced_at,
-			last_error      = ''`, string(d), revision); err != nil {
+			source_revision    = excluded.source_revision,
+			projection_version = excluded.projection_version,
+			synced_at          = excluded.synced_at,
+			last_error         = ''`, string(d), revision, d.projectionVersion()); err != nil {
 		return false, nil, 0, nil, fmt.Errorf("dataplane: recording the %s revision: %w", d, err)
 	}
 
@@ -894,7 +910,7 @@ func keepColumn(t table) string {
 	switch t.name {
 	case "dhcp_scopes":
 		return "id"
-	case "dhcp_reservations", "dhcp_options":
+	case "dhcp_reservations", "dhcp_options", "dhcp_reservation_identity":
 		return "scope_id"
 	}
 	return ""
@@ -983,7 +999,7 @@ type SyncState struct {
 	SourceRevision int64
 	SyncedAt       string
 	LastError      string
-	// Behind is true when the store records a failure or has never synced.
+	// Behind is true after a failure or until the current projection has synced.
 	Behind bool
 }
 
@@ -991,9 +1007,10 @@ type SyncState struct {
 func (s *Store) State(d Domain) (SyncState, error) {
 	out := SyncState{Domain: d}
 	var syncedAt sql.NullString
+	var version int
 	err := s.QueryRow(
-		`SELECT source_revision, synced_at, last_error FROM dataplane_sync_state WHERE domain = ?`,
-		string(d)).Scan(&out.SourceRevision, &syncedAt, &out.LastError)
+		`SELECT source_revision, synced_at, last_error, projection_version FROM dataplane_sync_state WHERE domain = ?`,
+		string(d)).Scan(&out.SourceRevision, &syncedAt, &out.LastError, &version)
 	if err == sql.ErrNoRows {
 		out.Behind = true
 		return out, nil
@@ -1002,7 +1019,7 @@ func (s *Store) State(d Domain) (SyncState, error) {
 		return out, fmt.Errorf("dataplane: reading %s sync state: %w", d, err)
 	}
 	out.SyncedAt = syncedAt.String
-	out.Behind = out.LastError != "" || !syncedAt.Valid
+	out.Behind = out.LastError != "" || !syncedAt.Valid || version != d.projectionVersion()
 	return out, nil
 }
 

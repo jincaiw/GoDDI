@@ -13,7 +13,7 @@ import (
 	goddiassets "github.com/jincaiw/GoDDI"
 )
 
-func newTestDB(t *testing.T) *sql.DB {
+func newTestDB(t testing.TB) *sql.DB {
 	t.Helper()
 
 	db, err := sql.Open("sqlite", ":memory:")
@@ -39,7 +39,7 @@ func newTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func seedSpace(t *testing.T, db *sql.DB, id string) {
+func seedSpace(t testing.TB, db *sql.DB, id string) {
 	t.Helper()
 	if _, err := db.Exec(
 		`INSERT OR IGNORE INTO ipam_spaces (id, name) VALUES (?, ?)`, id, "space-"+id); err != nil {

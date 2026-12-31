@@ -12,13 +12,14 @@ export function lifecycleTheme(state: string): 'success' | 'default' {
 /** Localize the authoritative IPAM allocation state, preserving unknown values. */
 export function ipamStatusLabel(t: (key: any) => string, status: string): string {
   const keys: Record<string, string> = {
+    static:'ddi.static',dhcp:'ddi.dhcp',gateway:'ddi.gateway',excluded:'ddi.excluded',unknown:'ddi.unknown',
     used: 'ipam.addresses.statusUsed',
     available: 'ipam.addresses.statusFree',
     reserved: 'ipam.addresses.statusReserved',
     conflict: 'ipam.addresses.statusConflict'
   };
   const key = keys[status];
-  return key ? t(key) : status;
+  return key ? t(key) : t('ddi.unknown');
 }
 
 export function ipamStatusTheme(status: string): 'success' | 'default' | 'warning' | 'danger' {

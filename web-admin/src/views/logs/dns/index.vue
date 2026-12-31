@@ -4,12 +4,10 @@ import { useI18n } from 'vue-i18n';
 import { Tag as TTag } from 'tdesign-vue-next';
 import type { PrimaryTableCol } from 'tdesign-vue-next';
 import { formatAPITime } from '@/utils/datetime';
-import RemoteTable from '@/components/RemoteTable.vue';
-import { listDNSQueryLogs, type DNSQueryLog } from '@/service/api/goddi/dns';
+import LogTable from '@/components/LogTable.vue';
+import type { DNSQueryLog } from '@/service/api/goddi/dns';
 
 defineOptions({ name: 'DNSQueryLogsPage' });
-
-/** Starter list page: TCard page header + shared remote TTable. */
 
 const { t } = useI18n();
 
@@ -22,20 +20,23 @@ function yesNo(value: boolean) {
 }
 
 const columns = computed<PrimaryTableCol[]>(() => [
-  { colKey: 'query_name', title: t('logs.dns.queryName'), minWidth: 220, ellipsis: true },
-  { colKey: 'query_type', title: t('logs.dns.queryType'), width: 100 },
-  { colKey: 'client_ip', title: t('logs.dns.clientIp'), width: 140 },
-  { colKey: 'response_code', title: t('logs.dns.responseCode'), width: 130 },
+  { colKey: 'query_name', title: t('logs.dns.queryName'), minWidth: 185, ellipsis: true },
+  { colKey: 'query_type', title: t('logs.dns.queryType'), width: 96 },
+  { colKey: 'client_ip', title: t('logs.dns.clientIp'), width: 148, ellipsis: true },
+  { colKey: 'response_code', title: t('logs.dns.responseCode'), width: 118, cell: (_h, { row }) => (row as DNSQueryLog).response_code || '—' },
   {
     colKey: 'response_time_ms',
     title: t('logs.dns.responseTime'),
     width: 110,
-    cell: (_h, { row }) => `${(row as DNSQueryLog).response_time_ms} ms`
+    cell: (_h, { row }) => {
+      const log = row as DNSQueryLog;
+      return log.response_time_known === false || !Number.isFinite(log.response_time_ms) ? '—' : `${log.response_time_ms} ms`;
+    }
   },
-  { colKey: 'cached', title: t('logs.dns.cached'), width: 100, cell: (_h, { row }) => yesNo(Boolean((row as DNSQueryLog).cached)) },
-  { colKey: 'blocked', title: t('logs.dns.blocked'), width: 100, cell: (_h, { row }) => yesNo(Boolean((row as DNSQueryLog).blocked)) },
-  { colKey: 'upstream', title: t('logs.dns.upstream'), width: 160, ellipsis: true },
-  { colKey: 'created_at', title: t('common.createdAt'), width: 180, cell: (_h, { row }) => formatAPITime((row as any).created_at) }
+  { colKey: 'cached', title: t('logs.dns.cached'), width: 83, cell: (_h, { row }) => yesNo(Boolean((row as DNSQueryLog).cached)) },
+  { colKey: 'blocked', title: t('logs.dns.blocked'), width: 83, cell: (_h, { row }) => yesNo(Boolean((row as DNSQueryLog).blocked)) },
+  { colKey: 'upstream', title: t('logs.dns.upstream'), width: 142, ellipsis: true, cell: (_h, { row }) => (row as DNSQueryLog).upstream || '—' },
+  { colKey: 'created_at', title: t('common.createdAt'), width: 220, cell: (_h, { row }) => formatAPITime((row as DNSQueryLog).created_at) }
 ]);
 </script>
 
@@ -46,7 +47,7 @@ const columns = computed<PrimaryTableCol[]>(() => [
         <h2>{{ t('logs.dns.title') }}</h2>
       </div>
     </TCard>
-    <RemoteTable :columns="columns" :fetcher="listDNSQueryLogs" />
+    <LogTable kind="dns" :columns="columns" />
   </div>
 </template>
 

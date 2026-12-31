@@ -1,13 +1,14 @@
 // Real storage probe for the V3.8 M1 gate.
 //
 // Modes:
-//   pragma   open each data-plane store and the control database, print the
-//            effective PRAGMAs read back from a fresh physical connection.
-//   crash    write N leases through the real dataplane store, then SIGKILL
-//            this process at a chosen point; the caller restarts and verifies.
-//   verify   reopen the stores and report how many of the written leases are
-//            still present (durable) and whether any duplicate address exists.
-//   enospc   write until the bounded volume refuses, reporting the error class.
+//
+//	pragma   open each data-plane store and the control database, print the
+//	         effective PRAGMAs read back from a fresh physical connection.
+//	crash    write N leases through the real dataplane store, then SIGKILL
+//	         this process at a chosen point; the caller restarts and verifies.
+//	verify   reopen the stores and report how many of the written leases are
+//	         still present (durable) and whether any duplicate address exists.
+//	enospc   write until the bounded volume refuses, reporting the error class.
 package main
 
 import (
@@ -18,8 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"time"
 	"syscall"
+	"time"
 
 	"github.com/jincaiw/GoDDI/internal/config"
 	"github.com/jincaiw/GoDDI/internal/dataplane"
@@ -138,7 +139,6 @@ func main() {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		must(enc.Encode(out))
-
 
 	case "latency":
 		store, err := dataplane.Open(config.DataPlaneLease, leaseDSN)

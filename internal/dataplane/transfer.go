@@ -85,6 +85,24 @@ func (r *Replicator) TakeOverLeases(ctx context.Context) (int, error) {
 	return total, nil
 }
 
+// wireTimes keeps SQLite DATETIME values parseable on the receiving side.
+// Binding a time.Time directly writes its Go display form instead of RFC3339.
+func wireTimes(values []any) []any {
+	var copied []any
+	for i, v := range values {
+		if stamp, ok := v.(time.Time); ok {
+			if copied == nil {
+				copied = append([]any(nil), values...)
+			}
+			copied[i] = stamp.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	if copied != nil {
+		return copied
+	}
+	return values
+}
+
 func (r *Replicator) insertRows(tableName string, columns []string, rows [][]interface{}) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -106,7 +124,7 @@ func (r *Replicator) insertRows(tableName string, columns []string, rows [][]int
 
 	n := 0
 	for _, row := range rows {
-		res, err := prepared.Exec(row...)
+		res, err := prepared.Exec(wireTimes(row)...)
 		if err != nil {
 			return n, fmt.Errorf("dataplane: taking over %s: %w", tableName, err)
 		}
@@ -288,7 +306,7 @@ func (r *Replicator) Push(ctx context.Context, limit int) (PushResult, error) {
 			status = leasePushStatus(p.values[statusIdx])
 		}
 		if status != "active" && status != "offered" {
-			if _, err := upsertStmt.Exec(p.values...); err != nil {
+			if _, err := upsertStmt.Exec(wireTimes(p.values)...); err != nil {
 				refused = append(refused, pushFailure{key: p.id, err: err})
 				continue
 			}
@@ -313,7 +331,7 @@ func (r *Replicator) Push(ctx context.Context, limit int) (PushResult, error) {
 			}
 			superseded = true
 		}
-		if _, err := upsertStmt.Exec(p.values...); err != nil {
+		if _, err := upsertStmt.Exec(wireTimes(p.values)...); err != nil {
 			if superseded {
 				_, _ = tx.Exec("ROLLBACK TO lease_push_row")
 			}
@@ -542,15 +560,7 @@ func (r *Replicator) PushFacts(ctx context.Context, limit int) (int, error) {
 			refused = append(refused, pushFailure{key: p.key, err: errors.New("source fact disappeared while queued")})
 			continue
 		}
-		// SQLite decodes DATETIME into time.Time. Bind the canonical wire
-		// representation so the facts relay can parse this copy as RFC3339.
-		values := append([]interface{}(nil), p.values...)
-		for i, v := range values {
-			if stamp, ok := v.(time.Time); ok {
-				values[i] = stamp.UTC().Format(time.RFC3339Nano)
-			}
-		}
-		res, pushErr := stmt.ExecContext(ctx, values...)
+		res, pushErr := stmt.ExecContext(ctx, wireTimes(p.values)...)
 		if pushErr == nil {
 			if affected, e := res.RowsAffected(); e == nil {
 				n += int(affected)

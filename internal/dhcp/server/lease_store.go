@@ -17,6 +17,7 @@ import (
 // mutations out of this interface makes the control plane unable to write a
 // lease through its normal service container.
 type LeaseReader interface {
+	CountActive(scopeID string) (int64, error)
 	ListLeases(filter lease.LeaseFilter) ([]lease.Lease, int64, error)
 	GetLease(id string) (*lease.Lease, error)
 	// ScopeUtilization is a read-only aggregate: it counts what is held so a

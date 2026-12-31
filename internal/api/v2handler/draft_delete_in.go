@@ -55,6 +55,9 @@ func DeleteInDraft(w http.ResponseWriter, r *http.Request, resourceType, resourc
 	// prevents editing another resource's draft is that the change is located
 	// by its own id below -- a draft with no change for this resource is
 	// refused rather than answered with a success that removed nothing.
+	if !allowDraft(w, r, d, "write") {
+		return
+	}
 	if d.ResourceType != resourceType {
 		writeV2Error(w, http.StatusBadRequest, "the draft belongs to a different resource type")
 		return

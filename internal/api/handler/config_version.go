@@ -111,6 +111,7 @@ func ListConfigRevisions(w http.ResponseWriter, r *http.Request) {
 
 	page, pageSize := response.ParsePagination(r)
 	filter := configver.ListFilter{
+		Visibility:   ConfigVisibility(r),
 		ResourceType: configver.ResourceType(r.URL.Query().Get("resource_type")),
 		ResourceID:   r.URL.Query().Get("resource_id"),
 		Status:       configver.Status(r.URL.Query().Get("status")),
@@ -144,6 +145,10 @@ func GetConfigRevision(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := map[string]any{"revision": rev}
+	if !ConfigResourceAllowed(r, string(rev.ResourceType), rev.ResourceID, "read") {
+		response.Forbidden(w, "Zone access denied")
+		return
+	}
 	if r.URL.Query().Get("with_changes") == "true" {
 		changes, err := svc.DiffRevisions(rev.ResourceType, rev.ResourceID, rev.BaseRevision, rev.Revision)
 		switch {
@@ -181,6 +186,10 @@ func DiffConfigRevisions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !ConfigResourceAllowed(r, string(rt), id, "read") {
+		response.Forbidden(w, "Zone access denied")
+		return
+	}
 	changes, err := svc.DiffRevisions(rt, id, from, to)
 	if err != nil {
 		writeConfigError(w, err)
@@ -234,6 +243,10 @@ func PublishConfigRevision(w http.ResponseWriter, r *http.Request) {
 		req.ExpectedRevision = parsed
 	}
 
+	if !ConfigResourceAllowed(r, string(req.ResourceType), req.ResourceID, "write") {
+		response.Forbidden(w, "Zone access denied")
+		return
+	}
 	result, err := svc.Publish(configver.PublishRequest{
 		Epoch:            req.Epoch,
 		ResourceType:     configver.ResourceType(req.ResourceType),
@@ -281,6 +294,10 @@ func RollbackConfigRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !ConfigResourceAllowed(r, string(req.ResourceType), req.ResourceID, "write") {
+		response.Forbidden(w, "Zone access denied")
+		return
+	}
 	result, err := svc.Rollback(configver.RollbackRequest{
 		ResourceType:     configver.ResourceType(req.ResourceType),
 		ResourceID:       req.ResourceID,
@@ -315,7 +332,7 @@ func ListConfigReleases(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	releases, err := svc.ListReleases(r.URL.Query().Get("status"), limit)
+	releases, err := svc.ListVisibleReleases(r.URL.Query().Get("status"), limit, ConfigVisibility(r))
 	if err != nil {
 		response.InternalErrorWithLog(w, "查询发布队列失败", err)
 		return
@@ -353,10 +370,43 @@ func RetryConfigReleases(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 	}
 
-	n, err := svc.RetryFailed(configver.ResourceType(req.ResourceType), req.ResourceID)
+	visibility := ConfigVisibility(r)
+	if a := rbac.CurrentAccess(r.Context()); a != nil {
+		visibility.NoDNS = !a.Allows("dns", "write")
+	}
+	if req.ResourceID != "" && !ConfigResourceAllowed(r, req.ResourceType, req.ResourceID, "write") {
+		response.Forbidden(w, "Zone access denied")
+		return
+	}
+	n, err := svc.RetryVisible(configver.ResourceType(req.ResourceType), req.ResourceID, visibility)
 	if err != nil {
 		response.InternalErrorWithLog(w, "重试发布失败", err)
 		return
 	}
 	response.OK(w, map[string]any{"reset": n})
+}
+
+// ConfigVisibility applies the same DNS permissions even when the entry
+// point is configuration history rather than the DNS management API.
+func ConfigVisibility(r *http.Request) configver.Visibility {
+	a := rbac.CurrentAccess(r.Context())
+	if a == nil {
+		return configver.Visibility{NoDNS: rbac.GetUserID(r.Context()) != ""}
+	} // internal handler callers
+	return configver.Visibility{NoDNS: !a.Allows("dns", "read"), Viewer: ZoneSubject(r)}
+}
+
+func ConfigResourceAllowed(r *http.Request, kind, id, action string) bool {
+	if kind != "dns_zone" && kind != "dns_records" {
+		return true
+	}
+	a := rbac.CurrentAccess(r.Context())
+	if a == nil {
+		return rbac.GetUserID(r.Context()) == ""
+	}
+	if id == "" || !a.Allows("dns", action) {
+		return false
+	}
+	aclAction := map[string]string{"read": "view", "write": "modify", "delete": "delete"}[action]
+	return aclAction != "" && ZoneAccess(r, id, aclAction)
 }

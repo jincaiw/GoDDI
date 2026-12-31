@@ -216,16 +216,21 @@ func TestAsyncApplierDrainAndCloseWaitsForAcceptedEvents(t *testing.T) {
 func TestAsyncApplierDrainAndCloseHonorsContext(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	applier, err := NewAsyncApplier(context.Background(), 1, 0, func(context.Context, WALEvent) error {
-		close(started)
-		<-release
+	unblock := sync.OnceFunc(func() { close(release) })
+	applier, err := NewAsyncApplier(context.Background(), 1, 0, func(_ context.Context, event WALEvent) error {
+		// Only the first event holds the drain open. The second must also
+		// run after the timeout, without sending the start signal twice.
+		if event.Seq == 1 {
+			close(started)
+			<-release
+		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		close(release)
+		unblock()
 		_ = applier.Close()
 	}()
 	if err := applier.Submit(WALEvent{Version: 1, Seq: 1, Op: WALEventRemove, LeaseID: "l"}); err != nil {
@@ -239,6 +244,16 @@ func TestAsyncApplierDrainAndCloseHonorsContext(t *testing.T) {
 	}
 	if err := applier.Submit(WALEvent{Version: 1, Seq: 2, Op: WALEventRemove, LeaseID: "l"}); err != nil {
 		t.Fatalf("applier remained unavailable after failed drain: %v", err)
+	}
+
+	unblock()
+	retry, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if err := applier.DrainAndClose(retry); err != nil {
+		t.Fatalf("drain after release: %v", err)
+	}
+	if got := applier.Applied(); got != 2 {
+		t.Fatalf("applied after retry = %d, want 2", got)
 	}
 }
 

@@ -566,6 +566,7 @@ export interface DNSQueryLog {
   client_ip: string
   response_code: string
   response_time_ms: number
+  response_time_known?: boolean
   cached: boolean
   blocked: boolean
   upstream: string
@@ -623,6 +624,16 @@ export interface HourlyDNSStats {
 }
 
 export interface DashboardStats {
+  lowest_free?: {id:string;name:string;total:number;available:number}
+  pools_known?:boolean
+  leases_known?: boolean
+  capacity?:{
+    assigned:number
+    ipv6_prefixes:number
+    ipv6_total:string
+    ipv6_occupied:number
+    ipv4:{total:number;available:number;reserved:number;static:number;dhcp:number;used:number;gateway:number;excluded:number;conflict:number;unknown:number}
+  }
   uptime: number
   dns_queries_today: number
   cache_hit_rate: number

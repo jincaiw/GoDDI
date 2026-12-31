@@ -128,7 +128,7 @@ func (h *Handlers) DeleteAPIToken(w http.ResponseWriter, r *http.Request) {
 	// Only the owner or an admin can revoke a token
 	if token.UserID != userID {
 		// Check if user has admin role
-		isAdmin, _ := h.rbacMgr.CheckPermission(userID, "token", "delete")
+		isAdmin, _ := h.rbacMgr.RequestPermission(r, "token", "delete")
 		if !isAdmin {
 			response.Forbidden(w, "无权撤销此令牌")
 			return

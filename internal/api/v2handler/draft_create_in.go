@@ -49,6 +49,9 @@ func CreateInDraft(w http.ResponseWriter, r *http.Request, resourceType string, 
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
+	if !allowDraft(w, r, d, "write") {
+		return
+	}
 	if d.ResourceType != resourceType {
 		writeV2Error(w, http.StatusBadRequest, "the draft belongs to a different resource type")
 		return
@@ -88,6 +91,10 @@ func CreateInDraft(w http.ResponseWriter, r *http.Request, resourceType string, 
 	merged, err := json.Marshal(items)
 	if err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "encoding the draft failed")
+		return
+	}
+	if !changeZonesAllowed(r, resourceType, merged, "write") {
+		writeV2Error(w, http.StatusForbidden, "zone access denied")
 		return
 	}
 	updated, err := svc.Update(ref.ID, ref.Version, merged, "v2-client")

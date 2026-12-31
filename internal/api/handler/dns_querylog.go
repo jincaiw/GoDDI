@@ -23,6 +23,10 @@ func ListDNSQueryLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
+	if cfg := DNSServices.Config; cfg != nil {
+		w.Header().Set("X-GoDDI-Log-Collection", strconv.FormatBool(cfg.Log.QueryLogEnabled && DNSServices.DNSServer != nil && DNSServices.DNSServer.IsRunning()))
+	}
 	// Parse pagination.
 	page, pageSize := response.ParsePagination(r)
 
@@ -115,11 +119,14 @@ func ExportDNSQueryLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	err := dnsquerylog.StreamQueryLogsContext(ctx, DNSServices.DB, filters, maxExportRows, func(e dnsquerylog.QueryLogEntry) error {
 		clientIP, clientPort, queryName := policy.Redact(e.ClientIP, e.ClientPort, e.QueryName)
+		var elapsed string
+		if e.ResponseTimeKnown {
+			elapsed = strconv.FormatFloat(e.ResponseTimeMs, 'f', -1, 64)
+		}
 		if err := cw.Write(csvsafe.Fields([]string{
 			e.CreatedAt, clientIP, strconv.Itoa(clientPort), e.Protocol,
 			queryName, e.QueryType, e.ResponseCode,
-			strconv.FormatFloat(e.ResponseTimeMs, 'f', -1, 64),
-			e.Upstream,
+			elapsed, e.Upstream,
 			strconv.FormatBool(e.Cached),
 			strconv.FormatBool(e.Blocked),
 		})); err != nil {

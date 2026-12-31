@@ -171,8 +171,7 @@ export interface DHCPScopePlan {
   router?: string
   /** Where the router came from: named in the subnet, guessed, or nothing. */
   router_source?: string
-  /** Addresses in the range IPAM has fenced off. A DHCP scope has no
-   *  exclusion list, so this list is the operator's, not the allocator's. */
+  /** IPAM-protected addresses in the proposed range. The serving node's projection is checked separately. */
   excluded: PlanAddress[]
   /** Reasons the scope should not be created as proposed. */
   conflicts: string[]
@@ -214,6 +213,8 @@ export function getIPAMPoolPlan(subnetId: string) {
 // --- IPAM Addresses ---
 
 export interface IPAMAddress {
+  space_name?: string
+  subnet_cidr?: string
   id: string
   subnet_id: string
   space_id: string
@@ -243,8 +244,8 @@ export interface AllocateIPRequest {
   description?: string
 }
 
-export function listIPAMAddresses(params?: Record<string, unknown>) {
-  return getList<IPAMAddress>('/ipam/addresses', params)
+export function listIPAMAddresses(params?: Record<string, unknown>,signal?:AbortSignal) {
+  return getList<IPAMAddress>('/ipam/addresses', params, signal)
 }
 
 export function getIPAMAddress(id: string) {
@@ -338,6 +339,7 @@ export interface AddressHistoryEntry {
 }
 
 export interface AddressView {
+  shared_ip?: boolean
   address: IPAMAddress
   subnet?: IPAMSubnet
   space?: IPAMSpace
@@ -448,4 +450,15 @@ export interface RetirementAuditEntry {
 
 export function listIPAMRetirementAudit() {
   return get<RetirementAuditEntry[]>('/ipam/retirement-audit')
+}
+export interface AddressEvidence {
+  at: string
+  truncated: boolean
+  plan?: { at: string; action: string; status: string; changed_by?: string; owner?: string; hostname?: string }
+  events: Array<{ at: string; action: string; source: string; hostname?: string; mac?: string; scope_id: string; lease_id?: string }>
+  publications?: Array<{ at: string; zone_id: string; action: string; name: string; type: string; value: string }>
+}
+
+export function addressHistory(spaceId: string, ip: string, at: string) {
+  return get<AddressEvidence>('/ipam/addresses/history', { space_id: spaceId, ip, at })
 }

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import type { FormInstanceFunctions, FormRule } from 'tdesign-vue-next';
 import { useAuthStore } from '@/store/modules/auth';
 import StarterLanguageSwitcher from '@/components/starter/LanguageSwitcher.vue';
+import {useRoute,useRouter} from 'vue-router';
+import {oidcAvailable} from '@/service/api/goddi/auth';
 import { $t } from '@/locales';
 
 defineOptions({ name: 'LoginPage' });
@@ -25,10 +27,32 @@ const rules = computed<Record<string, FormRule[]>>(() => ({
   password: [{ required: true, message: $t('auth.passwordRequired'), type: 'error' }]
 }));
 
+const route=useRoute();
+const router=useRouter();
+const federated=ref(false);
+const secondFactor=ref(false);
+function signIn(){window.location.assign('/api/v1/auth/oidc/start')}
+async function exchange(){
+  loading.value=true;
+  try{await authStore.completeSSO(formData.totp_code||undefined)}
+  catch{errorMsg.value=$t('ddi.signInDenied');secondFactor.value=false;formData.totp_code=''}
+  finally{loading.value=false}
+}
+onMounted(async()=>{
+  const step=route.query.oidc;
+  try{federated.value=(await oidcAvailable()).enabled}catch{return}
+  if(!federated.value||!step)return;
+  await router.replace({path:route.path,query:{}});
+  if(step==='finish'){await exchange();return}
+  if(step==='otp'){secondFactor.value=true;return}
+  errorMsg.value=$t('ddi.signInDenied');
+});
+
 const year = new Date().getFullYear();
 
 async function handleLogin() {
   if (loading.value) return;
+  if(secondFactor.value){await exchange();return}
   const valid = await formRef.value?.validate();
   if (valid !== true) return;
 
@@ -70,8 +94,10 @@ async function handleLogin() {
       </div>
 
       <div class="item-container">
+        <TButton v-if="federated&&!secondFactor" theme="primary" block size="large" :disabled="loading" @click="signIn">{{ $t('ddi.signInOIDC') }}</TButton>
+        <p v-if="secondFactor">{{ $t('ddi.signInCode') }}</p>
         <TForm ref="formRef" :data="formData" :rules="rules" label-align="top" @submit="handleLogin">
-          <TFormItem name="username" :label-width="0">
+          <TFormItem v-if="!secondFactor" name="username" :label-width="0">
             <TInput
               v-model="formData.username"
               size="large"
@@ -84,7 +110,7 @@ async function handleLogin() {
             </TInput>
           </TFormItem>
 
-          <TFormItem name="password" :label-width="0">
+          <TFormItem v-if="!secondFactor" name="password" :label-width="0">
             <TInput
               v-model="formData.password"
               size="large"
@@ -98,7 +124,7 @@ async function handleLogin() {
             </TInput>
           </TFormItem>
 
-          <TFormItem v-if="showTotp" name="totp_code" :label-width="0">
+          <TFormItem v-if="showTotp||secondFactor" name="totp_code" :label-width="0">
             <TInput
               v-model="formData.totp_code"
               size="large"
@@ -113,11 +139,12 @@ async function handleLogin() {
           <TAlert v-if="errorMsg" theme="error" role="alert" :message="errorMsg" class="login-error" />
 
           <div class="btn-container">
-            <TButton theme="primary" size="large" block :loading="loading" type="submit">
-              {{ $t('auth.login') }}
+            <TButton :theme="federated&&!secondFactor?'default':'primary'" size="large" block :loading="loading" type="submit">
+              {{ federated&&!secondFactor?$t('ddi.signInEmergency'):$t('auth.login') }}
             </TButton>
           </div>
         </TForm>
+        <TButton v-if="secondFactor" variant="text" @click="secondFactor=false;formData.totp_code=''">{{ $t('ddi.signInReturn') }}</TButton>
       </div>
     </div>
 

@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, USER, PASS, shot, launchOpts, waitForRemoteTable } = require('./common.cjs');
 
 /**
  * The UI half of the read-only RBAC story (the server-side half is pinned in
@@ -75,7 +75,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   //    these links, so the observable gate is the handler's own check plus
   //    the server's 403 (pinned server-side in rbac_coverage_test.go).
   await p.goto(`${BASE}/dns/zones`, { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1200);
+  await waitForRemoteTable(p);
   const createButtons = await p.locator('button', { hasText: /新建|创建|Create/ }).count();
   step('zones create button absent for reader', createButtons === 0, `count=${createButtons}`);
   step('zones table still renders for reader', (await p.locator('.t-table').count()) > 0, '');
@@ -90,13 +90,13 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
 
   // 4. Subnets: create button absent too.
   await p.goto(`${BASE}/ipam/subnets`, { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1200);
+  await waitForRemoteTable(p);
   const subCreate = await p.locator('button', { hasText: /新建子网|创建子网|Create/ }).count();
   step('subnets create button absent for reader', subCreate === 0, `count=${subCreate}`);
 
   // 5. Users page renders (the role grants user:read) with no create button.
   await p.goto(`${BASE}/admin/users`, { waitUntil: 'networkidle' });
-  await p.waitForTimeout(1200);
+  await waitForRemoteTable(p);
   const userCreate = await p.locator('button', { hasText: /新建用户|创建用户|Create/ }).count();
   step('admin users renders, create absent for reader',
     (await p.locator('.t-table').count()) > 0 && userCreate === 0, `create=${userCreate}`);
@@ -110,7 +110,8 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     ['/settings/dataplane', 'dataplane', /保存|Save|应用|Apply|刷新配置|Reload/]
   ]) {
     await p.goto(BASE + path, { waitUntil: 'networkidle' });
-    await p.waitForTimeout(1100);
+    await p.locator('.td-page-header h2').first().waitFor({ state: 'visible' });
+    await p.waitForFunction(() => document.body.innerText.length > 40);
     const body = await p.locator('body').innerText();
     // Job IDs can contain 404. Detect the actual error page instead of
     // matching arbitrary digits in table cells.

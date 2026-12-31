@@ -1,30 +1,64 @@
 #!/usr/bin/env bash
 # H2 fault-scenario driver. Every scenario prints PASS/FAIL/NOT_VERIFIED and
-# appends a JSON line to reports/faults-<ts>.json. A real failure is never
+# appends a JSON line to reports/faults-<ts>.jsonl. A real failure is never
 # retried into a PASS.
 #
 # Kernel-level injection (tc/netem, tmpfs disk limits, blackhole routing) is
 # attempted; when the host cannot prove the fault took effect the scenario is
 # NOT_VERIFIED, never PASS.
 set -uo pipefail
-cd "$(dirname "$0")/.."
-TS=$(date -u +%Y%m%dT%H%M%SZ); OUT=reports; mkdir -p "$OUT"
-J="$OUT/faults-$TS.jsonl"; : > "$J"
+cd "$(dirname "$0")/.." || exit 1
+TS=$(date -u +%Y%m%dT%H%M%SZ); OUT=reports; mkdir -p "$OUT" || exit 1
+J="$OUT/faults-$TS.jsonl"; : > "$J" || exit 1
 PASS=0; FAIL=0; NV=0
-rec(){ printf '{"id":"%s","verdict":"%s","detail":"%s"}\n' "$1" "$2" "${3//\"/\'}" >> "$J"; }
+rec(){ printf '{"id":"%s","verdict":"%s","detail":"%s"}\n' "$1" "$2" "${3//\"/\'}" >> "$J" || exit 1; }
 ok(){ echo "PASS | $1 $2"; PASS=$((PASS+1)); rec "$1" PASS "$2"; }
 bad(){ echo "FAIL | $1 $2"; FAIL=$((FAIL+1)); rec "$1" FAIL "$2"; }
 nv(){ echo "NOT_VERIFIED | $1 $2"; NV=$((NV+1)); rec "$1" NOT_VERIFIED "$2"; }
 jget(){ python3 -c "import sys,json;d=json.load(sys.stdin);print($1)" 2>/dev/null; }
 login(){ curl -s -X POST "http://127.0.0.1:$1/api/v1/auth/login" -H 'Content-Type: application/json' -d '{"username":"admin","password":"AdminPass-0123456789"}'; }
-RA=$(login 18181); TOK=$(printf '%s' "$RA"|jget "d['data']['token']"); CS=$(printf '%s' "$RA"|jget "d['data']['csrf_token']")
-H=(-H "Authorization: Bearer $TOK" -H "X-CSRF-Token: $CS" -H 'Content-Type: application/json')
+summary(){
+  printf '{"suite":"faults","timestamp":"%s","pass":%d,"fail":%d,"not_verified":%d}\n' "$TS" "$PASS" "$FAIL" "$NV" > "$OUT/faults-summary-$TS.json" || exit 1
+}
+abort_licence(){
+  bad H2-020 "$1"
+  summary
+  exit 1
+}
+
+# Never fall back to files in the working directory, or test writes on a
+# normally configured server after a fixture installation failure.
+if ! LIC_DIR=$(mktemp -d) || [ -z "$LIC_DIR" ] || [ ! -d "$LIC_DIR" ]; then
+  abort_licence "could not create private licence fixture directory"
+fi
+export GODDI_H2_LICENSE_DIR="$LIC_DIR/installed"
+licence_pair=0
+licence_compose=(docker compose -f docker-compose.yml -f docker-compose.license.yml)
+cleanup_licence(){
+  if [ "$licence_pair" -eq 1 ]; then
+    "${licence_compose[@]}" down --remove-orphans >/dev/null
+  fi
+  rm -f -- "$LIC_DIR"/{expired.json,valid.json,public.b64} "$GODDI_H2_LICENSE_DIR/license.json"
+  rmdir -- "$GODDI_H2_LICENSE_DIR" "$LIC_DIR"
+}
+trap cleanup_licence EXIT
+mkdir "$GODDI_H2_LICENSE_DIR" || abort_licence "could not prepare licence installation directory"
+
 healthy(){ docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null; }
 waithealth(){ for _ in $(seq 1 40); do [ "$(healthy "$1")" = healthy ] && return 0; sleep 2; done; return 1; }
 loghas(){ docker logs --since "${2:-120s}" "$1" 2>&1 | grep -qE "$3"; }
 dora(){ # $1 mac suffix -> prints assigned ip or empty
   docker exec client sh -c "ip link set eth0 down; ip link set eth0 address 02:00:00:00:01:$1; ip link set eth0 up; rm -f /tmp/f.log; udhcpc -i eth0 -n -q -f -x hostname:f$1 -t 5 -T 2 >/tmp/f.log 2>&1; grep -o 'lease of [0-9.]*' /tmp/f.log | awk '{print \$3}' | head -1"; }
-leases(){ curl -s "http://127.0.0.1:18181/api/v1/dhcp/leases?ip=$1" "${H[@]}" | jget "d['meta']['total']"; }
+# Require one active lease for the exact client, including its durable identity.
+active_binding(){
+  local port="$1" auth="$2" mac="$3"
+  curl -fsS --max-time 2 "http://127.0.0.1:$port/api/v1/dhcp/leases?mac=$mac&status=active" -H "Authorization: Bearer $auth" |
+    jget "d['data'][0]['id']+' '+d['data'][0]['ip_address'] if d['meta']['total']==len(d['data'])==1 and d['data'][0]['mac_address']=='$mac' and d['data'][0]['status']=='active' else ''"
+}
+kill_owner(){
+  docker kill -s KILL node-a >/dev/null &&
+    [ "$(docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' node-a)" = 'false 137' ]
+}
 
 baseline(){ # fresh volumes, node-a owner, wide scope
 docker compose -f docker-compose.yml down -v --remove-orphans >/dev/null 2>&1
@@ -91,16 +125,96 @@ for _ in $(seq 1 20); do
 done
 if [ "$recovered" = "yes" ]; then ok H2-003d "HA API reports recovered primary with redundant mirror (state=$st seq=$seq ack=$ack)"; elif loghas node-a 60s 'the mirror has caught up|mirror connected'; then ok H2-003d "mirror recovered and caught up (log evidence)"; else nv H2-003d "recovery catch-up not observed in API (state=$st redundant=$redundant seq=$seq ack=$ack) or log"; fi
 
-echo "### H2-007/H2-008 crash around the ACK boundary"
+# Freeze confirmation while the primary still has a healthy mirror. A full
+# partition long enough to pause the primary would reject the binding before
+# the local commit and would not exercise this crash window.
+crash_before_ack() (
+  local mac=02:00:00:00:01:27 log="$OUT/pre-ack-$TS.log" peer=10.77.2.11
+  local old ack seq= binding ip pid rc=0 other retry restored
+  progress(){
+    curl -fsS --max-time 2 http://127.0.0.1:18181/api/v1/dhcp/ha "${H[@]}" |
+      jget "(str(d['data']['sequence'])+' '+str(d['data']['acknowledged_sequence'])) if d['data']['state']=='primary' and d['data']['redundant'] else ''"
+  }
+  unblock(){ docker exec node-b ip route del blackhole "$peer/32"; }
+
+  read -r old ack < <(progress) || return 2
+  [[ "$old" =~ ^[0-9]+$ && "$old" = "$ack" ]] || return 2
+  binding=$(active_binding 18181 "$TOK" "$mac") && [ -z "$binding" ] || return 2
+  docker exec node-b ip route add blackhole "$peer/32" || return 2
+  trap 'unblock >/dev/null 2>&1 || true' EXIT
+  docker exec node-b ip route show | awk -v p="$peer" '$1=="blackhole" && ($2==p || $2==p"/32"){found=1} END{exit !found}' || return 2
+
+  docker exec client sh -ec "ip link set eth0 down; ip link set eth0 address $mac; ip link set eth0 up; exec udhcpc -i eth0 -n -q -f -x hostname:f27 -t 1 -T 2" > "$log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 40); do
+    binding=$(active_binding 18181 "$TOK" "$mac") || break
+    if [ -n "$binding" ] && read -r seq ack < <(progress) && [[ "$seq" =~ ^[0-9]+$ && "$seq" -gt "$old" ]]; then break; fi
+    sleep 0.05
+  done
+  ip=${binding#* }
+  if ! [[ "$ip" =~ ^10\.77\.3\.(1[0-9][0-9]|2[0-3][0-9]|240)$ ]] ||
+     ! [[ "$seq" =~ ^[0-9]+$ && "$seq" -gt "$old" && "$ack" = "$old" ]] ||
+     ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid" || true
+    grep -q 'lease of' "$log" && return 1
+    return 2
+  fi
+  echo "H2-007 active before crash: mac=$mac ip=$ip sequence=$seq acknowledged=$ack previous=$old"
+  kill_owner || { wait "$pid" || true; return 1; }
+  wait "$pid" || rc=$?
+  [ "$rc" -eq 1 ] && grep -Fq "select for $ip," "$log" && grep -Fq 'no lease' "$log" &&
+    ! grep -q 'lease of' "$log" || return 1
+  echo "H2-007 confirmed SIGKILL and unanswered request for $ip"
+  unblock || return 1
+  trap - EXIT
+  docker start node-a >/dev/null && waithealth node-a || return 1
+  other=$(login 18182 | jget "d['data']['token']") || return 1
+  for _ in $(seq 1 20); do
+    if read -r restored ack < <(progress) && [[ "$restored" = "$ack" && "$ack" -ge "$seq" ]] &&
+       [ "$(active_binding 18181 "$TOK" "$mac")" = "$binding" ] &&
+       [ "$(active_binding 18182 "$other" "$mac")" = "$binding" ]; then
+      echo "H2-007 original lease ID and address recovered on both nodes: sequence=$restored acknowledged=$ack"
+      retry=$(dora 27) || return 1
+      [ "$retry" = "$ip" ] && [ "$(active_binding 18181 "$TOK" "$mac")" = "$binding" ] || return 1
+      echo "H2-007 retry confirmed the original lease: $retry"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+)
+
+echo "### H2-007 crash after commit before ACK"
+if crash_before_ack; then
+  ok H2-007 "unconfirmed active binding survived SIGKILL on the owner, mirrored on recovery and retried with the same address"
+else
+  rc=$?
+  if [ "$rc" -eq 2 ]; then
+    nv H2-007 "could not establish a fresh binding pending confirmation before the crash"
+  else
+    bad H2-007 "unexpected ACK, failed crash or inconsistent recovery of the unacknowledged binding"
+  fi
+  baseline
+fi
+
+echo "### H2-008 crash after ACK"
 IP=$(dora 31)
 if [ -n "$IP" ]; then
   ok H2-008 "lease committed and ACKed before crash ($IP)"
-  docker kill -s KILL node-a >/dev/null 2>&1; docker start node-a >/dev/null 2>&1; waithealth node-a || true
-  n=$(leases "$IP")
-  [ "${n:-0}" -ge 1 ] && ok H2-008b "ACKed lease $IP survived SIGKILL (durable before ACK)" || bad H2-008b "ACKed lease $IP lost after crash"
-  n2=$(curl -s "http://127.0.0.1:18182/api/v1/dhcp/leases?ip=$IP" -H "Authorization: Bearer $(printf '%s' "$(login 18182)"|jget "d['data']['token']")" | jget "d['meta']['total']")
-  [ "${n2:-0}" -ge 1 ] && ok H2-008c "standby mirror also holds $IP after owner crash" || nv H2-008c "standby copy not visible via API"
-else nv H2-007 "could not obtain a lease to crash around"; nv H2-008 "could not obtain a lease to crash around"; fi
+  if kill_owner && docker start node-a >/dev/null && waithealth node-a; then
+    held=$(active_binding 18181 "$TOK" 02:00:00:00:01:31)
+    [[ "$held" = ?*" $IP" ]] && ok H2-008b "ACKed lease $IP survived SIGKILL (durable before ACK)" ||
+      bad H2-008b "ACKed binding for $IP missing or changed after crash"
+    standby_token=$(login 18182 | jget "d['data']['token']")
+    mirrored=$(active_binding 18182 "$standby_token" 02:00:00:00:01:31)
+    [[ "$held" = ?*" $IP" && "$held" = "$mirrored" ]] &&
+      ok H2-008c "standby mirror also holds the same active binding for $IP after owner crash" ||
+      bad H2-008c "standby copy of the ACKed lease missing or inconsistent"
+  else
+    bad H2-008b "could not verify owner SIGKILL and restart"
+    nv H2-008c "owner crash and recovery were not confirmed"
+  fi
+else nv H2-008 "could not obtain a lease to crash around"; fi
 
 echo "### H2-014 stale owner return / epoch"
 baseline
@@ -162,18 +276,34 @@ baseline
 if [ -z "$(docker ps --filter name=^node-a$ --filter status=running -q)" ]; then
   docker start node-a >/dev/null 2>&1; waithealth node-a || true; sleep 6
 fi
+client_files=()
+client_pids=()
 for i in 1 2 3 4; do
-  ( docker run --rm --network goddi-h2_client-net --cap-add NET_RAW --cap-add NET_ADMIN       --name "h2conc$i" --entrypoint sh goddi:h2 -c 'udhcpc -i eth0 -n -q -f -x hostname:conc -t 6 -T 2 2>&1 | grep -o "lease of [0-9.]*"'       > "$OUT/concurrent-$i-$TS.txt" 2>&1 ) &
-done; wait
-cat "$OUT"/concurrent-*-"$TS".txt > "$OUT/concurrent-all-$TS.txt" 2>/dev/null
-got=$(grep -oE '10\.77\.3\.[0-9]+' "$OUT/concurrent-all-$TS.txt" 2>/dev/null | sort -u | wc -l | tr -d ' ')
-dups=$(grep -oE '10\.77\.3\.[0-9]+' "$OUT/concurrent-all-$TS.txt" 2>/dev/null | sort | uniq -d | wc -l | tr -d ' ')
-if [ "$got" -ge 2 ] && [ "$dups" -eq 0 ]; then ok H2-017 "concurrent DORA from 4 independent clients: $got distinct addresses, 0 duplicates"
-elif [ "$got" -ge 1 ] && [ "$dups" -eq 0 ]; then nv H2-017 "only $got concurrent lease(s) obtained; no duplicate observed"
-else bad H2-017 "concurrent DORA got=$got dups=$dups"; fi
+  log="$OUT/concurrent-$i-$TS.txt"
+  client_files+=("$log")
+  docker run --rm --network goddi-h2_client-net --cap-add NET_RAW --cap-add NET_ADMIN \
+    --name "h2conc$i" --entrypoint sh goddi:h2 -c \
+    'set -o pipefail; udhcpc -i eth0 -n -q -f -x hostname:conc -t 6 -T 2 2>&1 | grep -o "lease of [0-9.]*"' > "$log" 2>&1 &
+  client_pids+=("$!")
+done
+failed=0
+for pid in "${client_pids[@]}"; do
+  wait "$pid" || failed=$((failed+1))
+done
+if cat "${client_files[@]}" > "$OUT/concurrent-all-$TS.txt" &&
+   result=$(awk -v failed="$failed" -f scripts/client-leases.awk "${client_files[@]}"); then
+  read -r verdict clients got dups invalid extra <<< "$result"
+  detail="clients=$clients/4 addresses=$got duplicates=$dups invalid=$invalid extra=$extra failed=$failed"
+  case "$verdict" in
+    PASS) ok H2-017 "concurrent DORA from 4 independent clients: $got distinct addresses, 0 duplicates" ;;
+    NOT_VERIFIED) nv H2-017 "incomplete concurrent DORA: $detail" ;;
+    *) bad H2-017 "concurrent DORA: $detail" ;;
+  esac
+else
+  bad H2-017 "could not read or record concurrent client output"
+fi
 
 echo "### H2-018 manual recovery after owner loss"
-baseline
 baseline
 docker kill -s KILL node-a >/dev/null 2>&1; sleep 3
 docker exec node-b goddi ha status -c /etc/goddi/config.yaml 2>/dev/null | grep -qE "role in force: +standby" && ok H2-018 "standby stayed standby with owner gone (no auto-takeover, DEC-002)" || bad H2-018 "standby changed role on its own"
@@ -203,15 +333,16 @@ echo "### H2-020 licence expiry protection"
 # writes are refused, and the data plane keeps serving. A DDI product that stops
 # DHCP on expiry takes addresses away from every client on the network, so
 # "the network still works" is the assertion, not a nicety.
-LIC_DIR=$(mktemp -d)
 python3 - "$LIC_DIR" <<'PY2'
 import base64, datetime, json, os, sys
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+try:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+except ModuleNotFoundError:
+    sys.exit(77)
 
 out = sys.argv[1]
 key = Ed25519PrivateKey.generate()
-priv = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
 pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 now = datetime.datetime.now(datetime.timezone.utc)
 
@@ -231,23 +362,44 @@ def document(expires, grace):
     return json.dumps({"claims": claims, "signature": base64.b64encode(key.sign(payload)).decode()})
 
 
-open(os.path.join(out, "expired.json"), "w").write(document(now - datetime.timedelta(days=1), 0))
-open(os.path.join(out, "valid.json"), "w").write(document(now + datetime.timedelta(days=365), 0))
-open(os.path.join(out, "public.b64"), "w").write(base64.b64encode(pub).decode())
+def save(name, data):
+    with open(os.path.join(out, name), "w") as output:
+        output.write(data)
+
+
+save("expired.json", document(now - datetime.timedelta(days=1), 0))
+save("valid.json", document(now + datetime.timedelta(days=365), 0))
+save("public.b64", base64.b64encode(pub).decode())
 PY2
 lic_rc=$?
-if [ "$lic_rc" -ne 0 ]; then
+if [ "$lic_rc" -eq 77 ]; then
   nv H2-020 "licence fixture generation needs the python cryptography module (rc=$lic_rc); the mechanism is covered by internal/license contract tests"
+elif [ "$lic_rc" -ne 0 ]; then
+  abort_licence "licence fixture generation failed (rc=$lic_rc)"
 else
-  PUB=$(cat "$LIC_DIR/public.b64")
-  cp "$LIC_DIR/expired.json" certs/license.json 2>/dev/null || true
+  PUB=$(cat "$LIC_DIR/public.b64") && [ -n "$PUB" ] || abort_licence "missing licence public key"
+  [ -s "$LIC_DIR/expired.json" ] && [ -s "$LIC_DIR/valid.json" ] &&
+    cp "$LIC_DIR/expired.json" "$GODDI_H2_LICENSE_DIR/license.json" &&
+    cmp -s "$LIC_DIR/expired.json" "$GODDI_H2_LICENSE_DIR/license.json" \
+      || abort_licence "could not stage the expired and valid licence fixtures"
   # Restart node-a with enforcement configured and the expired licence installed.
   # Keep the verified DHCP scope and leases while changing the licence.
-  docker compose -f docker-compose.yml -f docker-compose.license.yml down --remove-orphans >/dev/null 2>&1
-  GODDI_LICENSE_PUBLIC_KEY="$PUB" docker compose -f docker-compose.yml -f docker-compose.license.yml up -d >/dev/null 2>&1
-  if waithealth node-a && waithealth node-b; then
+  "${licence_compose[@]}" down --remove-orphans >/dev/null \
+    || abort_licence "could not stop the original pair"
+  licence_pair=1
+  GODDI_LICENSE_PUBLIC_KEY="$PUB" "${licence_compose[@]}" up -d >/dev/null \
+    || abort_licence "could not start the pair with licence enforcement"
+  check_licence(){
+    local state
     RL=$(login 18181); TL=$(printf '%s' "$RL"|jget "d['data']['token']"); CL=$(printf '%s' "$RL"|jget "d['data']['csrf_token']")
     HL=(-H "Authorization: Bearer $TL" -H "X-CSRF-Token: $CL" -H 'Content-Type: application/json')
+    state=$(curl -fsS http://127.0.0.1:18181/api/v1/system/license "${HL[@]}" |
+      jget "d['data']['status'] if d['data']['license_id']=='h2-drill' and d['data']['enforcement']=='enabled' else 'unexpected'")
+    [ "$state" = "$1" ] || abort_licence "expected $1 licence before write probe, got $state"
+    echo "H2-020 verified installed licence state: $state"
+  }
+  if waithealth node-a && waithealth node-b; then
+    check_licence expired
     write_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18181/api/v1/dhcp/scopes "${HL[@]}" \
       -d '{"name":"h2-lic","subnet":"10.77.9.0/24","start_ip":"10.77.9.10","end_ip":"10.77.9.50","lease_time":600}')
     [ "$write_code" = "403" ] && ok H2-020 "expired licence refuses a configuration write (HTTP 403)" \
@@ -260,20 +412,23 @@ else
     [ -n "$LIP" ] && ok H2-020c "DHCP kept serving under an expired licence (client got $LIP)" \
       || bad H2-020c "expired licence stopped the data plane (no lease)"
     # And a valid licence restores writes, so the state is recoverable.
-    cp "$LIC_DIR/valid.json" certs/license.json
-    docker restart node-a >/dev/null 2>&1; waithealth node-a || true
-    RL=$(login 18181); TL=$(printf '%s' "$RL"|jget "d['data']['token']"); CL=$(printf '%s' "$RL"|jget "d['data']['csrf_token']")
-    HL=(-H "Authorization: Bearer $TL" -H "X-CSRF-Token: $CL" -H 'Content-Type: application/json')
+    renewed=$(curl -fsS -X POST http://127.0.0.1:18181/api/v1/system/license/install "${HL[@]}" \
+      --data-binary "@$LIC_DIR/valid.json" | jget "d['data']['status'] if d['data']['restart_required'] else 'unexpected'")
+    [ "$renewed" = valid ] || abort_licence "renewal API did not accept the valid licence"
+    docker restart node-a >/dev/null && waithealth node-a \
+      || abort_licence "node-a did not restart with the valid licence"
+    check_licence valid
     ok_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18181/api/v1/dhcp/scopes "${HL[@]}" \
       -d '{"name":"h2-lic-ok","subnet":"10.77.10.0/24","start_ip":"10.77.10.10","end_ip":"10.77.10.50","lease_time":600}')
     [ "$ok_code" = "201" ] && ok H2-020d "installing a valid licence restores configuration writes (HTTP 201)" \
       || bad H2-020d "a valid licence did not restore writes (HTTP $ok_code)"
   else
-    nv H2-020 "licence drill pair did not become healthy"
+    abort_licence "licence drill pair did not become healthy"
   fi
-  docker compose -f docker-compose.yml -f docker-compose.license.yml down -v --remove-orphans >/dev/null 2>&1
+  "${licence_compose[@]}" down -v --remove-orphans >/dev/null \
+    || abort_licence "could not tear down the licence drill"
+  licence_pair=0
 fi
-rm -rf "$LIC_DIR"
 
 # Application-level fault injection (H2-009/010/011/012/016) in a separate pass.
 # H2-019 deliberately stops the management process, so each following suite
@@ -284,7 +439,7 @@ substatus=0
 bash scripts/app-fault.sh || substatus=1
 baseline
 bash scripts/kernel-fault.sh || substatus=1
-printf '{"suite":"faults","timestamp":"%s","pass":%d,"fail":%d,"not_verified":%d}\n' "$TS" "$PASS" "$FAIL" "$NV" > "$OUT/faults-summary-$TS.json"
+summary
 bash scripts/collect-evidence.sh >/dev/null 2>&1 || true
 echo "----"; echo "FAULTS PASS=$PASS FAIL=$FAIL NOT_VERIFIED=$NV"
 [ "$FAIL" -eq 0 ] && [ "$substatus" -eq 0 ]

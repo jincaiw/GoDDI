@@ -93,13 +93,6 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 	// cannot tell it is the same command.
 	scope := "post-config-publish"
 	digest := requestDigest(r)
-	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
-		v2contract.WriteProblem(w, mustV2Problem(err))
-		return
-	} else if prior != nil {
-		replayStoredJob(w, prior)
-		return
-	}
 
 	var body publishRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -138,6 +131,16 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
+	if !allowDraft(w, r, d, "write") {
+		return
+	}
+	if prior, err := findIdempotent(db, boundScope(r, scope), key, digest); err != nil {
+		v2contract.WriteProblem(w, mustV2Problem(err))
+		return
+	} else if prior != nil {
+		replayStoredJob(w, prior)
+		return
+	}
 	active, err := currentRevision(db, d.ResourceType, d.ResourceID)
 	if err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "reading the active revision failed")
@@ -158,6 +161,19 @@ func PublishDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The validation identifies the reviewed content. Lease and hold state
+	// can change without moving the draft version, so check it again at publish.
+	if d.ResourceType == "dhcp_scope" {
+		impact, err := ds.ScopeImpactFor(r.Context(), liveLeaseDB(), d)
+		if err != nil {
+			writeV2Error(w, http.StatusServiceUnavailable, "scope impact unknown; verify the active lease store and address space")
+			return
+		}
+		if impact.Blocked {
+			writeV2Error(w, http.StatusConflict, "affected bindings, holds or reservations require review before publication")
+			return
+		}
+	}
 	// configver.Publish is keyed by the same idempotency key, so a retry cannot
 	// produce a second revision.
 	res, err := vs.Publish(configver.PublishRequest{

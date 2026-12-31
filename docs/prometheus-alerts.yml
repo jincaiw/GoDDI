@@ -108,9 +108,20 @@ groups:
           summary: "DHCP 地址池利用率数据过旧"
           description: "DHCP scope 利用率超过 15 分钟没有成功采样；该指标可能仍是旧值。若服务刚启动且从未成功采样，时间戳序列缺席，应检查采样失败告警和服务日志。"
 
-      # The utilization values are retained across a failed lease-store read;
-      # alert on the health signal separately so a stale value is not mistaken
-      # for a fresh measurement.
+      # Set GODDI_DHCP_LOW_FREE (default 3) and GODDI_DHCP_LOW_SECONDS
+      # (default 300) on the serving node. The durable incident only resolves
+      # after a successful sample. In Alertmanager group by alertname, instance
+      # and scope; receive resolved notifications with send_resolved: true.
+      - alert: GoDDIDHCPScopeLowFree
+        expr: goddi_dhcp_pool_incident == 1
+        # Confirm the durable incident across evaluations before notifying.
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DHCP 地址池剩余地址不足"
+          description: "作用域 {{ $labels.scope }} 的可用地址持续低于本机阈值。请查看池内预留、租约、冲突和采样时间。"
+
       - alert: GoDDIDHCPScopeNearlyFull
         expr: goddi_dhcp_scope_usage_ratio > 0.9
         for: 15m

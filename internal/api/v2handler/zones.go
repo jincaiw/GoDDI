@@ -67,7 +67,7 @@ func ListZones(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, pageSize := responsePage(r)
-	filter := zone.ZoneFilter{Page: page, PageSize: pageSize}
+	filter := zone.ZoneFilter{Viewer: handler.ZoneSubject(r), Page: page, PageSize: pageSize}
 	if t := r.URL.Query().Get("type"); t != "" {
 		filter.Type = t
 	}

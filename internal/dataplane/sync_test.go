@@ -625,3 +625,138 @@ func TestSyncRetainsTheChildrenOfARetainedScope(t *testing.T) {
 		t.Error("the retained scope's option was deleted")
 	}
 }
+
+func TestSyncScopedReservationClientID(t *testing.T) {
+	control, store, rep := newPair(t)
+	insertControlScope(t, control, "s1", "lan", "10.0.0.0/24", "10.0.0.10", "10.0.0.20")
+	if _, err := control.Exec(`INSERT INTO dhcp_reservations(id,scope_id,ip_address,mac_address) VALUES('r','s1','10.0.0.10','02:00:00:00:00:01');
+  INSERT INTO dhcp_reservation_identity(reservation_id,scope_id,identity_type,client_key,ip_address) VALUES ('r','s1','client_id','01ab','10.0.0.10')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.Sync(t.Context(), DomainDHCP); err != nil {
+		t.Fatal(err)
+	}
+	if got := countLocal(t, store, "SELECT COUNT(*) FROM dhcp_reservation_identity WHERE client_key='01ab' AND enabled=1"); got != 1 {
+		t.Fatal(got)
+	}
+	if _, err := control.Exec("DELETE FROM dhcp_reservations WHERE id='r'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.Sync(t.Context(), DomainDHCP); err != nil {
+		t.Fatal(err)
+	}
+	if got := countLocal(t, store, "SELECT COUNT(*) FROM dhcp_reservation_identity"); got != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestLeaseTransferPreservesTimeInstants(t *testing.T) {
+	control, store, rep := newPair(t)
+	ctx := t.Context()
+	insertControlScope(t, control, "s1", "lan", "10.0.0.0/24", "10.0.0.10", "10.0.0.20")
+	controlLease(t, control, "transfer", "s1", "10.0.0.10")
+	if _, err := control.Exec(`UPDATE dhcp_leases SET lease_start='2026-10-05 10:00:00',lease_end='2026-10-05T20:00:00+08:00',last_seen='2026-10-05T10:12:13.250Z' WHERE id='transfer'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.TakeOverLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check := func(db *sql.DB, want string) {
+		t.Helper()
+		var ok bool
+		if err := db.QueryRow(`SELECT COALESCE(julianday(lease_start)=julianday('2026-10-05T10:00:00Z')
+			AND julianday(lease_end)=julianday(?) AND julianday(last_seen)=julianday('2026-10-05T10:12:13.250Z'),0)
+			FROM dhcp_leases WHERE id='transfer'`, want).Scan(&ok); err != nil || !ok {
+			t.Fatalf("lease timestamps not preserved, end=%s err=%v", want, err)
+		}
+	}
+	check(store.DB, "2026-10-05T12:00:00Z")
+	if _, err := store.Exec(`UPDATE dhcp_leases SET lease_end='2026-10-05T21:00:00+08:00',generation=generation+1 WHERE id='transfer'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rep.Push(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	check(control, "2026-10-05T13:00:00Z")
+}
+
+func TestDNSViewProjectionTracksSourceOnlyChanges(t *testing.T) {
+	control, store, rep := newZonePair(t)
+	insertControlZone(t, control, "z1", "inside.example.")
+	apply := func(stmt, want string) {
+		t.Helper()
+		if _, err := control.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+		result, err := rep.Sync(t.Context(), DomainDNS)
+		if err != nil || !result.Applied {
+			t.Fatalf("view revision not applied: %+v, %v", result, err)
+		}
+		var got string
+		if err := store.QueryRow(`SELECT COALESCE(v.source_cidrs,'missing') FROM dns_zones z
+ LEFT JOIN dns_views v ON v.id=z.view_id WHERE z.id='z1' AND z.view_id='office'`).Scan(&got); err != nil || got != want {
+			t.Fatalf("projected view %q, want %q, err=%v", got, want, err)
+		}
+	}
+	apply(`INSERT INTO dns_views(id,name,source_cidrs) VALUES ('office','Inside','["192.0.2.0/24"]');
+ UPDATE dns_zones SET view_id='office' WHERE id='z1'`, `["192.0.2.0/24"]`)
+	apply(`UPDATE dns_views SET source_cidrs='["2001:db8::/48"]',revision=revision+1 WHERE id='office'`, `["2001:db8::/48"]`)
+	apply(`DELETE FROM dns_views WHERE id='office'`, "missing")
+	apply(`INSERT INTO dns_views(id,name,source_cidrs) VALUES ('office','Inside','["198.51.100.0/24"]')`, `["198.51.100.0/24"]`)
+}
+
+// A pre-033 replica can have the same revision as the control database but
+// no view selectors. It must be rebuilt before it is safe to serve offline.
+func TestDNSUpgradeRequiresFullProjectionBeforeOfflineStartup(t *testing.T) {
+	control, store, rep := newZonePair(t)
+	insertControlZone(t, control, "z", "inside.example.")
+	if _, err := control.Exec(`INSERT INTO dns_views(id,name,source_cidrs) VALUES ('office','Inside','["192.0.2.0/24"]');
+ UPDATE dns_zones SET view_id='office' WHERE id='z'`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	first, err := rep.Sync(ctx, DomainDNS)
+	if err != nil || !first.Applied {
+		t.Fatalf("initial sync: %+v, %v", first, err)
+	}
+
+	// Restore the pre-upgrade data shape without changing either revision.
+	if _, err := store.Exec(`UPDATE dns_zones SET view_id=NULL WHERE id='z';
+ DELETE FROM dns_views;
+ UPDATE dataplane_sync_state SET projection_version=0 WHERE domain='dns';
+ CREATE TRIGGER fail_view_copy BEFORE INSERT ON dns_views
+ BEGIN SELECT RAISE(ABORT, 'simulated failed projection'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	cfg := RunnerConfig{Domains: []Domain{DomainDNS, DomainDHCP}}
+	offline := NewRunner(NewReplicator(nil, store), cfg)
+	if err := offline.Prime(ctx); !errors.Is(err, ErrControlUnavailable) {
+		t.Fatalf("offline start accepted a replica without selectors: %v", err)
+	}
+	if err := NewRunner(rep, cfg).Prime(ctx); err == nil {
+		t.Fatal("failed view copy fell back to serving the pre-upgrade replica")
+	}
+	if state, err := store.State(DomainDNS); err != nil || !state.Behind || state.SourceRevision != first.Revision {
+		t.Fatalf("a failed upgrade changed the recorded revision or claimed readiness: %+v, %v", state, err)
+	}
+	if _, err := store.Exec("DROP TRIGGER fail_view_copy"); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := rep.Sync(ctx, DomainDNS)
+	if err != nil || !upgraded.Applied || upgraded.Revision != first.Revision {
+		t.Fatalf("unchanged control revision was not re-projected: %+v, %v", upgraded, err)
+	}
+	if countLocal(t, store, `SELECT COUNT(*) FROM dns_zones z JOIN dns_views v ON z.view_id=v.id
+ WHERE z.id='z' AND v.source_cidrs='["192.0.2.0/24"]'`) != 1 {
+		t.Fatal("upgrade failed to install zone binding and source selectors together")
+	}
+	if state, err := store.State(DomainDNS); err != nil || state.Behind {
+		t.Fatalf("complete projection is still marked behind: %+v, %v", state, err)
+	}
+	if unchanged, err := rep.Sync(ctx, DomainDNS); err != nil || unchanged.Applied || unchanged.Rows != 0 {
+		t.Fatalf("a current projection must not be rewritten: %+v, %v", unchanged, err)
+	}
+	if err := offline.Prime(ctx); err != nil {
+		t.Fatalf("offline startup rejected a fully projected replica: %v", err)
+	}
+}

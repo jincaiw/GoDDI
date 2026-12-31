@@ -41,8 +41,8 @@ async function openCollapsedGroup(event: MouseEvent) {
       :expanded="expanded"
       :collapsed="collapsed"
       theme="light"
-      @change="(v: string) => emit('change', v)"
-      @expand="(v: string[]) => emit('expand', v)"
+      @change="v => emit('change', String(v))"
+      @expand="values => emit('expand', values.map(String))"
     >
       <template v-for="item in navItems" :key="item.key">
         <TSubmenu v-if="item.children" :key="String(collapsed)" :value="item.key" :data-nav-group="item.key">

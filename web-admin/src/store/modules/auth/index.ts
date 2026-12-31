@@ -4,7 +4,7 @@ import { defineStore } from 'pinia';
 import { useLoading } from '@sa/hooks';
 import { NotifyPlugin } from 'tdesign-vue-next';
 import { fetchGetUserInfo, fetchLogin, fetchLogout } from '@/service/api';
-import type { UserInfo } from '@/service/api/goddi/auth';
+import {finishOIDC,type LoginResponse,type UserInfo} from '@/service/api/goddi/auth';
 import { $t } from '@/locales';
 import { SetupStoreId } from '@/enum';
 import { useRouteStore } from '../route';
@@ -115,6 +115,18 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
         throw error ?? new Error($t('page.login.common.loginSuccess') ? 'Login failed' : 'Login failed');
       }
 
+      await acceptSession(loginData);
+    } finally {
+      endLoading();
+    }
+  }
+
+  async function completeSSO(code?:string){
+    startLoading();
+    try {await acceptSession(await finishOIDC(code))}
+    finally{endLoading()}
+  }
+  async function acceptSession(loginData:LoginResponse){
       // 1. store tokens (sessionStorage)
       setAuthStorage(loginData.token, loginData.csrf_token);
       token.value = loginData.token;
@@ -139,9 +151,6 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
         content: $t('page.login.common.welcomeBack', { userName: userInfo.userName }),
         duration: 4500
       });
-    } finally {
-      endLoading();
-    }
   }
 
   async function getUserInfoInstance() {
@@ -220,6 +229,7 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
     hasAnyPermission,
     resetStore,
     login,
+    completeSSO,
     logout,
     initUserInfo
   };

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import IPv6Explorer from '@/components/IPv6Explorer.vue';
 import { computed, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { DialogPlugin, Link as TLink, MessagePlugin, Space as TSpace, Tag as TTag } from 'tdesign-vue-next';
-import type { FormInstanceFunctions, PrimaryTableCol } from 'tdesign-vue-next';
+import type { FormInstanceFunctions, FormRules, PrimaryTableCol } from 'tdesign-vue-next';
 import RemoteTable from '@/components/RemoteTable.vue';
 import ImportAddressesDialog from '@/components/ipam/ImportAddressesDialog.vue';
+import BranchPlan from '@/components/ipam/BranchPlan.vue';
 import PoolWizardDialog from '@/components/ipam/PoolWizardDialog.vue';
 import ReverseZoneDialog from '@/components/ipam/ReverseZoneDialog.vue';
 import { usePermission } from '@/composables/usePermission';
@@ -23,9 +25,11 @@ defineOptions({ name: 'IPAMSubnetsPage' });
 
 const { t } = useI18n();
 const perm = usePermission();
+const branch=ref(false);
 
 const tableRef = ref<{ reload: () => Promise<void> } | null>(null);
 const lifecycleFilter = ref('active');
+const tableParams = computed(() => ({ lifecycle_state: lifecycleFilter.value }));
 const formRef = ref<FormInstanceFunctions | null>(null);
 const showModal = ref(false);
 const submitting = ref(false);
@@ -53,7 +57,7 @@ const formData = reactive<CreateIPAMSubnetRequest>({
   description: ''
 });
 
-const formRules = computed(() => ({
+const formRules = computed<FormRules>(() => ({
   name: [{ required: true, message: t('common.name') + t('common.required'), type: 'error' }],
   space_id: [{ required: true, message: t('ipam.spaces.title') + t('common.required'), type: 'error' }],
   cidr: [{ required: true, message: t('ipam.subnets.cidr') + t('common.required'), type: 'error' }]
@@ -108,16 +112,11 @@ const columns = computed<PrimaryTableCol[]>(() => [
 /** Wraps getList to also refresh the space picker in the same pass. */
 async function fetchSubnets(params: Record<string, unknown>) {
   const [result, spaces] = await Promise.all([
-    listIPAMSubnets({ ...params, lifecycle_state: lifecycleFilter.value }),
+    listIPAMSubnets(params),
     listIPAMSpaces({ page: 1, page_size: 100 })
   ]);
   spaceOptions.value = spaces.data.map(s => ({ label: s.name, value: s.id }));
   return result;
-}
-
-function handleLifecycleChange(value: string) {
-  lifecycleFilter.value = value;
-  void tableRef.value?.reload();
 }
 
 function openImport(row: IPAMSubnet) {
@@ -218,25 +217,26 @@ function confirmDelete(id: string) {
     <TCard :bordered="false" class="td-page-header">
       <h2>{{ t('ipam.subnets.title') }}</h2>
       <TSpace size="small">
+        <IPv6Explorer initial="tree" />
+        <TButton v-if="perm.canRead('dns')&&perm.canRead('dhcp')&&perm.canWrite('ipam')" variant="outline" @click="branch=true">{{ t('ddi.branch') }}</TButton>
         <TButton v-if="perm.canWrite('ipam')" theme="primary" @click="openCreate">
           <template #icon><TIcon name="add" /></template>
           {{ t('ipam.subnets.createSubnet') }}
         </TButton>
         <TSelect
-          :value="lifecycleFilter"
+          v-model="lifecycleFilter"
           :options="[
             { label: t('ipam.lifecycleActive'), value: 'active' },
             { label: t('ipam.lifecycleRetired'), value: 'retired' },
             { label: t('ipam.lifecycleAll'), value: 'all' }
           ]"
           style="width: 140px"
-          @change="handleLifecycleChange"
         />
         <TButton variant="outline" @click="tableRef?.reload()">{{ t('common.refresh') }}</TButton>
       </TSpace>
     </TCard>
 
-    <RemoteTable ref="tableRef" :columns="columns" :fetcher="fetchSubnets" />
+    <RemoteTable ref="tableRef" :columns="columns" :fetcher="fetchSubnets" :params="tableParams" />
 
     <TDialog
       v-model:visible="showModal"
@@ -274,6 +274,7 @@ function confirmDelete(id: string) {
       :subnet-label="importSubnetLabel"
       @imported="tableRef?.reload()"
     />
+    <BranchPlan v-model:visible="branch" />
     <PoolWizardDialog
       v-model:show="showPool"
       :subnet-id="poolSubnetId"

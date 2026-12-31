@@ -4,7 +4,7 @@
 // result before the first run, gates the run action on permission, survives an
 // error read, fits 1024px and translates on a language switch.
 const { chromium } = require('playwright');
-const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
+const { BASE, shot, launchOpts, loginSeeded, submitLogin } = require('./common.cjs');
 
 (async () => {
   const b = await chromium.launch(launchOpts());
@@ -13,11 +13,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   p.on('pageerror', (e) => errs.push('PAGEERROR: ' + e.message));
   const step = (n, ok, x = '') => console.log(`${ok ? 'PASS' : 'FAIL'} | ${n}${x ? ' | ' + x : ''}`);
 
-  await p.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-  await p.locator('input').nth(0).fill(USER);
-  await p.locator('input').nth(1).fill(PASS);
-  await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-  await p.waitForTimeout(1800);
+  await loginSeeded(p);
   step('logged in', !p.url().includes('/login'));
 
   await p.goto(BASE + '/tools/diagnostics', { waitUntil: 'networkidle' });
@@ -31,7 +27,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
 
   // A real run through the real API.
   await p.locator('button', { hasText: /运行诊断|Run diagnostics/i }).first().click();
-  await p.waitForTimeout(2500);
+  await p.getByText(/no remote node|data-plane probe/i).first().waitFor();
   const after = await p.locator('body').innerText();
   step('UI44 real job reported',
     /committed/i.test(after) && /本地诊断|goroutines/i.test(after) && /任务 ID|Job ID/i.test(after),
@@ -41,9 +37,8 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
   // Error state must surface rather than a silent blank page.
   await p.route('**/api/v2/system/diagnostics*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":500,"message":"boom"}' }));
   await p.reload({ waitUntil: 'networkidle' });
-  await p.waitForTimeout(1000);
-  await p.locator('button', { hasText: /运行诊断|Run diagnostics/i }).first().click().catch(() => {});
-  await p.waitForTimeout(1200);
+  await p.locator('button', { hasText: /运行诊断|Run diagnostics/i }).first().click();
+  await p.locator('.td-page-alert').first().waitFor();
   const errBody = await p.locator('body').innerText();
   step('UI44 error surfaces', /boom|失败|failed/i.test(errBody) || (await p.locator('.t-message').count()) > 0);
   await p.unroute('**/api/v2/system/diagnostics*');
@@ -88,8 +83,7 @@ const { BASE, USER, PASS, shot, launchOpts } = require('./common.cjs');
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('input').nth(0).fill(made.name);
     await p.locator('input').nth(1).fill('AdminPass-0123456789');
-    await p.locator('button[type="submit"], .t-button--theme-primary').first().click();
-    await p.waitForTimeout(1600);
+    await submitLogin(p);
     await p.goto(BASE + '/tools/diagnostics', { waitUntil: 'networkidle' });
     await p.waitForTimeout(1100);
     step('UI44 read-only sees no run action',

@@ -1,17 +1,19 @@
 package lease
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/jincaiw/GoDDI/internal/sqlitepolicy"
 	"log/slog"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jincaiw/GoDDI/internal/dhcp/leasepolicy"
+	"github.com/jincaiw/GoDDI/internal/sqlitepolicy"
 )
 
 // LeaseStatus represents the status of a DHCP lease.
@@ -523,6 +525,31 @@ func (m *Manager) GetHeldLeaseByIP(ip string) (*Lease, error) {
 	return l, nil
 }
 
+// CountActive counts current IPv4 bindings. It does not fetch a page of lease
+// details just to compute a dashboard or diagnostic number.
+func (m *Manager) CountActive(scopeID string) (int64, error) {
+	where := "WHERE status = 'active'"
+	var args []any
+	if scopeID != "" {
+		where += " AND scope_id = ?"
+		args = append(args, scopeID)
+	}
+	return m.countLive(where, args)
+}
+
+func (m *Manager) countLive(where string, args []any) (int64, error) {
+	q := `SELECT COUNT(*) FILTER(WHERE live), COUNT(*)-COUNT(live)
+ FROM (SELECT ` + leasepolicy.LiveSQL + ` AS live FROM dhcp_leases ` + where + ")"
+	var total, unknown int64
+	if err := m.db.QueryRow(q, args...).Scan(&total, &unknown); err != nil {
+		return 0, err
+	}
+	if unknown != 0 {
+		return 0, leasepolicy.ErrInvalidLeaseTime
+	}
+	return total, nil
+}
+
 // ListLeases lists leases with filtering and pagination.
 func (m *Manager) ListLeases(filter LeaseFilter) ([]Lease, int64, error) {
 	var conditions []string
@@ -568,9 +595,19 @@ func (m *Manager) ListLeases(filter LeaseFilter) ([]Lease, int64, error) {
 	}
 
 	var total int64
-	countSQL := "SELECT COUNT(*) FROM dhcp_leases " + whereClause
-	if err := m.db.QueryRow(countSQL, args...).Scan(&total); err != nil {
-		return nil, 0, err
+	if filter.Status == LeaseStatusActive {
+		// The active drill-down must agree with CountActive even between sweeps.
+		var err error
+		total, err = m.countLive(whereClause, args)
+		if err != nil {
+			return nil, 0, err
+		}
+		whereClause += " AND " + leasepolicy.LiveSQL
+	} else {
+		countSQL := "SELECT COUNT(*) FROM dhcp_leases " + whereClause
+		if err := m.db.QueryRow(countSQL, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	page := filter.Page
@@ -931,6 +968,13 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Use one cutoff for both statements. A deadline crossed while reading
+	// rows belongs to the next sweep, including its audit and DNS teardown.
+	var cutoff float64
+	if err := tx.QueryRow("SELECT julianday('now')").Scan(&cutoff); err != nil {
+		return nil, fmt.Errorf("reading expiry cutoff: %w", err)
+	}
+	statusArgs = append(statusArgs, cutoff)
 	// Materialize the candidates first: the cursor must be fully drained and
 	// closed before the UPDATE runs. With SetMaxOpenConns(1) a query issued
 	// while a cursor is still open waits forever on the connection that cursor
@@ -938,8 +982,7 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 	selectSQL := `SELECT id, scope_id, ip_address, mac_address, hostname, client_id,
 		lease_start, lease_end, status, last_seen, generation
 		FROM dhcp_leases
-		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')
-		  AND lease_end NOT IN ('0xffffffff','0xFFFFFFFF','4294967295')`
+		WHERE status IN (` + placeholder + `) AND ` + leasepolicy.ExpiredAtSQL
 	rows, err := tx.Query(selectSQL, statusArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("selecting expired leases: %w", err)
@@ -963,13 +1006,8 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 		return nil, fmt.Errorf("iterating expired leases: %w", err)
 	}
 
-	// An unbounded historical expiry must never be swept. julianday() already
-	// yields NULL for a non-timestamp, which compares false, but the sentinel is
-	// spelled several ways in old data and a future reader must not have to
-	// rediscover that the exclusion is load-bearing.
 	updateSQL := `UPDATE dhcp_leases SET status=?
-		WHERE status IN (` + placeholder + `) AND julianday(lease_end) <= julianday('now')
-		  AND lease_end NOT IN ('0xffffffff','0xFFFFFFFF','4294967295')`
+		WHERE status IN (` + placeholder + `) AND ` + leasepolicy.ExpiredAtSQL
 	args := append([]interface{}{string(LeaseStatusExpired)}, statusArgs...)
 	if _, err := tx.Exec(updateSQL, args...); err != nil {
 		return nil, fmt.Errorf("failed to expire leases: %w", err)
@@ -1029,11 +1067,12 @@ func (m *Manager) ExpireLeases() ([]*Lease, error) {
 // REQUEST path needs the same answer for an address a client names directly,
 // which never goes through the allocator.
 func (m *Manager) FencedStatusOf(ip string) (string, error) {
-	if !m.hasFencedProjection() {
-		return "", nil
+	present, err := hasFencedProjection(context.Background(), m.db)
+	if err != nil || !present {
+		return "", err
 	}
 	var status string
-	err := m.db.QueryRow(`SELECT status FROM ipam_fenced_addresses WHERE ip_address = ?`, ip).Scan(&status)
+	err = m.db.QueryRow(`SELECT status FROM ipam_fenced_addresses WHERE ip_address = ?`, ip).Scan(&status)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1050,10 +1089,15 @@ func (m *Manager) FencedStatusOf(ip string) (string, error) {
 // them always has it. A store without it is one where IPAM is not linked, and the
 // allocator must behave exactly as it did before the projection existed rather
 // than fail every allocation.
-func (m *Manager) hasFencedProjection() bool {
-	var one int
-	err := m.db.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses'`).Scan(&one)
-	return err == nil && one == 1
+func hasFencedProjection(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (bool, error) {
+	var present bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='ipam_fenced_addresses')`).Scan(&present)
+	if err != nil {
+		return false, fmt.Errorf("reading IPAM projection metadata: %w", err)
+	}
+	return present, nil
 }
 
 func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
@@ -1092,15 +1136,21 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	// IPAM is not a candidate, even though no lease holds it. It is read only if
 	// the projection exists, because a deployment without IPAM linked has no such
 	// table and the absence means "nothing fenced", not "an error".
+	// Duplicates are harmless in the numeric gap walk. UNION ALL avoids
+	// first building a second, lexicographically sorted set in SQLite.
+	present, err := hasFencedProjection(context.Background(), m.db)
+	if err != nil {
+		return "", err
+	}
 	fencedArm := ""
-	if m.hasFencedProjection() {
+	if present {
 		fencedArm = `
-		UNION
+		UNION ALL
 		SELECT ip_address FROM ipam_fenced_addresses`
 	}
 	heldQuery := `SELECT ip_address FROM dhcp_leases
 			WHERE scope_id = ? AND status IN (` + statusPlaceholders + `)
-		UNION
+		UNION ALL
 		SELECT ip_address FROM dhcp_reservations
 			WHERE scope_id = ? AND enabled = 1` + fencedArm
 
@@ -1115,7 +1165,12 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	// so issuing a query while this cursor is open would block forever rather
 	// than fail. Nothing else is queried on this path, and closing here keeps
 	// it that way.
+	// Treat subnet edges like any other exclusion. Skipping an edge
+	// after the walk could return a host already held by another client.
 	taken := make([]uint64, 0, 256)
+	for _, edge := range poolEdges(subnet, uint32(from), uint32(to)) {
+		taken = append(taken, uint64(edge))
+	}
 	for rows.Next() {
 		var ip string
 		if err := rows.Scan(&ip); err != nil {
@@ -1126,7 +1181,7 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 		// matching the old per-candidate query: such a row could never have
 		// matched a candidate either, so treating it as held would refuse
 		// addresses the previous behaviour handed out.
-		if v, ok := ipv4ToUint64(ip); ok {
+		if v, ok := ipv4ToUint64(ip); ok && v >= from && v <= to {
 			taken = append(taken, v)
 		}
 	}
@@ -1136,14 +1191,14 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 	}
 	rows.Close()
 
-	sort.Slice(taken, func(i, j int) bool { return taken[i] < taken[j] })
+	slices.Sort(taken)
 
 	// Walk the held set looking for the first gap. `next` only ever moves
 	// forward, so the walk is one pass and the answer is the same address the
 	// per-candidate probe would have returned.
 	next := from
 	for _, v := range taken {
-		if v < next || v > to {
+		if v < next {
 			continue
 		}
 		if v > next {
@@ -1151,25 +1206,27 @@ func (m *Manager) FindAvailableIP(scopeID string) (string, error) {
 		}
 		next = v + 1
 	}
-	// Never offer the subnet's network or broadcast address. The REQUEST path
-	// refuses them, so offering one buys an offer, a NAK and a fresh DISCOVER --
-	// churn on every new client -- and in a pool whose last free address is the
-	// broadcast it is also the reason the pool looks exhausted. RFC 3021 /31 and a
-	// /32 have neither address.
-	if network, broadcast, ok := subnetEdges(subnet); ok {
-		skip := map[uint64]bool{network: true, broadcast: true}
-		for skip[next] && next <= to {
-			next++
-		}
-		if next > to {
-			return "", fmt.Errorf("no available IP addresses in scope")
-		}
-	}
 
 	if next > to {
 		return "", fmt.Errorf("no available IP addresses in scope")
 	}
 	return uint64ToIPv4(next), nil
+}
+
+// poolEdges restricts the network and broadcast exclusions to this pool.
+// /31 point-to-point links and /32 host ranges do not exclude either end.
+func poolEdges(cidr string, lo, hi uint32) []uint32 {
+	network, broadcast, ok := subnetEdges(cidr)
+	if !ok {
+		return nil
+	}
+	var edges []uint32
+	for _, ip := range [...]uint32{uint32(network), uint32(broadcast)} {
+		if ip >= lo && ip <= hi {
+			edges = append(edges, ip)
+		}
+	}
+	return edges
 }
 
 // subnetEdges returns the network and broadcast addresses of an IPv4 CIDR, or

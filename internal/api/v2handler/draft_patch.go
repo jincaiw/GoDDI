@@ -152,6 +152,9 @@ func PatchDraft(w http.ResponseWriter, r *http.Request, resourceType, resourceID
 		writeV2Error(w, http.StatusNotFound, "draft not found")
 		return
 	}
+	if !allowDraft(w, r, d, "write") {
+		return
+	}
 	// The draft must govern this resource type. The id is not compared to the
 	// draft's resourceId: a create appends the object it built, whose id is the
 	// id the caller then addresses, so equality with the draft's original
@@ -182,6 +185,10 @@ func PatchDraft(w http.ResponseWriter, r *http.Request, resourceType, resourceID
 	merged, err := patchDraftContent(d.Content, resourceID, patch)
 	if err != nil {
 		writeV2Error(w, http.StatusBadRequest, "the patch is not valid JSON")
+		return
+	}
+	if !changeZonesAllowed(r, resourceType, merged, "write") {
+		writeV2Error(w, http.StatusForbidden, "zone access denied")
 		return
 	}
 	updated, err := svc.Update(ref.ID, ref.Version, merged, "v2-client")

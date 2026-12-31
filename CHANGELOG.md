@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.29.0 — 2026-12-31
+
+- IPAM separates allocatable capacity, reservations, active leases and occupied pool addresses. Search by address, hostname, MAC or lease ID, choose an address space and inspect ownership at a point in time. Live permissions apply to search, evidence and export.
+- DHCPv4 can turn a verified active lease into a reservation on the local authoritative SQLite store. The lease remains active. A and PTR changes are previews. Low-capacity events track sustained shortages and observed recovery.
+- The dashboard links directly to addresses, leases and recent queries. DNS and DHCP logs retain filters. The console loads UI components on demand and keeps the subnet wizard usable on narrow screens.
+- DNS enforces zone view bindings for client networks and reports authoritative signing separately from recursive validation. Fixes include live WAL pool refresh, atomic subnet prefill, lifecycle filters and draining DNS logs once during shutdown.
+- Review draft impact and branch subnet plans, check and replay mapped CSV imports, reconcile site inventory, examine snapshot coverage and run isolated restore drills. Optional OIDC maps explicitly linked identities to allowed local roles. Local sign-in remains the default.
+- IPv6 prefix planning and experimental address and prefix delegation include visibility into client bindings. DHCPv6 relay, dynamic DNS and HA interoperability still require separate validation.
+
+**Upgrade.** Back up the complete deployment before upgrading. Control migrations 070–075 and data-plane migrations 030–033 run on startup. A configuration snapshot alone does not contain active leases, host keys or all runtime state. Restore a matching pre-upgrade backup when reverting to v0.28.0.
+
+**Deployment limits.** Branch plans are read-only. Host operations and external notification delivery require a trusted service or receiver. Single-host container tests do not certify physical quorum, fencing or hardware durability.
+
 ## v0.28.0 — 2026-12-27
 
 - DHCP and IPAM retry recoverable SQLite projection errors without a process restart. Regression drills cover blocked writes, lease continuity and backlog recovery.

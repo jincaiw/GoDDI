@@ -74,8 +74,13 @@ func ExportDHCP(db *sql.DB) (json.RawMessage, error) {
 		return nil, fmt.Errorf("exporting reservations: %w", err)
 	}
 	data["reservations"] = reservations
+	identities, err := exportTable(db, "SELECT reservation_id,scope_id,identity_type,client_key,ip_address,enabled,created_at FROM dhcp_reservation_identity")
+	if err != nil {
+		return nil, fmt.Errorf("exporting reservation identities: %w", err)
+	}
+	data["identities"] = identities
 
-	leases, err := exportTable(db, "SELECT id, scope_id, ip_address, mac_address, hostname, client_id, lease_start, lease_end, status, last_seen FROM dhcp_leases")
+	leases, err := exportTable(db, "SELECT id, scope_id, ip_address, mac_address, hostname, client_id, lease_start, lease_end, status, last_seen,generation FROM dhcp_leases")
 	if err != nil {
 		return nil, fmt.Errorf("exporting leases: %w", err)
 	}

@@ -69,24 +69,24 @@ func DiagnoseDHCP(w http.ResponseWriter, r *http.Request) {
 		writeV2Error(w, http.StatusBadRequest, "scopeId does not name an existing scope")
 		return
 	}
-	var optionCount, leaseCount int
+	var optionCount int
 	if err := db.QueryRow(
 		`SELECT COUNT(*) FROM dhcp_options WHERE scope_id = ?`, sid.String()).
 		Scan(&optionCount); err != nil {
 		writeV2Error(w, http.StatusInternalServerError, "reading option count failed")
 		return
 	}
-	if err := db.QueryRow(
-		`SELECT COUNT(*) FROM dhcp_leases WHERE scope_id = ? AND status = 'active'`,
-		sid.String()).Scan(&leaseCount); err != nil {
-		writeV2Error(w, http.StatusInternalServerError, "reading lease count failed")
-		return
+	leaseDetail := "current active lease count unknown on this node"
+	if svc := handler.DHCPServices; svc != nil && !svc.LeasesAreReplica && svc.LeaseMgr != nil {
+		if count, err := svc.LeaseMgr.CountActive(sid.String()); err == nil {
+			leaseDetail = strconv.FormatInt(count, 10) + " active lease(s)"
+		}
 	}
 	details := []string{
 		"scope " + scopeName + " subnet " + subnet,
 		"scope enabled: " + strconv.FormatBool(enabled != 0),
 		strconv.Itoa(optionCount) + " configured option(s)",
-		strconv.Itoa(leaseCount) + " active lease(s)",
+		leaseDetail,
 		"relay address recorded as " + body.RelayAddress,
 	}
 	if !relayIsIP {
@@ -95,7 +95,7 @@ func DiagnoseDHCP(w http.ResponseWriter, r *http.Request) {
 	details = append(details,
 		"no relay, option-82 or VRF trust source exists in this build; nothing was verified about the relay")
 	summary := "local DHCP facts for scope " + scopeName +
-		" (" + strconv.Itoa(leaseCount) + " active lease(s)); relay not verified"
+		" (" + leaseDetail + "); relay not verified"
 	payload, err := json.Marshal(struct {
 		RequestID string   `json:"requestId"`
 		Summary   string   `json:"summary"`

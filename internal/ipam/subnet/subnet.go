@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"strings"
 
@@ -140,13 +139,20 @@ func (m *Manager) CreateSubnet(spaceID, name, cidr string, opts SubnetOptions) (
 		return nil, err
 	}
 
-	// Check for overlap with existing subnets.
-	if err := m.checkOverlap(canonical, "", spaceID); err != nil {
+	// Keep the overlap check, parent and all address batches in a single
+	// transaction. A failed prefill must not leave a half-created subnet.
+	tx, err := m.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("begin subnet creation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := checkOverlap(tx, canonical, "", spaceID); err != nil {
 		return nil, err
 	}
 
 	var spaceExists int
-	if err := m.db.QueryRow("SELECT COUNT(*) FROM ipam_spaces WHERE id = ? AND lifecycle_state = ?", spaceID, lifecycle.Active).Scan(&spaceExists); err != nil {
+	if err := tx.QueryRow("SELECT COUNT(*) FROM ipam_spaces WHERE id = ? AND lifecycle_state = ?", spaceID, lifecycle.Active).Scan(&spaceExists); err != nil {
 		return nil, fmt.Errorf("failed to verify space: %w", err)
 	}
 	if spaceExists == 0 {
@@ -159,7 +165,7 @@ func (m *Manager) CreateSubnet(spaceID, name, cidr string, opts SubnetOptions) (
 		vlanID = *opts.VLANID
 	}
 
-	_, err = m.db.Exec(`
+	_, err = tx.Exec(`
 		INSERT INTO ipam_subnets (id, space_id, name, cidr, vlan_id, location, description, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
 		id, spaceID, name, canonical, vlanID, opts.Location, opts.Description)
@@ -167,9 +173,23 @@ func (m *Manager) CreateSubnet(spaceID, name, cidr string, opts SubnetOptions) (
 		return nil, fmt.Errorf("failed to create subnet: %w", err)
 	}
 
-	m.autoCreateAddresses(id, spaceID, ipNet)
+	if err := autoCreateAddresses(tx, id, spaceID, ipNet); err != nil {
+		return nil, err
+	}
+	return commitSubnet(tx, id)
+}
 
-	return m.GetSubnet(id)
+// Read the exact row we are about to commit, without reacquiring a pooled
+// connection or racing a second writer after the commit.
+func commitSubnet(tx *sql.Tx, id string) (*Subnet, error) {
+	s, err := getSubnet(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit subnet: %w", err)
+	}
+	return s, nil
 }
 
 // canonicalCIDR validates a CIDR and returns its canonical text.
@@ -217,11 +237,15 @@ func materialize(ipNet *net.IPNet) bool {
 
 // GetSubnet retrieves a subnet by ID.
 func (m *Manager) GetSubnet(id string) (*Subnet, error) {
+	return getSubnet(m.db, id)
+}
+
+func getSubnet(q querier, id string) (*Subnet, error) {
 	s := &Subnet{}
 	var vlanID sql.NullInt64
 	var location, description sql.NullString
 
-	err := m.db.QueryRow(`
+	err := q.QueryRow(`
 		SELECT id, space_id, name, cidr, vlan_id, location, description, lifecycle_state,
 			COALESCE(retired_at, ''), COALESCE(retired_by, ''), COALESCE(retire_reason, ''),
 			created_at, updated_at
@@ -336,7 +360,13 @@ func (m *Manager) ListSubnets(filter SubnetFilter) ([]Subnet, int64, error) {
 
 // UpdateSubnet updates a subnet.
 func (m *Manager) UpdateSubnet(id string, opts SubnetOptions) (*Subnet, error) {
-	existing, err := m.GetSubnet(id)
+	tx, err := m.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("begin subnet update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	existing, err := getSubnet(tx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -353,10 +383,10 @@ func (m *Manager) UpdateSubnet(id string, opts SubnetOptions) (*Subnet, error) {
 			return nil, err
 		}
 		if canonical != existing.CIDR {
-			if err := m.checkOverlap(canonical, id, existing.SpaceID); err != nil {
+			if err := checkOverlap(tx, canonical, id, existing.SpaceID); err != nil {
 				return nil, err
 			}
-			if err := m.resizeAddresses(id, existing.SpaceID, existing.CIDR, canonical, ipNet); err != nil {
+			if err := resizeAddresses(tx, id, existing.SpaceID, existing.CIDR, canonical, ipNet); err != nil {
 				return nil, err
 			}
 			existing.CIDR = canonical
@@ -377,14 +407,14 @@ func (m *Manager) UpdateSubnet(id string, opts SubnetOptions) (*Subnet, error) {
 		vlanID = existing.VLANID
 	}
 
-	_, err = m.db.Exec(`
+	_, err = tx.Exec(`
 		UPDATE ipam_subnets SET name=?, cidr=?, vlan_id=?, location=?, description=?, updated_at=datetime('now')
 		WHERE id=?`, existing.Name, existing.CIDR, vlanID, existing.Location, existing.Description, id)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update subnet: %w", err)
 	}
 
-	return m.GetSubnet(id)
+	return commitSubnet(tx, id)
 }
 
 // resizeAddresses reconciles materialised address rows with a new CIDR.
@@ -395,13 +425,7 @@ func (m *Manager) UpdateSubnet(id string, opts SubnetOptions) (*Subnet, error) {
 // refuses to shrink or move. A subnet whose rows are all available can be
 // rebuilt freely, which is the common case for a subnet whose range was
 // entered one octet too wide.
-func (m *Manager) resizeAddresses(subnetID, spaceID, oldCIDR, newCIDR string, newNet *net.IPNet) error {
-	tx, err := m.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin resize: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
+func resizeAddresses(tx *sql.Tx, subnetID, spaceID, oldCIDR, newCIDR string, newNet *net.IPNet) error {
 	var occupied int64
 	if err := tx.QueryRow(
 		"SELECT COUNT(*) FROM ipam_addresses WHERE subnet_id = ? AND status <> 'available'",
@@ -417,12 +441,7 @@ func (m *Manager) resizeAddresses(subnetID, spaceID, oldCIDR, newCIDR string, ne
 	if _, err := tx.Exec("DELETE FROM ipam_addresses WHERE subnet_id = ?", subnetID); err != nil {
 		return fmt.Errorf("clear addresses: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit resize: %w", err)
-	}
-
-	m.autoCreateAddresses(subnetID, spaceID, newNet)
-	return nil
+	return autoCreateAddresses(tx, subnetID, spaceID, newNet)
 }
 
 // RetireSubnet marks a subnet as retired instead of deleting it.
@@ -490,7 +509,7 @@ func (m *Manager) RestoreSubnet(id string) (*Subnet, error) {
 	if parentState != lifecycle.Active {
 		return nil, fmt.Errorf("%w: parent space is %s", ErrSpaceNotActive, parentState)
 	}
-	if err := m.checkOverlap(existing.CIDR, id, existing.SpaceID); err != nil {
+	if err := checkOverlap(m.db, existing.CIDR, id, existing.SpaceID); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSubnetActiveConflict, err)
 	}
 	deps, err := m.CheckDependencies(id)
@@ -581,6 +600,8 @@ func (m *Manager) GetUsageStats(subnetID string) (*UsageStats, error) {
 	// representable value).
 	hostBits := bits - ones
 	switch {
+	case bits == 32:
+		stats.Total = usableV4(hostBits)
 	case hostBits >= 63:
 		stats.Total = 1 << 62 // cap at a very large but representable value
 	case hostBits < 0:
@@ -588,16 +609,6 @@ func (m *Manager) GetUsageStats(subnetID string) (*UsageStats, error) {
 	default:
 		stats.Total = int64(1) << uint(hostBits)
 	}
-	// Reserve network and broadcast for IPv4, but only where they exist:
-	// /31 is a point-to-point link (RFC 3021) and /32 is a host route, so
-	// neither has a reserved pair to subtract.
-	if bits == 32 && hostBits >= 2 {
-		stats.Total -= 2
-	}
-	if stats.Total < 0 {
-		stats.Total = 0
-	}
-
 	stats.Materialized = materialize(ipNet)
 
 	// Count by status.
@@ -835,13 +846,13 @@ func (m *Manager) GenerateReverseZone(subnetID string) (string, error) {
 // spaces are separate address plans; only within one space must they be
 // disjoint, which is also what makes (space_id, ip_address) a valid identity
 // for an address.
-func (m *Manager) checkOverlap(cidr, excludeID, spaceID string) error {
+func checkOverlap(q querier, cidr, excludeID, spaceID string) error {
 	_, newNet, err := net.ParseCIDR(cidr)
 	if err != nil {
 		return fmt.Errorf("invalid CIDR: %w", err)
 	}
 
-	rows, err := m.db.Query("SELECT id, cidr FROM ipam_subnets WHERE space_id = ? AND lifecycle_state = ?", spaceID, lifecycle.Active)
+	rows, err := q.Query("SELECT id, cidr FROM ipam_subnets WHERE space_id = ? AND lifecycle_state = ?", spaceID, lifecycle.Active)
 	if err != nil {
 		return fmt.Errorf("check overlap: %w", err)
 	}
@@ -849,8 +860,8 @@ func (m *Manager) checkOverlap(cidr, excludeID, spaceID string) error {
 
 	for rows.Next() {
 		var id, existingCIDR string
-		if rows.Scan(&id, &existingCIDR) != nil {
-			continue
+		if err := rows.Scan(&id, &existingCIDR); err != nil {
+			return fmt.Errorf("read subnet for overlap check: %w", err)
 		}
 		if id == excludeID {
 			continue
@@ -939,87 +950,56 @@ func bytesCompare(a, b net.IP) int {
 	return 0
 }
 
-// autoCreateAddresses creates IP address entries for all IPs in a subnet.
-//
-// Only subnets at or below autoCreateMaxAddresses are materialised. Larger
-// subnets stay sparse: their rows are created on demand by the allocation
-// path, so a /8 or an IPv6 /64 costs nothing until something touches an
-// address in it. Pre-creating one row per address -- or, worse, one bit per
-// address -- does not survive contact with a real IPv6 prefix.
-//
-// The work runs in batches inside one transaction per batch to keep the
-// per-insert cost low. It is safe to call after the subnet row has been
-// committed, and safe to call twice: existing rows are left untouched.
-func (m *Manager) autoCreateAddresses(subnetID, spaceID string, ipNet *net.IPNet) {
+// autoCreateAddresses pre-fills small ranges within the caller's transaction.
+// Larger ranges stay sparse. The address allocator creates their rows on demand.
+func autoCreateAddresses(tx *sql.Tx, subnetID, spaceID string, ipNet *net.IPNet) error {
 	if !materialize(ipNet) {
-		return
+		return nil
 	}
 
 	ones, bits := ipNet.Mask.Size()
 	hostBits := bits - ones
-	ip := make(net.IP, len(ipNet.IP))
-	copy(ip, ipNet.IP)
-
-	// Skip network address (and, for IPv4, stop before the broadcast).
-	if hostBits > 0 {
+	ip := append(net.IP(nil), ipNet.IP...)
+	// Match candidatesInSubnet: /31 has two usable point-to-point endpoints,
+	// and a host prefix has one. IPv6 has no broadcast address.
+	if hostBits > 0 && !(bits == 32 && hostBits == 1) {
 		incIP(ip)
 	}
 
 	var broadcast net.IP
 	if bits == 32 && hostBits >= 2 {
-		_, end := networkRange(ipNet)
-		broadcast = end
+		_, broadcast = networkRange(ipNet)
 	}
 
-	const autoCreateBatchSize = 500
-	batch := make([]string, 0, autoCreateBatchSize)
-	flush := func() {
-		if len(batch) == 0 {
-			return
+	// Bind only the UUID and IP per row. Even a full batch stays below
+	// SQLite's original limit of 999 variables. Reuse the argument buffer.
+	const batchSize = 400
+	args := make([]any, 0, 2*batchSize+2)
+	flush := func() error {
+		if len(args) == 0 {
+			return nil
 		}
-		if err := m.insertAddressBatch(subnetID, spaceID, batch); err != nil {
-			slog.Warn("ipam: autoCreateAddresses batch insert failed",
-				"subnet_id", subnetID, "batch_size", len(batch), "error", err)
+		query := `WITH seed(id,ip) AS (VALUES ` + strings.Repeat("(?,?),", len(args)/2-1) + `(?,?))
+			INSERT INTO ipam_addresses
+				(id, subnet_id, space_id, ip_address, status, observed_state, created_at, updated_at)
+			SELECT id, ?, ?, ip, 'available', 'unknown', datetime('now'), datetime('now') FROM seed
+			WHERE true ON CONFLICT(space_id,ip_address) DO NOTHING`
+		if _, err := tx.Exec(query, append(args, subnetID, spaceID)...); err != nil {
+			return fmt.Errorf("prefill subnet addresses: %w", err)
 		}
-		batch = batch[:0]
+		args = args[:0]
+		return nil
 	}
-
-	for ipNet.Contains(ip) {
-		if broadcast != nil && ip.Equal(broadcast) {
-			break
-		}
-		batch = append(batch, ip.String())
-		if len(batch) >= autoCreateBatchSize {
-			flush()
+	for ipNet.Contains(ip) && (broadcast == nil || !ip.Equal(broadcast)) {
+		args = append(args, uuid.NewString(), ip.String())
+		if len(args) == 2*batchSize {
+			if err := flush(); err != nil {
+				return err
+			}
 		}
 		incIP(ip)
 	}
-	flush()
-}
-
-// insertAddressBatch inserts a batch of IP address rows in a single
-// transaction. Existing rows (space_id, ip_address) are left untouched via
-// INSERT OR IGNORE so the operation is idempotent.
-func (m *Manager) insertAddressBatch(subnetID, spaceID string, ips []string) error {
-	tx, err := m.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.Prepare(`
-		INSERT OR IGNORE INTO ipam_addresses
-			(id, subnet_id, space_id, ip_address, status, observed_state, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'available', 'unknown', datetime('now'), datetime('now'))`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for _, ip := range ips {
-		if _, err := stmt.Exec(uuid.New().String(), subnetID, spaceID, ip); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return flush()
 }
 
 func intPtr(v int) *int          { return &v }

@@ -29,15 +29,17 @@ type DoQConfig struct {
 
 // SSOConfig holds SSO/OIDC configuration.
 type SSOConfig struct {
-	Enabled      bool   `yaml:"enabled" json:"enabled"`
-	Provider     string `yaml:"provider" json:"provider"`
-	Authority    string `yaml:"authority" json:"authority"`
-	ClientID     string `yaml:"client_id" json:"client_id"`
-	ClientSecret string `yaml:"client_secret" json:"client_secret"`
-	DiscoveryURL string `yaml:"discovery_url" json:"discovery_url"`
-	Scopes       string `yaml:"scopes" json:"scopes"`
-	AutoRegister bool   `yaml:"auto_register" json:"auto_register"`
-	GroupMapping string `yaml:"group_mapping" json:"group_mapping"`
+	Enabled      bool              `yaml:"enabled" json:"enabled"`
+	Provider     string            `yaml:"provider" json:"provider"`
+	Authority    string            `yaml:"authority" json:"authority"`
+	ClientID     string            `yaml:"client_id" json:"client_id"`
+	ClientSecret string            `yaml:"client_secret" json:"-"`
+	RedirectURL  string            `yaml:"redirect_url" json:"redirect_url"`
+	Subjects     map[string]string `yaml:"subjects" json:"-"`
+	DiscoveryURL string            `yaml:"discovery_url" json:"discovery_url"`
+	Scopes       string            `yaml:"scopes" json:"scopes"`
+	AutoRegister bool              `yaml:"auto_register" json:"auto_register"`
+	GroupMapping string            `yaml:"group_mapping" json:"-"`
 }
 
 // ClusterConfig holds cluster configuration.

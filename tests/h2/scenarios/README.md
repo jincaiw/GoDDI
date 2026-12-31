@@ -12,8 +12,8 @@ the executed commands under `tests/h2/reports/<timestamp>/`.
 | H2-004 | one-way replication fault | network-partition.sh + tc on fault-injector |
 | H2-005 | replication latency/loss | tc netem on fault-injector (Linux CI) |
 | H2-006 | replication ack lost | app-level fault injector (Linux CI) |
-| H2-007 | crash after commit before ACK | kill-node.sh during DORA (script) |
-| H2-008 | crash right after ACK | kill-node.sh after client lease |
+| H2-007 | crash after commit before ACK | fault-scenarios.sh observes a new active binding ahead of the mirror acknowledgement, kills the primary, then checks client silence, both recovered copies and retry |
+| H2-008 | crash right after ACK | fault-scenarios.sh kills the primary after the client obtains its lease and checks both copies |
 | H2-009 | duplicate/out-of-order replication | unit/fault harness |
 | H2-010 | lease log gap / hash error | tamper harness (unit) |
 | H2-011 | facts watermark mismatch | tamper harness (unit) |

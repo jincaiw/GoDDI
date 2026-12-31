@@ -88,15 +88,29 @@ func NewManager(db *sql.DB) *Manager {
 	return &Manager{db: db}
 }
 
-// CreateReservation creates a new DHCP reservation.
-//
-// All preconditions (IP belongs to scope, IP not leased, MAC not already
-// reserved) are checked inside a single transaction together with the insert
-// to avoid the TOCTOU race where two concurrent calls could both observe
-// the same valid state and then both succeed in inserting a duplicate row.
+// CreateReservation checks the control scope and duplicates in the same
+// transaction as the insert. Live lease checks use the separate owner DB.
 func (m *Manager) CreateReservation(scopeID, ip, mac, hostname string, opts ReservationOptions) (*Reservation, error) {
+	tx, err := m.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	id, err := CreateReservationTx(tx, scopeID, ip, mac, hostname, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return m.GetReservation(id)
+}
+
+// CreateReservationTx shares the single-row validation and database constraints
+// with the CSV migration transaction. It never commits the caller's transaction.
+func CreateReservationTx(tx *sql.Tx, scopeID, ip, mac, hostname string, opts ReservationOptions) (string, error) {
 	if ip == "" || mac == "" {
-		return nil, fmt.Errorf("%w: ip_address and mac_address are required", ErrInvalidData)
+		return "", fmt.Errorf("%w: ip_address and mac_address are required", ErrInvalidData)
 	}
 
 	// Verify the IP is within the scope's range (if the scope has a known
@@ -104,14 +118,14 @@ func (m *Manager) CreateReservation(scopeID, ip, mac, hostname string, opts Rese
 	// reservations up front.
 	if scopeID != "" {
 		var subnet, startIP, endIP string
-		err := m.db.QueryRow(`SELECT subnet, start_ip, end_ip FROM dhcp_scopes WHERE id = ?`, scopeID).Scan(&subnet, &startIP, &endIP)
+		err := tx.QueryRow(`SELECT subnet, start_ip, end_ip FROM dhcp_scopes WHERE id = ?`, scopeID).Scan(&subnet, &startIP, &endIP)
 		if err == nil {
 			if subnet != "" {
 				_, ipNet, perr := net.ParseCIDR(subnet)
 				if perr == nil {
 					parsed := net.ParseIP(ip)
 					if parsed == nil || !ipNet.Contains(parsed) {
-						return nil, fmt.Errorf("%w: IP %s is not within scope subnet %s", ErrOutOfRange, ip, subnet)
+						return "", fmt.Errorf("%w: IP %s is not within scope subnet %s", ErrOutOfRange, ip, subnet)
 					}
 				}
 			}
@@ -120,7 +134,7 @@ func (m *Manager) CreateReservation(scopeID, ip, mac, hostname string, opts Rese
 				lo := net.ParseIP(startIP)
 				hi := net.ParseIP(endIP)
 				if parsed != nil && lo != nil && hi != nil && !ipInRangeInclusive(parsed, lo, hi) {
-					return nil, fmt.Errorf("%w: IP %s is outside scope range %s..%s", ErrOutOfRange, ip, startIP, endIP)
+					return "", fmt.Errorf("%w: IP %s is outside scope range %s..%s", ErrOutOfRange, ip, startIP, endIP)
 				}
 			}
 		}
@@ -133,13 +147,13 @@ func (m *Manager) CreateReservation(scopeID, ip, mac, hostname string, opts Rese
 	// scope (previously two different MACs could silently bind the same IP,
 	// which corrupts the static mapping).
 	var dupID string
-	if err := m.db.QueryRow(`
+	if err := tx.QueryRow(`
 		SELECT id FROM dhcp_reservations
 		WHERE scope_id = ? AND ip_address = ? AND enabled = 1 LIMIT 1`,
 		scopeID, ip).Scan(&dupID); err == nil {
-		return nil, fmt.Errorf("%w: IP %s already reserved in this scope", ErrDuplicate, ip)
+		return "", fmt.Errorf("%w: IP %s already reserved in this scope", ErrDuplicate, ip)
 	} else if err != sql.ErrNoRows {
-		return nil, fmt.Errorf("failed to check duplicate reservation: %w", err)
+		return "", fmt.Errorf("failed to check duplicate reservation: %w", err)
 	}
 
 	enabled := true
@@ -148,19 +162,19 @@ func (m *Manager) CreateReservation(scopeID, ip, mac, hostname string, opts Rese
 	}
 
 	id := uuid.New().String()
-	_, err := m.db.Exec(`
+	_, err := tx.Exec(`
 		INSERT INTO dhcp_reservations (id, scope_id, ip_address, mac_address, hostname, description, enabled, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
 		id, scopeID, ip, mac, hostname, opts.Description, enabled)
 	if err != nil {
 		// Translate UNIQUE/MAC duplicate-key errors into a clearer message.
 		if isUniqueConstraintErr(err, "mac_address") {
-			return nil, fmt.Errorf("%w: MAC address %s already has a reservation", ErrDuplicate, mac)
+			return "", fmt.Errorf("%w: MAC address %s already has a reservation", ErrDuplicate, mac)
 		}
-		return nil, fmt.Errorf("failed to create reservation: %w", err)
+		return "", fmt.Errorf("failed to create reservation: %w", err)
 	}
 
-	return m.GetReservation(id)
+	return id, nil
 }
 
 // isUniqueConstraintErr returns true if err is a SQLite UNIQUE constraint

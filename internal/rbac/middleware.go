@@ -115,7 +115,7 @@ func RequirePermission(rbacMgr *RBACManager, resource, action string) func(http.
 				return
 			}
 
-			allowed, err := rbacMgr.CheckPermission(userID, resource, action)
+			allowed, err := rbacMgr.RequestPermission(r, resource, action)
 			if err != nil {
 				writeRequestError(r, w, http.StatusInternalServerError, 500, "权限检查失败")
 				return
@@ -141,7 +141,7 @@ func RequireRole(rbacMgr *RBACManager, roleName string) func(http.Handler) http.
 				return
 			}
 
-			roles, err := rbacMgr.GetUserRoles(userID)
+			roles, err := rbacMgr.requestRoles(r)
 			if err != nil {
 				writeRequestError(r, w, http.StatusInternalServerError, 500, "角色检查失败")
 				return

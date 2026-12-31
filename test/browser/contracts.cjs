@@ -24,6 +24,68 @@ const read = p => fs.readFileSync(p, 'utf8');
 let failures = 0;
 const fail = msg => { console.log('FAIL | ' + msg); failures++; };
 
+// The browser and H2 gates share one counter. A page may report several
+// errors in a single line or exit without writing any assertions.
+const { execFileSync } = require('node:child_process');
+for (const [status, input, expected] of [
+  [0, 'PASS | DNS returned SERVFAIL\nerrors: 0', '1 0 0'],
+  [0, 'errors total: 3\nerrors: 2', '0 1 5'],
+  [1, 'FAIL | page unavailable\nerrors: 2', '0 1 2'],
+  [1, '', '0 1 0'],
+  [0, 'PASS | created\nCRUD PASS=1 FAIL=0', '1 0 0'],
+  [1, 'FAIL | missing\nCRUD PASS=0 FAIL=1', '0 1 0']
+]) {
+  const args = ['-v', 'exit_code=' + status, '-f', path.join(__dirname, 'results.awk')];
+  const actual = execFileSync('awk', args, { input, encoding: 'utf8' }).trim();
+  if (actual !== expected) fail('suite counts expected ' + expected + ', got ' + actual);
+}
+
+// Run the real H2 driver with only its filesystem tools on PATH. Even if
+// preflight regresses, the fixture cannot contact Docker or a running API.
+{
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'h2-preflight-'));
+  try {
+    const script = path.join(temp, 'scripts', 'fault-scenarios.sh');
+    fs.mkdirSync(path.dirname(script));
+    fs.copyFileSync(path.join(root, 'tests/h2/scripts/fault-scenarios.sh'), script);
+    const tools = execFileSync('bash', ['-c', 'command -v bash dirname date mkdir mktemp'], { encoding: 'utf8' });
+    for (const tool of tools.trim().split('\n')) fs.symlinkSync(tool, path.join(temp, path.basename(tool)));
+    const result = require('node:child_process').spawnSync('bash', [script], {
+      cwd: temp, env: { PATH: temp, TMPDIR: path.join(temp, 'missing') }, encoding: 'utf8', timeout: 5000
+    });
+    const reports = path.join(temp, 'reports');
+    const summary = fs.readdirSync(reports).find(name => /^faults-summary-.*\.json$/.test(name));
+    if (result.status !== 1 || !result.stdout.startsWith('FAIL | H2-020 ') ||
+        !summary || JSON.parse(read(path.join(reports, summary))).fail !== 1) {
+      fail('H2 must abort and record a setup failure when it cannot create a licence directory');
+    }
+
+    const clientFiles = [1, 2, 3, 4].map(n => path.join(temp, 'client-' + n));
+    const counter = path.join(root, 'tests/h2/scripts/client-leases.awk');
+    for (const [leases, failed, expected] of [
+      [[100, 101, 102, 240], 0, 'PASS'],
+      [[100, 101, 102, 103], 1, 'NOT_VERIFIED'],
+      [[100, 101, null, null], 2, 'NOT_VERIFIED'],
+      [[100, 101, 102, null], 0, 'NOT_VERIFIED'],
+      [[99, 101, 102, 103], 0, 'FAIL'],
+      [[100, 101, 102, 100], 0, 'FAIL'],
+      [[100, 101, 102, 241], 0, 'FAIL'],
+      [[100, 101, [102, 103], null], 0, 'FAIL'],
+      [[null, null, null, null], 4, 'FAIL']
+    ]) {
+      leases.forEach((entry, i) => {
+        const rows = entry === null ? [] : [entry].flat();
+        fs.writeFileSync(clientFiles[i], rows.map(ip => 'lease of 10.77.3.' + ip + '\n').join(''));
+      });
+      const args = ['-v', 'failed=' + failed, '-f', counter, ...clientFiles];
+      const actual = execFileSync('awk', args, { encoding: 'utf8' }).split(' ')[0];
+      if (actual !== expected) fail('concurrent lease verdict expected ' + expected + ', got ' + actual);
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 const layout = read(layoutPath);
 const nav = read(navPath);
 const header = read(headerPath);

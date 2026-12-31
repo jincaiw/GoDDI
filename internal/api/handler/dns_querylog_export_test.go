@@ -61,12 +61,36 @@ func TestTheExportRedactsTheIdentifyingFields(t *testing.T) {
 	if strings.Contains(body, "53000") {
 		t.Fatal("the export carried the client port")
 	}
+	if len(rows[1]) != len(rows[0]) || rows[1][3] != "udp" || rows[1][6] != "NOERROR" || rows[1][7] != "1.5" {
+		t.Fatalf("redaction lost non-identifying response details: %v", rows[1])
+	}
 	// The subnet and the name survive: that is what makes the log useful.
 	if !strings.Contains(body, "192.0.2.0") {
 		t.Fatalf("the export lost the client subnet:\n%s", body)
 	}
 	if !strings.Contains(body, "www.example.test.") {
 		t.Fatal("the export lost the queried name")
+	}
+}
+
+func TestLogExportDistinguishesUnknownAndZeroTime(t *testing.T) {
+	db := seedQueryLogDB(t)
+	previous := DNSServices
+	DNSServices = &DNSServiceContainer{DB: db, Config: &config.Config{}}
+	defer func() { DNSServices = previous }()
+	for _, sample := range []struct {
+		latency any
+		want    string
+	}{{nil, ""}, {0, "0"}} {
+		if _, err := db.Exec("UPDATE dns_query_logs SET response_time_ms=?", sample.latency); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		ExportDNSQueryLogs(rec, httptest.NewRequest(http.MethodGet, "/api/v1/logs/dns/export", nil))
+		rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+		if err != nil || len(rows) != 2 || len(rows[1]) < 8 || rows[1][7] != sample.want {
+			t.Fatalf("latency %v: %v, %v", sample.latency, rows, err)
+		}
 	}
 }
 
@@ -80,7 +104,7 @@ func TestTheFullLogIsOptIn(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	ExportDNSQueryLogs(rec, httptest.NewRequest(http.MethodGet, "/api/v1/logs/dns/export?redact=false", nil))
-	if !strings.Contains(rec.Body.String(), "192.0.2.137") {
-		t.Fatal("redact=false did not return the full client address")
+	if !strings.Contains(rec.Body.String(), "192.0.2.137,53000,udp") {
+		t.Fatal("redact=false did not return the full client address, port and protocol")
 	}
 }
