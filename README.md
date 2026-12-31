@@ -22,9 +22,9 @@ GoDDI is a compact, self-hosted DDI management platform that combines authoritat
 
 ![Backup management](docs/images/backup.png)
 
-## Release and source scope
+## What's new in v0.29.0
 
-The download below is **v0.28.0**. The following changes are in the source tree after that release.
+[Release files and checksums](https://github.com/jincaiw/GoDDI/releases/tag/v0.29.0) · [Upgrade notes](CHANGELOG.md#v0290--2026-12-31)
 
 - Find an address by IP, name, MAC or lease ID. Pick its address space to open the right device. Inspect ownership at a point in time and follow links to permitted DNS and DHCP evidence.
 - Check allocatable IPAM capacity, active leases and occupied pool addresses separately. Review a lease before making a reservation. Inspect the affected ranges of a draft and preview a branch subnet without deploying it.
@@ -49,13 +49,27 @@ The built-in management TLS listener is available but disabled by default. Enabl
 
 ### Linux Single-File Deployment
 
-Download the release binary:
+Download the Linux amd64 or arm64 binary and check its SHA-256 digest before installation.
 
 ```bash
-curl -fL -o goddi \
-  https://github.com/jincaiw/GoDDI/releases/download/v0.28.0/goddi-v0.28.0-linux-amd64
-chmod +x goddi
-sudo install -m 0755 goddi /usr/local/bin/goddi
+(
+  set -eu
+  version=v0.29.0
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) exit 1 ;;
+  esac
+  file="goddi-$version-linux-$arch"
+  base="https://github.com/jincaiw/GoDDI/releases/download/$version"
+  tmp=$(mktemp -d)
+  trap 'rm -f -- "$tmp/$file" "$tmp/SHA256SUMS-$version.txt"; rmdir -- "$tmp"' EXIT
+  cd "$tmp"
+  curl -q -fLO "$base/$file"
+  curl -q -fLO "$base/SHA256SUMS-$version.txt"
+  awk -v f="$file" '$2 == f' "SHA256SUMS-$version.txt" | sha256sum --check --strict
+  sudo install -m 0755 "$file" /usr/local/bin/goddi
+)
 ```
 
 GoDDI uses privileged DNS and DHCP ports. Run as root for a quick evaluation, or grant only the required Linux capabilities:

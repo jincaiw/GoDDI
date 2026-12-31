@@ -22,9 +22,9 @@ GoDDI 是一套紧凑、自托管的 DDI 管理平台，在同一个 Web 控制�
 
 ![备份管理](docs/images/backup.png)
 
-## 发行版和源码范围
+## v0.29.0 新增功能
 
-下方下载的是 **v0.28.0**。本分支在该发行版基础上新增了以下能力。
+[发行文件和校验值](https://github.com/jincaiw/GoDDI/releases/tag/v0.29.0) · [升级说明](CHANGELOG.md#v0290--2026-12-31)
 
 - 按 IP、名称、MAC 或租约 ID 搜索，选择地址空间后直达对应设备。按时间回看地址归属，并在权限范围内查看 DNS 和 DHCP 依据。
 - 分开查看 IPAM 可分配余量、有效租约和池内占用。将租约转保留前先核对身份和冲突。按范围查看草案影响，预览分支网段时不会下发配置。
@@ -49,13 +49,27 @@ GoDDI 是一套紧凑、自托管的 DDI 管理平台，在同一个 Web 控制�
 
 ### Linux 单文件部署
 
-下载发行版二进制：
+根据当前架构下载 Linux amd64 或 arm64 版本，校验 SHA-256 后安装。
 
 ```bash
-curl -fL -o goddi \
-  https://github.com/jincaiw/GoDDI/releases/download/v0.28.0/goddi-v0.28.0-linux-amd64
-chmod +x goddi
-sudo install -m 0755 goddi /usr/local/bin/goddi
+(
+  set -eu
+  version=v0.29.0
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) exit 1 ;;
+  esac
+  file="goddi-$version-linux-$arch"
+  base="https://github.com/jincaiw/GoDDI/releases/download/$version"
+  tmp=$(mktemp -d)
+  trap 'rm -f -- "$tmp/$file" "$tmp/SHA256SUMS-$version.txt"; rmdir -- "$tmp"' EXIT
+  cd "$tmp"
+  curl -q -fLO "$base/$file"
+  curl -q -fLO "$base/SHA256SUMS-$version.txt"
+  awk -v f="$file" '$2 == f' "SHA256SUMS-$version.txt" | sha256sum --check --strict
+  sudo install -m 0755 "$file" /usr/local/bin/goddi
+)
 ```
 
 GoDDI 使用 DNS、DHCP 特权端口。快速体验可使用 root 运行；生产环境建议仅授予必要的 Linux capabilities：
