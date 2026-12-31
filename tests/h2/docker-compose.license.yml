@@ -11,9 +11,12 @@ services:
   node-a:
     environment:
       GODDI_LICENSE_PUBLIC_KEY: "${GODDI_LICENSE_PUBLIC_KEY:-}"
-      GODDI_LICENSE_FILE: "/etc/goddi/license.json"
+      GODDI_LICENSE_FILE: "/etc/goddi/h2-license/license.json"
     volumes:
-      # Writable on purpose: the install endpoint replaces this file through an
-      # atomic rename, which needs a writable directory. A read-only mount makes
-      # renewal impossible, which is the one thing this drill exists to prove.
-      - ./certs/license.json:/etc/goddi/license.json
+      # A per-run directory permits atomic replacement through the renewal API.
+      # Never create a missing file as a directory or reuse an old drill's data.
+      - type: bind
+        source: "${GODDI_H2_LICENSE_DIR:?missing private licence directory}"
+        target: /etc/goddi/h2-license
+        bind:
+          create_host_path: false

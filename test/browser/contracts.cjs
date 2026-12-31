@@ -40,6 +40,30 @@ for (const [status, input, expected] of [
   if (actual !== expected) fail('suite counts expected ' + expected + ', got ' + actual);
 }
 
+// Run the real H2 driver with only its filesystem tools on PATH. Even if
+// preflight regresses, the fixture cannot contact Docker or a running API.
+{
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'h2-preflight-'));
+  try {
+    const script = path.join(temp, 'scripts', 'fault-scenarios.sh');
+    fs.mkdirSync(path.dirname(script));
+    fs.copyFileSync(path.join(root, 'tests/h2/scripts/fault-scenarios.sh'), script);
+    const tools = execFileSync('bash', ['-c', 'command -v bash dirname date mkdir mktemp'], { encoding: 'utf8' });
+    for (const tool of tools.trim().split('\n')) fs.symlinkSync(tool, path.join(temp, path.basename(tool)));
+    const result = require('node:child_process').spawnSync('bash', [script], {
+      cwd: temp, env: { PATH: temp, TMPDIR: path.join(temp, 'missing') }, encoding: 'utf8', timeout: 5000
+    });
+    const reports = path.join(temp, 'reports');
+    const summary = fs.readdirSync(reports).find(name => /^faults-summary-.*\.json$/.test(name));
+    if (result.status !== 1 || !result.stdout.startsWith('FAIL | H2-020 ') ||
+        !summary || JSON.parse(read(path.join(reports, summary))).fail !== 1) {
+      fail('H2 must abort and record a setup failure when it cannot create a licence directory');
+    }
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 const layout = read(layoutPath);
 const nav = read(navPath);
 const header = read(headerPath);
