@@ -49,7 +49,16 @@ waithealth(){ for _ in $(seq 1 40); do [ "$(healthy "$1")" = healthy ] && return
 loghas(){ docker logs --since "${2:-120s}" "$1" 2>&1 | grep -qE "$3"; }
 dora(){ # $1 mac suffix -> prints assigned ip or empty
   docker exec client sh -c "ip link set eth0 down; ip link set eth0 address 02:00:00:00:01:$1; ip link set eth0 up; rm -f /tmp/f.log; udhcpc -i eth0 -n -q -f -x hostname:f$1 -t 5 -T 2 >/tmp/f.log 2>&1; grep -o 'lease of [0-9.]*' /tmp/f.log | awk '{print \$3}' | head -1"; }
-leases(){ curl -s "http://127.0.0.1:18181/api/v1/dhcp/leases?ip=$1" "${H[@]}" | jget "d['meta']['total']"; }
+# Require one active lease for the exact client, including its durable identity.
+active_binding(){
+  local port="$1" auth="$2" mac="$3"
+  curl -fsS --max-time 2 "http://127.0.0.1:$port/api/v1/dhcp/leases?mac=$mac&status=active" -H "Authorization: Bearer $auth" |
+    jget "d['data'][0]['id']+' '+d['data'][0]['ip_address'] if d['meta']['total']==len(d['data'])==1 and d['data'][0]['mac_address']=='$mac' and d['data'][0]['status']=='active' else ''"
+}
+kill_owner(){
+  docker kill -s KILL node-a >/dev/null &&
+    [ "$(docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' node-a)" = 'false 137' ]
+}
 
 baseline(){ # fresh volumes, node-a owner, wide scope
 docker compose -f docker-compose.yml down -v --remove-orphans >/dev/null 2>&1
@@ -116,16 +125,96 @@ for _ in $(seq 1 20); do
 done
 if [ "$recovered" = "yes" ]; then ok H2-003d "HA API reports recovered primary with redundant mirror (state=$st seq=$seq ack=$ack)"; elif loghas node-a 60s 'the mirror has caught up|mirror connected'; then ok H2-003d "mirror recovered and caught up (log evidence)"; else nv H2-003d "recovery catch-up not observed in API (state=$st redundant=$redundant seq=$seq ack=$ack) or log"; fi
 
-echo "### H2-007/H2-008 crash around the ACK boundary"
+# Freeze confirmation while the primary still has a healthy mirror. A full
+# partition long enough to pause the primary would reject the binding before
+# the local commit and would not exercise this crash window.
+crash_before_ack() (
+  local mac=02:00:00:00:01:27 log="$OUT/pre-ack-$TS.log" peer=10.77.2.11
+  local old ack seq= binding ip pid rc=0 other retry restored
+  progress(){
+    curl -fsS --max-time 2 http://127.0.0.1:18181/api/v1/dhcp/ha "${H[@]}" |
+      jget "(str(d['data']['sequence'])+' '+str(d['data']['acknowledged_sequence'])) if d['data']['state']=='primary' and d['data']['redundant'] else ''"
+  }
+  unblock(){ docker exec node-b ip route del blackhole "$peer/32"; }
+
+  read -r old ack < <(progress) || return 2
+  [[ "$old" =~ ^[0-9]+$ && "$old" = "$ack" ]] || return 2
+  binding=$(active_binding 18181 "$TOK" "$mac") && [ -z "$binding" ] || return 2
+  docker exec node-b ip route add blackhole "$peer/32" || return 2
+  trap 'unblock >/dev/null 2>&1 || true' EXIT
+  docker exec node-b ip route show | awk -v p="$peer" '$1=="blackhole" && ($2==p || $2==p"/32"){found=1} END{exit !found}' || return 2
+
+  docker exec client sh -ec "ip link set eth0 down; ip link set eth0 address $mac; ip link set eth0 up; exec udhcpc -i eth0 -n -q -f -x hostname:f27 -t 1 -T 2" > "$log" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 40); do
+    binding=$(active_binding 18181 "$TOK" "$mac") || break
+    if [ -n "$binding" ] && read -r seq ack < <(progress) && [[ "$seq" =~ ^[0-9]+$ && "$seq" -gt "$old" ]]; then break; fi
+    sleep 0.05
+  done
+  ip=${binding#* }
+  if ! [[ "$ip" =~ ^10\.77\.3\.(1[0-9][0-9]|2[0-3][0-9]|240)$ ]] ||
+     ! [[ "$seq" =~ ^[0-9]+$ && "$seq" -gt "$old" && "$ack" = "$old" ]] ||
+     ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid" || true
+    grep -q 'lease of' "$log" && return 1
+    return 2
+  fi
+  echo "H2-007 active before crash: mac=$mac ip=$ip sequence=$seq acknowledged=$ack previous=$old"
+  kill_owner || { wait "$pid" || true; return 1; }
+  wait "$pid" || rc=$?
+  [ "$rc" -eq 1 ] && grep -Fq "select for $ip," "$log" && grep -Fq 'no lease' "$log" &&
+    ! grep -q 'lease of' "$log" || return 1
+  echo "H2-007 confirmed SIGKILL and unanswered request for $ip"
+  unblock || return 1
+  trap - EXIT
+  docker start node-a >/dev/null && waithealth node-a || return 1
+  other=$(login 18182 | jget "d['data']['token']") || return 1
+  for _ in $(seq 1 20); do
+    if read -r restored ack < <(progress) && [[ "$restored" = "$ack" && "$ack" -ge "$seq" ]] &&
+       [ "$(active_binding 18181 "$TOK" "$mac")" = "$binding" ] &&
+       [ "$(active_binding 18182 "$other" "$mac")" = "$binding" ]; then
+      echo "H2-007 original lease ID and address recovered on both nodes: sequence=$restored acknowledged=$ack"
+      retry=$(dora 27) || return 1
+      [ "$retry" = "$ip" ] && [ "$(active_binding 18181 "$TOK" "$mac")" = "$binding" ] || return 1
+      echo "H2-007 retry confirmed the original lease: $retry"
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+)
+
+echo "### H2-007 crash after commit before ACK"
+if crash_before_ack; then
+  ok H2-007 "unconfirmed active binding survived SIGKILL on the owner, mirrored on recovery and retried with the same address"
+else
+  rc=$?
+  if [ "$rc" -eq 2 ]; then
+    nv H2-007 "could not establish a fresh binding pending confirmation before the crash"
+  else
+    bad H2-007 "unexpected ACK, failed crash or inconsistent recovery of the unacknowledged binding"
+  fi
+  baseline
+fi
+
+echo "### H2-008 crash after ACK"
 IP=$(dora 31)
 if [ -n "$IP" ]; then
   ok H2-008 "lease committed and ACKed before crash ($IP)"
-  docker kill -s KILL node-a >/dev/null 2>&1; docker start node-a >/dev/null 2>&1; waithealth node-a || true
-  n=$(leases "$IP")
-  [ "${n:-0}" -ge 1 ] && ok H2-008b "ACKed lease $IP survived SIGKILL (durable before ACK)" || bad H2-008b "ACKed lease $IP lost after crash"
-  n2=$(curl -s "http://127.0.0.1:18182/api/v1/dhcp/leases?ip=$IP" -H "Authorization: Bearer $(printf '%s' "$(login 18182)"|jget "d['data']['token']")" | jget "d['meta']['total']")
-  [ "${n2:-0}" -ge 1 ] && ok H2-008c "standby mirror also holds $IP after owner crash" || nv H2-008c "standby copy not visible via API"
-else nv H2-007 "could not obtain a lease to crash around"; nv H2-008 "could not obtain a lease to crash around"; fi
+  if kill_owner && docker start node-a >/dev/null && waithealth node-a; then
+    held=$(active_binding 18181 "$TOK" 02:00:00:00:01:31)
+    [[ "$held" = ?*" $IP" ]] && ok H2-008b "ACKed lease $IP survived SIGKILL (durable before ACK)" ||
+      bad H2-008b "ACKed binding for $IP missing or changed after crash"
+    standby_token=$(login 18182 | jget "d['data']['token']")
+    mirrored=$(active_binding 18182 "$standby_token" 02:00:00:00:01:31)
+    [[ "$held" = ?*" $IP" && "$held" = "$mirrored" ]] &&
+      ok H2-008c "standby mirror also holds the same active binding for $IP after owner crash" ||
+      bad H2-008c "standby copy of the ACKed lease missing or inconsistent"
+  else
+    bad H2-008b "could not verify owner SIGKILL and restart"
+    nv H2-008c "owner crash and recovery were not confirmed"
+  fi
+else nv H2-008 "could not obtain a lease to crash around"; fi
 
 echo "### H2-014 stale owner return / epoch"
 baseline
