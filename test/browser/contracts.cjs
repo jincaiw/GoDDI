@@ -59,6 +59,28 @@ for (const [status, input, expected] of [
         !summary || JSON.parse(read(path.join(reports, summary))).fail !== 1) {
       fail('H2 must abort and record a setup failure when it cannot create a licence directory');
     }
+
+    const clientFiles = [1, 2, 3, 4].map(n => path.join(temp, 'client-' + n));
+    const counter = path.join(root, 'tests/h2/scripts/client-leases.awk');
+    for (const [leases, failed, expected] of [
+      [[100, 101, 102, 240], 0, 'PASS'],
+      [[100, 101, 102, 103], 1, 'NOT_VERIFIED'],
+      [[100, 101, null, null], 2, 'NOT_VERIFIED'],
+      [[100, 101, 102, null], 0, 'NOT_VERIFIED'],
+      [[99, 101, 102, 103], 0, 'FAIL'],
+      [[100, 101, 102, 100], 0, 'FAIL'],
+      [[100, 101, 102, 241], 0, 'FAIL'],
+      [[100, 101, [102, 103], null], 0, 'FAIL'],
+      [[null, null, null, null], 4, 'FAIL']
+    ]) {
+      leases.forEach((entry, i) => {
+        const rows = entry === null ? [] : [entry].flat();
+        fs.writeFileSync(clientFiles[i], rows.map(ip => 'lease of 10.77.3.' + ip + '\n').join(''));
+      });
+      const args = ['-v', 'failed=' + failed, '-f', counter, ...clientFiles];
+      const actual = execFileSync('awk', args, { encoding: 'utf8' }).split(' ')[0];
+      if (actual !== expected) fail('concurrent lease verdict expected ' + expected + ', got ' + actual);
+    }
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

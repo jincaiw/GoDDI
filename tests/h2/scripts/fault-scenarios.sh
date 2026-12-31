@@ -187,18 +187,34 @@ baseline
 if [ -z "$(docker ps --filter name=^node-a$ --filter status=running -q)" ]; then
   docker start node-a >/dev/null 2>&1; waithealth node-a || true; sleep 6
 fi
+client_files=()
+client_pids=()
 for i in 1 2 3 4; do
-  ( docker run --rm --network goddi-h2_client-net --cap-add NET_RAW --cap-add NET_ADMIN       --name "h2conc$i" --entrypoint sh goddi:h2 -c 'udhcpc -i eth0 -n -q -f -x hostname:conc -t 6 -T 2 2>&1 | grep -o "lease of [0-9.]*"'       > "$OUT/concurrent-$i-$TS.txt" 2>&1 ) &
-done; wait
-cat "$OUT"/concurrent-*-"$TS".txt > "$OUT/concurrent-all-$TS.txt" 2>/dev/null
-got=$(grep -oE '10\.77\.3\.[0-9]+' "$OUT/concurrent-all-$TS.txt" 2>/dev/null | sort -u | wc -l | tr -d ' ')
-dups=$(grep -oE '10\.77\.3\.[0-9]+' "$OUT/concurrent-all-$TS.txt" 2>/dev/null | sort | uniq -d | wc -l | tr -d ' ')
-if [ "$got" -ge 2 ] && [ "$dups" -eq 0 ]; then ok H2-017 "concurrent DORA from 4 independent clients: $got distinct addresses, 0 duplicates"
-elif [ "$got" -ge 1 ] && [ "$dups" -eq 0 ]; then nv H2-017 "only $got concurrent lease(s) obtained; no duplicate observed"
-else bad H2-017 "concurrent DORA got=$got dups=$dups"; fi
+  log="$OUT/concurrent-$i-$TS.txt"
+  client_files+=("$log")
+  docker run --rm --network goddi-h2_client-net --cap-add NET_RAW --cap-add NET_ADMIN \
+    --name "h2conc$i" --entrypoint sh goddi:h2 -c \
+    'set -o pipefail; udhcpc -i eth0 -n -q -f -x hostname:conc -t 6 -T 2 2>&1 | grep -o "lease of [0-9.]*"' > "$log" 2>&1 &
+  client_pids+=("$!")
+done
+failed=0
+for pid in "${client_pids[@]}"; do
+  wait "$pid" || failed=$((failed+1))
+done
+if cat "${client_files[@]}" > "$OUT/concurrent-all-$TS.txt" &&
+   result=$(awk -v failed="$failed" -f scripts/client-leases.awk "${client_files[@]}"); then
+  read -r verdict clients got dups invalid extra <<< "$result"
+  detail="clients=$clients/4 addresses=$got duplicates=$dups invalid=$invalid extra=$extra failed=$failed"
+  case "$verdict" in
+    PASS) ok H2-017 "concurrent DORA from 4 independent clients: $got distinct addresses, 0 duplicates" ;;
+    NOT_VERIFIED) nv H2-017 "incomplete concurrent DORA: $detail" ;;
+    *) bad H2-017 "concurrent DORA: $detail" ;;
+  esac
+else
+  bad H2-017 "could not read or record concurrent client output"
+fi
 
 echo "### H2-018 manual recovery after owner loss"
-baseline
 baseline
 docker kill -s KILL node-a >/dev/null 2>&1; sleep 3
 docker exec node-b goddi ha status -c /etc/goddi/config.yaml 2>/dev/null | grep -qE "role in force: +standby" && ok H2-018 "standby stayed standby with owner gone (no auto-takeover, DEC-002)" || bad H2-018 "standby changed role on its own"
